@@ -155,7 +155,7 @@ The strings below are the prototype's own serialization of each strategy's refer
 ### Limitations of this benchmark
 
 - The suite is small and hand-made: 5 models and 117 cells per strategy, and the intent conventions are mine.
-- S2's index and S1's minimal-prefix rule are only one way to implement each approach. S5 only cross-checks the last split level of a name.
+- S2's index and S1's minimal-prefix rule are only one way to implement each approach. S5 only cross-checks the last split level of a name; [24](24-piece-names.md) measures what changes piece numbers and compares ways to name pieces without numbers.
 - The suite does not test sketch-level references (projections), assemblies, or concurrent edits to reference text.
 - Results are never checked for validity with `BRepCheck_Analyzer`, so an invalid kernel result could go unnoticed (see [04-kernel-robustness.md](04-kernel-robustness.md)).
 
