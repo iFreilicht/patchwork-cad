@@ -27,6 +27,15 @@ const RAN: Record<string, string[][]> = {
     ["extrude1", "notch", "fillet1", "chamfer1", "sketch3", "extrude2"],
     [],
   ],
+  closures: [
+    ["cut_plate", "left", "sketch1", "boss", "lifted"],
+    ["boss"],
+    [],
+    ["cut_plate", "boss"],
+    ["cut_plate", "boss"],
+    ["cut_plate", "boss"],
+    ["cut_plate", "left", "boss", "lifted"],
+  ],
   m4: [
     ["sketch1", "plate", "sketch2", "boss", "fillet1", "joined", "rounded", "corner", "notched", "lid"],
     ["lid"],

@@ -103,6 +103,19 @@ const madeExposed = (o: Outcome): boolean => {
   return v !== null && typeof v === "object" && Object.values(v).some((x) => x instanceof Body && isExposed(x));
 };
 
+/** Closures whose result depends on their code and the values `deps` gives alone, as the editor found them in the model's code (research/24, "Closures"). */
+const closures = new WeakMap<object, { text: string; deps: () => unknown[] }>();
+
+/**
+ * Marks `fn`, a closure that `body()` adopts, as one whose result depends on its code `text` and the
+ * values `deps` gives alone, read when it is called; the tool finds them in the model's code. A
+ * closure without them is never reused.
+ */
+export function keyed<F extends object>(fn: F, text: string, deps: () => unknown[]): F {
+  if (typeof fn === "function") closures.set(fn, { text, deps });
+  return fn;
+}
+
 /** Ids of bodies and sketches, which are compared by identity. */
 const ids = new WeakMap<object, number>();
 let nextId = 1;
@@ -136,9 +149,25 @@ export function argsKey(value: unknown, uses: Set<Body | Sketch>): string | unde
       case "string":
         return JSON.stringify(v);
       case "symbol":
-      case "function":
         ok = false;
         return "?";
+      case "function": {
+        const closure = closures.get(v);
+        let values: unknown[];
+        try {
+          values = closure ? closure.deps() : [];
+        } catch {
+          // A variable it reads isn't set yet: the closure throws too, when it runs.
+          ok = false;
+          return "?";
+        }
+        if (!closure || values.some((x) => x instanceof Sketch)) {
+          // A function can't be compared; nor a sketch's shapes, which replicad code could change unseen.
+          ok = false;
+          return "?";
+        }
+        return `F(${JSON.stringify(closure.text)},${visit(values)})`;
+      }
     }
     if (v === null) return "N";
     if (v instanceof Body) {

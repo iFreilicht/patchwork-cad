@@ -5,11 +5,11 @@ import * as replicad from "replicad";
 import { createBuilder } from "replicad-evaluator/builder";
 import { createBrowserCodeEvaluator } from "replicad-evaluator/evaluate/browser";
 import * as features from "@patchwork-cad/features";
-import { beginBuild, changedVolume, currentTrace, FeatureCache, liveBodies, locate, meshable, outline, owners, shapers, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { beginBuild, changedVolume, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapers, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
 import { loadFonts, mayDrawText } from "./fonts.ts";
 import { moduleKey, type Imports } from "./imports.ts";
 import { dataNamespace, evaluate, fileNamespace, lineFromStack, type Namespace } from "./modules.ts";
-import { DERIVED, prepare, prepareImported, PrepareError, PROVIDED, type Resolve } from "./prepare.ts";
+import { DERIVED, KEYED, prepare, prepareImported, PrepareError, PROVIDED, type Resolve } from "./prepare.ts";
 import type { BuildParams, BuildTimings, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, ShownSketch, SketchRegion, WorkerRequest, WorkerResponse } from "./protocol.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -76,6 +76,8 @@ const json = (value: unknown): unknown => {
   }
 };
 (globalThis as Record<string, unknown>)[DERIVED] = (name: string, value: unknown) => (paramValues.derived[name] = json(value));
+/** Marks body() closures that a build may reuse, as prepare.ts found them (research/24, "Closures"). */
+(globalThis as Record<string, unknown>)[KEYED] = keyed;
 
 /** What `main` returned in the running build, to find the bodies behind the meshed shapes. */
 let returned: unknown;

@@ -420,6 +420,7 @@ export function defineFeature<P extends Record<string, unknown>, R extends Body 
       // Only the library's own errors are known to come again with the same arguments; others, e.g. running out of memory, may not.
       let keep = true;
       context.printing.push(printed);
+      const traced = context.trace.length;
       try {
         outcome = { status: "ok", refs: entry.refs, value: def.build(params, makeContext(name, entry.refs), meta), failed: false };
         timed();
@@ -438,6 +439,10 @@ export function defineFeature<P extends Record<string, unknown>, R extends Body 
       } finally {
         context.printing.pop();
       }
+      // Features it called, e.g. in a body() closure, are in the trace and count for later features' names, so reusing it would leave them out.
+      if (context.trace.length !== traced) keep = false;
+      // It changed its arguments, e.g. a closure changed a value from outside: reusing it would leave that out.
+      if (keep && cache && argsKey([params, meta.destructured], new Set()) !== key) keep = false;
       entry.cost = entry.ms;
       if (cache) {
         cache.stats.ran++;

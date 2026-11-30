@@ -5,7 +5,8 @@
  */
 import { beforeAll, expect, test } from "vitest";
 import { Body, body, circle, defineFeature, edge, extrude, fillet, plane, rect, ref, sketch, Sketch, type Profile } from "../src/index.ts";
-import { beginBuild, currentTrace, FeatureCache, type TraceEntry } from "../src/runtime.ts";
+import { beginBuild, currentTrace, FeatureCache, keyed, type TraceEntry } from "../src/runtime.ts";
+import { drawCircle, drawRoundedRectangle } from "replicad";
 import { brep, buildPrint, diff } from "./fingerprint.ts";
 import { loadOC } from "./oc.ts";
 
@@ -225,4 +226,47 @@ test("a reused body is as it was made: later features and the view's meshing lea
   build(block(10, 5, 2), cache);
   for (const [b, state] of made) expect(brep(b, true), b.name).toBe(state);
   expect(first.trace.flatMap((t) => (t.sketch ? [t.sketch] : [])).every((s) => s instanceof Sketch && Object.isFrozen(s))).toBe(true);
+});
+
+test("a body() closure marked with its code and the values it reads is reused while they are the same (research/24, \"Closures\")", () => {
+  const cache = new FeatureCache();
+  let runs = 0;
+  const model = (w: number, text = "code") => () => {
+    const plate = body(keyed(() => (runs++, drawRoundedRectangle(w, 40, 6).sketchOnPlane().extrude(10)), text, () => [w]), { name: "plate", variable: true });
+    return fillet({ body: plate, edges: [edge(plate.faceAt([0, 0, 10]), plate.faceAt([w / 2, 0, 5]))], radius: 1 }, { name: "f" });
+  };
+  const a = build(model(60), cache);
+  const b = build(model(60), cache);
+  expect(runs).toBe(1);
+  expect(ran(b.trace)).toEqual([]);
+  expect(b.value).toBe(a.value);
+  // Another value, or other code, runs it.
+  expect(ran(build(model(70), cache).trace)).toEqual(["plate", "f"]);
+  expect(ran(build(model(70, "other code"), cache).trace)).toEqual(["plate", "f"]);
+  expect(runs).toBe(3);
+});
+
+test("a closure is run again if it changed a value it read, called features, read a sketch, or a value it reads isn't set yet", () => {
+  const cache = new FeatureCache();
+  const twice = (main: () => unknown) => (build(main, cache), ran(build(main, cache).trace));
+  const list: number[] = [];
+  expect(twice(() => body(keyed(() => (list.push(1), drawCircle(5).sketchOnPlane().extrude(1)), "push", () => [list]), { name: "a" }))).toEqual(["a"]);
+  // The features it calls are reused on their own; the closure runs, so that they are in the trace.
+  expect(twice(() => body(keyed(() => extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [5, 5] }) }), distance: 1 }), "features", () => []), { name: "b" }))).toEqual(["b"]);
+  expect(
+    twice(() => {
+      const s = sketch({ plane: plane("XY"), profile: circle({ center: [0, 0], radius: 3 }) }, { name: "s" });
+      return body(keyed(() => drawCircle(s.frame.origin[0] + 3).sketchOnPlane().extrude(1), "sketch", () => [s]), { name: "c" });
+    }),
+  ).toEqual(["c"]);
+  expect(
+    twice(() =>
+      body(
+        keyed(() => drawCircle(2).sketchOnPlane().extrude(1), "unset", () => {
+          throw new ReferenceError("Cannot access 'r' before initialization");
+        }),
+        { name: "d" },
+      ),
+    ),
+  ).toEqual(["d"]);
 });

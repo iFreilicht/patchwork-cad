@@ -7,11 +7,11 @@
 import { readFileSync } from "node:fs";
 import * as replicad from "replicad";
 import * as features from "@patchwork-cad/features";
-import { beginBuild, currentTrace, type FeatureCache, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { beginBuild, currentTrace, keyed, type FeatureCache, type TraceEntry } from "@patchwork-cad/features/runtime";
 import { evaluate } from "../src/kernel/modules.ts";
-import { prepare, PROVIDED } from "../src/kernel/prepare.ts";
+import { KEYED, prepare, PROVIDED } from "../src/kernel/prepare.ts";
 
-Object.assign(globalThis, { [PROVIDED["@patchwork-cad/features"]!]: features, [PROVIDED["replicad"]!]: replicad });
+Object.assign(globalThis, { [PROVIDED["@patchwork-cad/features"]!]: features, [PROVIDED["replicad"]!]: replicad, [KEYED]: keyed });
 
 export type Params = Record<string, unknown>;
 
@@ -74,6 +74,30 @@ function sequence(model: string, base: string, baseParams: Params, edits: { labe
   return { model, steps };
 }
 
+/** A model of shapes made with replicad and adopted with body() (research/11), joined and moved by features. */
+export const CLOSURES = `import { drawRoundedRectangle, drawCircle } from "replicad";
+import { body, sketch, plane, rect, extrude, move } from "@patchwork-cad/features";
+
+export const defaultParams = { width: 80, depth: 50, height: 12, hole: 16 };
+
+const bored = (shape, r, h) => shape.cut(drawCircle(r).sketchOnPlane().extrude(h));
+
+export default function main({ width, depth, height, hole }) {
+  const cut_plate = body(() => {
+    const plate = drawRoundedRectangle(width, depth, 6).sketchOnPlane().extrude(height);
+    return bored(plate, hole / 2, height);
+  });
+  const { left, right } = body(() => ({
+    left: drawRoundedRectangle(10, 10, 2).sketchOnPlane().extrude(4).translate(-width / 2 - 10, 0, 0),
+    right: drawRoundedRectangle(10, 10, 2).sketchOnPlane().extrude(4).translate(width / 2 + 10, 0, 0),
+  }));
+  const sketch1 = sketch({ plane: plane("XY", height), profile: rect({ from: [-30, -5], to: [-15, 5] }) });
+  const boss = extrude({ sketch: sketch1, distance: 6, operation: "join", target: cut_plate });
+  const lifted = move({ body: left, z: 10 });
+  return { boss, lifted, right };
+}
+`;
+
 const comment: [string, string] = ["export default function", "// A comment above main moves every line.\nexport default function"];
 
 /** The edit sequences; `plate` gives the plate's parameters, e.g. a smaller grid for tests. */
@@ -106,6 +130,14 @@ export function sequences(plate: Params = {}): Sequence[] {
       { label: "configuration: w 80", params: { w: 80 } },
       { label: "configuration: defaults", params: {} },
       { label: "configuration: w 80", params: { w: 80 } },
+    ]),
+    sequence("closures", CLOSURES, {}, [
+      { label: "late: boss distance 6 → 8", edit: [["distance: 6, operation", "distance: 8, operation"]] },
+      { label: "comment above main", edit: [comment] },
+      { label: "parameter a closure reads: hole 16 → 20", params: { hole: 20 } },
+      { label: "a closure's code: corner radius 6 → 4", edit: [["(width, depth, 6)", "(width, depth, 4)"]], params: { hole: 20 } },
+      { label: "a helper's code: the bore 1 deeper", edit: [["extrude(h));", "extrude(h + 1));"]], params: { hole: 20 } },
+      { label: "parameter both closures read: width 80 → 90", params: { hole: 20, width: 90 } },
     ]),
     sequence("plate", PLATE, plate, [
       { label: "late: chamfer 0.5 → 0.6", edit: [["distance: 0.5 })", "distance: 0.6 })"]] },

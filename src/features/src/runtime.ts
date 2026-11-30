@@ -1,6 +1,6 @@
 /** What the editor needs beyond the model API: build control, the trace, picking and the feature schemas. */
 export { beginBuild, currentTrace, liveBodies, pick, entityIndex, outline, pickRegion, pathsOf, FeatureError, shapeOf } from "./feature.ts";
-export { FeatureCache } from "./cache.ts";
+export { FeatureCache, keyed } from "./cache.ts";
 export { extentOf, samplePath } from "./profile.ts";
 export type { TraceEntry, RefDiagnostic, FeatureContext, BuildOptions } from "./feature.ts";
 export { resolve, capture } from "./refs.ts";

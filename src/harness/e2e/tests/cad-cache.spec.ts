@@ -76,3 +76,38 @@ test("an edit reruns the features it changes, and gives what a build without the
   await expect.poll(async () => (await entities(page, "face")).length).toBeGreaterThan(0);
   expect(await shown(page)).toEqual(rolledBack);
 });
+
+const CLOSURES = (distance: number) => `import { drawRoundedRectangle, drawCircle } from "replicad";
+import { body, sketch, plane, rect, extrude } from "@patchwork-cad/features";
+
+export const defaultParams = { width: 80, depth: 50, height: 12, hole: 16 };
+
+const bored = (shape, r, h) => shape.cut(drawCircle(r).sketchOnPlane().extrude(h));
+
+export default function main({ width, depth, height, hole }) {
+  const cut_plate = body(() => bored(drawRoundedRectangle(width, depth, 6).sketchOnPlane().extrude(height), hole / 2, height));
+  const sketch1 = sketch({ plane: plane("XY", height), profile: rect({ from: [-30, -5], to: [-15, 5] }) });
+  const boss = extrude({ sketch: sketch1, distance: ${distance}, operation: "join", target: cut_plate });
+  return { boss };
+}
+`;
+
+test("a body() closure is reused while its code and the values it reads are the same", async ({ users }) => {
+  test.setTimeout(180_000);
+  const [user] = await users(1);
+  const { page } = user!;
+  await bootToFrame(page);
+  await createModel(page);
+  await hideSidebars(page);
+  await expect(timelineEntry(page, "bore")).toHaveAttribute("data-status", "ok", { timeout: 120_000 });
+  await setModelSource(page, CLOSURES(6));
+  await expect.poll(() => ran(page)).toEqual(["cut_plate", "sketch1", "boss"]);
+  await setModelSource(page, CLOSURES(8));
+  await expect.poll(() => ran(page)).toEqual(["boss"]);
+  await expect(editorView(page)).toHaveAttribute("data-state", "ready");
+  const cached = await shown(page);
+  await reloadStored(page);
+  await expect.poll(() => ran(page), { timeout: 120_000 }).toEqual(["cut_plate", "sketch1", "boss"]);
+  await expect(editorView(page)).toHaveAttribute("data-state", "ready");
+  expect(await shown(page)).toEqual(cached);
+});
