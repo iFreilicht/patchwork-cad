@@ -3,7 +3,7 @@ import { schemas } from "@patchwork-cad/features/schema";
 import type { FeatureTrace } from "../../kernel/protocol.ts";
 import type { Span } from "../../model/analyze.ts";
 import type { Entry, FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
-import type { Editor } from "./state.ts";
+import { hasForm, type Editor } from "./state.ts";
 import type { BuildStates } from "../createModel.ts";
 import { duration } from "../progress.ts";
 import { ContactToken } from "../presence.ts";
@@ -355,7 +355,7 @@ export function Timeline(props: {
     const e = entryAt(index);
     if (!e) return [];
     const items: MenuItem[] = [];
-    if (e.kind === "feature" && e.type !== "body") items.push({ label: "Edit", run: () => editor.select({ kind: "entry", index }, "timeline") });
+    if (e.kind === "feature" && hasForm(e.type)) items.push({ label: "Edit", run: () => editor.select({ kind: "entry", index }, "timeline") });
     items.push({ label: "Edit code", run: () => props.onOpenCode(e.span) });
     for (const d of props.documentsOf?.(index) ?? []) items.push({ label: `Edit ${d.title}`, run: () => editor.select({ kind: "document", id: d.id }, "timeline") });
     items.push({ label: "Roll back to here", run: () => editor.setMarker(index + 1) });

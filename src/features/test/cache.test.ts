@@ -4,7 +4,7 @@
  * the others check what a reuse depends on.
  */
 import { beforeAll, expect, test } from "vitest";
-import { Body, body, circle, defineFeature, edge, extrude, fillet, plane, rect, ref, sketch, Sketch, type Profile } from "../src/index.ts";
+import { Body, body, circle, defineFeature, delay, edge, extrude, fillet, plane, rect, ref, sketch, Sketch, type Profile } from "../src/index.ts";
 import { beginBuild, currentTrace, FeatureCache, keyed, type TraceEntry } from "../src/runtime.ts";
 import { drawCircle, drawRoundedRectangle } from "replicad";
 import { brep, buildPrint, diff } from "./fingerprint.ts";
@@ -269,4 +269,26 @@ test("a closure is run again if it changed a value it read, called features, rea
       ),
     ),
   ).toEqual(["d"]);
+});
+
+test("delay waits, and is reused until its seconds or its body change", () => {
+  const model = (h: number, seconds: number) => () => {
+    const sketch1 = sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [10, 10] }) }, { name: "sketch1", variable: true });
+    const extrude1 = extrude({ sketch: sketch1, distance: h }, { name: "extrude1", variable: true });
+    delay(seconds, { line: 3 });
+    const late = delay({ seconds: 0.05, body: extrude1 }, { name: "late", variable: true });
+    return { late };
+  };
+  const cache = new FeatureCache();
+  const waited = (trace: TraceEntry[]) => trace.filter((t) => t.type === "delay" && !t.cached && t.ms >= 50).map((t) => t.name);
+  const first = build(model(5, 0.05), cache);
+  expect(waited(first.trace)).toEqual(["delay@L3#1", "late"]);
+  // It passes its body on as a version of its own, with the same faces.
+  expect(first.shown.map((b) => [b.name, b.topo.faces.length])).toEqual([["late", 6]]);
+  const print = buildPrint(first.trace, first.shown);
+  const fresh = build(model(5, 0.05));
+  expect(diff(print, buildPrint(fresh.trace, fresh.shown))).toEqual([]);
+  expect(reused(build(model(5, 0.05), cache).trace)).toEqual(["sketch1", "extrude1", "delay@L3#1", "late"]);
+  expect(waited(build(model(6, 0.05), cache).trace)).toEqual(["late"]);
+  expect(waited(build(model(6, 0.06), cache).trace)).toEqual(["delay@L3#1"]);
 });

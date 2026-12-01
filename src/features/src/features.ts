@@ -372,3 +372,31 @@ export function body(source: BodySource, meta?: FeatureMeta): Body | Record<stri
 export function body(source: BodySource, meta?: FeatureMeta): Body | Record<string, Body> {
   return adopt({ source }, meta);
 }
+
+// ---------- trying out build progress ----------
+
+const wait = markReusable(defineFeature<{ seconds: number; body?: Body }, Body | Record<string, never>>({
+  type: "delay",
+  ...schemas.delay,
+  inputs: ({ body }) => [body],
+  fallback: () => ({}),
+  build({ seconds, body }, ctx) {
+    if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) throw new FeatureError(`seconds: expected a duration of at least 0, got ${String(seconds)}`);
+    if (body !== undefined) expectBody(body, "body");
+    const end = performance.now() + seconds * 1000;
+    while (performance.now() < end);
+    return body ? new Body(ctx.name, body.topo) : {};
+  },
+}));
+
+/**
+ * Waits `seconds` and makes nothing, as a slow feature would, to try out build progress
+ * (research/23): `delay(2)`. As every feature, it is reused while its arguments are the same, so it
+ * waits again only when they change. `delay({ seconds: 2, body: fillet1 })` also waits whenever
+ * `fillet1` changes, and passes it on as a new version of the body.
+ */
+export function delay(seconds: number, meta?: FeatureMeta): Record<string, never>;
+export function delay(params: { seconds: number; body: Body }, meta?: FeatureMeta): Body;
+export function delay(params: number | { seconds: number; body?: Body }, meta?: FeatureMeta): Body | Record<string, never> {
+  return wait(typeof params === "number" ? { seconds: params } : params, meta);
+}

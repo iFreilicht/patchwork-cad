@@ -115,6 +115,16 @@ export const schemas = {
       source: { kind: "code", label: "Shapes" },
     },
   },
+  delay: {
+    label: "Delay",
+    icon: "Hourglass",
+    // It makes nothing: the body it passes on is the one it got.
+    hover: "faces",
+    params: {
+      seconds: { kind: "number", label: "Seconds" },
+      body: { kind: "body", label: "Body", optional: true },
+    },
+  },
 } as const satisfies Record<string, FeatureSchema>;
 
 export type FeatureType = keyof typeof schemas;

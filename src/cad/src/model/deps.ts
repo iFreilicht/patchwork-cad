@@ -47,6 +47,7 @@ const VERSION_PARAMS: Record<string, Record<string, "consume" | "read" | "tool">
   combine: { target: "consume", tools: "tool" },
   sketch: { body: "read" },
   move: { body: "read" },
+  delay: { body: "consume" },
 };
 
 /** How a feature uses the body or bodies in parameter `key`, if it is a version parameter. */

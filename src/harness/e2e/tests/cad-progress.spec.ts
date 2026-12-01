@@ -167,3 +167,29 @@ for (const colorScheme of ["light", "dark"] as const)
       await expect(viewer).not.toHaveAttribute("data-sketches", /\bsketch3\b/);
     });
   });
+
+/** delay() from the library: b waits whenever a changes, the delay on line 7 whenever its seconds do. */
+const delayed = (h: number, seconds: number) => `import { drawRectangle } from "replicad";
+import { body, delay } from "@patchwork-cad/features";
+
+export default function main() {
+  const a = body(() => drawRectangle(5, 5).sketchOnPlane().extrude(${h}));
+  const b = delay({ seconds: 1, body: a });
+  delay(${seconds});
+  return [b];
+}
+`;
+
+test("delay() waits, and again only when its arguments change", async ({ users }) => {
+  test.setTimeout(120_000);
+  const [user] = await users(1);
+  const { page } = user!;
+  await openModel(page);
+  await expect(page.getByRole("toolbar").getByRole("button", { name: "Delay" })).toHaveCount(0);
+  await setModelSource(page, delayed(5, 1.5));
+  await expect(status(page)).toContainText(/build [2-9]\.\d s, slowest delay on line 7 1\.5 s/, { timeout: 30_000 });
+  await setModelSource(page, delayed(6, 1.5));
+  await expect(status(page)).toContainText(/build 1\.\d s, slowest b 1\.0 s/, { timeout: 30_000 });
+  await setModelSource(page, delayed(6, 1.2));
+  await expect(status(page)).toContainText(/build 1\.\d s, slowest delay on line 7 1\.2 s/, { timeout: 30_000 });
+});
