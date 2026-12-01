@@ -117,7 +117,7 @@ The features a build ran (`cached: false`) are exactly those an edit changed and
 
 ### Aborting and restarts
 
-The cache lives in the worker, so Abort and a restart past the heap limit lose it: the next build runs everything, like the first after a load. Without `SharedArrayBuffer` a running build can't be told to stop ([23](23-build-progress.md#what-the-worker-can-report)). For research/23's step 5, a superseded build should therefore finish: it fills the cache, and the waiting build then reuses what the edit didn't change, while an abort makes it run everything. Aborting a superseded build only pays if its remaining time exceeds a full build of the waiting source, which the features' `cost` estimates.
+The cache lives in the worker, so Abort and a restart past the heap limit lose it: the next build runs everything, like the first after a load. Without `SharedArrayBuffer` a running build can't be told to stop ([23](23-build-progress.md#what-the-worker-can-report)). So a superseded build finishes: it fills the cache, and the waiting build then reuses what the edit didn't change, while an abort would make it run everything; and a slow model waits for typing to pause, so that intermediate edits don't build ([23](23-build-progress.md#typing-pauses)).
 
 ### Imports and configurations
 
@@ -206,7 +206,7 @@ The failures found on the way, and their causes: the comparison first differed f
 ## Open
 
 - **Marking where an edit lands** in the view and the timeline, with the features that ran and those the previous build's `uses` predict ([Where an edit lands](#where-an-edit-lands)).
-- **Aborting** loses the cache; a cooperative stop needs a cross-origin-isolated Patchwork, and auto-aborting superseded builds (research/23's step 5) should weigh the lost cache ([Aborting and restarts](#aborting-and-restarts)).
+- **Aborting** loses the cache; a cooperative stop needs a cross-origin-isolated Patchwork ([Aborting and restarts](#aborting-and-restarts)).
 - **Features without names** are named by their line, so moving code reruns them, as the plate's `combine` after a comment above `main`; a name from the statement they are in would survive that ([07](07-poc-modelling-ui.md#open)).
 - **Inside one feature:** a `combine` of 192 tools runs every boolean again when one tool changes.
 - **Persisting across reloads** ([Persisting](#persisting-across-reloads)): costs measured; whether B-reps read back give from-scratch consistent builds is untested, as reused objects already showed identity-dependent results (prisms).

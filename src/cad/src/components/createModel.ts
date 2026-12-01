@@ -1,7 +1,7 @@
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import type { DocHandle, UrlHeads } from "@automerge/automerge-repo";
 import { Engine, type BuildEvent, type BuildResult } from "../kernel/engine.ts";
-import { estimate, loadTimes, PROGRESS_DELAY_MS, PROGRESS_MIN_MS, SLOW_BUILD_MS, storeTimes, timesOf, type FeatureTimes, type RunningFeature } from "./progress.ts";
+import { estimate, fullTime, loadTimes, PAUSE_MS, PROGRESS_DELAY_MS, PROGRESS_MIN_MS, SLOW_BUILD_MS, storeTimes, timesOf, type FeatureTimes, type RunningFeature } from "./progress.ts";
 import type { Imports } from "../kernel/imports.ts";
 import { createImports, headsOf, type ImportedDocument, type ReadImports } from "./imports.ts";
 import type { BuildParams, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, ShownSketch } from "../kernel/protocol.ts";
@@ -129,7 +129,11 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   const [init, setInit] = createSignal<InitTimings>();
   const [initError, setInitError] = createSignal<string>();
   const [last, setLast] = createSignal<BuildResult>();
-  const [building, setBuilding] = createSignal(false);
+  const [running, setBuilding] = createSignal(false);
+  /** Whether an edit waits for typing to pause before it builds (`edited`). */
+  const [pausing, setPausing] = createSignal(false);
+  /** A build runs or waits, so the view isn't the code's result. */
+  const building = () => running() || pausing();
   const [documents, setDocuments] = createSignal<ImportedDocument[]>([]);
   const [held, setHeld] = createSignal<HeldDocument[]>([]);
   const [progress, setProgress] = createSignal<BuildProgress>();
@@ -318,12 +322,36 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
     const stillHeld = plan.locked && held().length > 0 && movedDocs.every((d) => held().some((h) => h.doc === d.doc && h.latest.join("|") === d.latest.join("|")));
     engine.build(source, values, stillHeld ? plan.locked!.imports : plan.latest.imports);
   };
-  const imports = createImports(() => void rebuild());
+  let pause: ReturnType<typeof setTimeout> | undefined;
+  const buildNow = () => {
+    clearTimeout(pause);
+    pause = undefined;
+    setPausing(false);
+    void rebuild();
+  };
+  /** Whether a build may take long: the last one did, or the model's features took that long when they last ran. */
+  const slow = () => (last()?.timings.total ?? 0) >= SLOW_BUILD_MS || (times !== undefined && fullTime(times) >= SLOW_BUILD_MS);
+  /**
+   * An edit of the code, also through a dialog's field, or of a document the model follows. A slow
+   * model builds once edits pause, so that typing `1.2` doesn't first build `1.`, which a waiting
+   * `1.2` would follow (research/23, "Typing pauses"); a fast one builds at once. A change of the
+   * document that leaves its code as built, e.g. a comment on a face, builds at once, as it costs nothing.
+   */
+  const edited = (code: boolean) => {
+    if (code && (handle.doc()?.content ?? "") === latest) return buildNow();
+    if (!slow() || PAUSE_MS <= 0) return buildNow();
+    clearTimeout(pause);
+    setPausing(true);
+    pause = setTimeout(buildNow, PAUSE_MS);
+  };
+  const imports = createImports(() => edited(false));
   void rebuild();
-  const onChange = () => void rebuild();
+  const onChange = () => edited(true);
   handle.on("change", onChange);
-  if (params) createEffect(on(params, onChange, { defer: true }));
+  // Showing another configuration is one action: it builds at once.
+  if (params) createEffect(on(params, buildNow, { defer: true }));
   onCleanup(() => {
+    clearTimeout(pause);
     handle.off("change", onChange);
     imports.dispose();
     engine.dispose();

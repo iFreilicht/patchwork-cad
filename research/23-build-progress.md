@@ -167,8 +167,27 @@ With per-feature caching ([24](24-feature-caching.md#where-an-edit-lands)), only
 
 - **Abort terminates the worker** and starts a new one, which takes 110–150 ms, 360 ms in Firefox ([Restart](#restart), as in [06](06-poc-replicad-in-patchwork.md#re-run-cost)). The edit stays; the view keeps the last result, the timeline marks the features that didn't run, and nothing builds until the next edit. In place of the error, the status bar offers "Build again", for an abort by mistake or a wait that turns out worth it; the new worker has no result to pick in until then, and no feature cache, so that build runs every feature ([24](24-feature-caching.md#aborting-and-restarts)).
 - **No Rebuild button otherwise.** Every change of the code, the parameters or an imported document builds, so the result always matches them; building the same inputs again would only change a model that isn't a function of them, e.g. one that uses `Math.random()`, which should take a parameter instead. Kernel trouble needs none either: the engine replaces its worker by itself, and the next edit builds in the new one ([08](08-module-evaluation.md#conclusions)). If paused rebuilding (Onshape's "Pause regeneration") is ever added, its control builds too.
-- **Superseded builds can be aborted automatically.** The engine finishes a running build even when a newer source waits ([`engine.ts`](../src/cad/src/kernel/engine.ts)), which costs nothing for parts but whole seconds for a slow model edited while it builds. An abort costs a restart and the worker's state of the shown build: picking and rollback wait for the new build, and the feature cache is lost, so the waiting build runs every feature ([24](24-feature-caching.md#aborting-and-restarts)). With estimates, the engine terminates a superseded build only if its remaining time exceeds a restart and a full build of the waiting source; otherwise the finished build fills the cache, which the waiting build reuses.
+- **Superseded builds finish.** The engine finishes a running build even when a newer source waits ([`engine.ts`](../src/cad/src/kernel/engine.ts)), and only the newest waits. Aborting it would cost a restart and the worker's state of the shown build: picking and rollback would wait for the new build, and the feature cache would be lost, so the waiting build would run every feature ([24](24-feature-caching.md#aborting-and-restarts)). Stopping it between features instead needs a cross-origin-isolated page ([What the worker can report](#what-the-worker-can-report)). Typing makes most superseded builds, and a slow model waits for typing to pause instead ([Typing pauses](#typing-pauses)).
 - **Building only up to the marker.** The hook can also stop a build after a given feature, decided before it starts. For a slow model with the marker before its slow features, they would then not run at all. The editor shows results past the marker (`result` in [`protocol.ts`](../src/cad/src/kernel/protocol.ts)), so this only pays for models where it matters, e.g. as an option of the marker.
+
+### Typing pauses
+
+Typing `1.2` is three edits, `1`, `1.` and `1.2`. The engine builds the first at once, and the newest of the others waits for it, so a slow model builds twice, and the result of `1.2` comes a whole build later; the cache can't help when a slow feature depends on the number ([24](24-feature-caching.md#closures)). Waiting for a pause in typing avoids that build, at the price of the pause on every edit:
+
+- **Typists' intervals between keys** average 238.66 ms (SD 111.60) over 136 million keystrokes; "For fast typists, the average IKI is ∼120 ms", "while slow typists have an IKI of over 480 ms" ([Dhakal et al. 2018](https://userinterfaces.aalto.fi/136Mkeystrokes/resources/chi-18-analysis.pdf)).
+- **Editors wait about that long before work on the code:** IntelliJ reparses after `AUTOREPARSE_DELAY_DEFAULT = 300` ms ([DaemonCodeAnalyzerSettings.java](https://github.com/JetBrains/intellij-community/blob/master/platform/analysis-impl/src/com/intellij/codeInsight/daemon/DaemonCodeAnalyzerSettings.java)); CodeMirror's linter waits "after a change before running the linter. Defaults to 750ms" ([lint.ts](https://github.com/codemirror/lint/blob/main/src/lint.ts)). Compiler Explorer raised its delay before compiling from 750 to 1500 ms against server load, "as today every slight hesitation triggers re-compilation" ([#6669](https://github.com/compiler-explorer/compiler-explorer/pull/6669)).
+
+So a slow model, one whose last build or whose features as they last ran took at least 1 s, builds once there has been no edit for 300 ms, longer than a mean typist's interval; a fast model builds on every edit, which costs less than waiting. It applies to edits of the code, also through a dialog's field, which writes on every input, and to changes of a followed document, which a collaborator may be typing; showing another configuration, the second build of a held-back document and a change of the document that leaves its code as built, e.g. a comment on a face, build at once. The status bar says "Building…" during the pause, as during a build: the view isn't the code's result. The model decides, not the engine, which sees only sources, not why they changed ([`createModel.ts`](../src/cad/src/components/createModel.ts)).
+
+Typing `1.2` over a `9` in a model that builds in 1.0 s, Chromium, from the last key to the result, three times each (`cad-pause.spec.ts` with `CAD_MEASURE`):
+
+| interval between keys | without pause: builds, ms | with 300 ms: builds, ms |
+|---|---|---|
+| 120 ms | 2, 1,766–1,769 | 1, 1,320–1,323 |
+| 240 ms | 2, 1,533–1,534 | 1, 1,320–1,323 |
+| 480 ms | 2, 1,032–1,050 | 2, 1,348–1,364 |
+
+Typists faster than the pause get the result 0.2–0.45 s sooner and one build instead of two; slow typists get it 0.3 s later and still two builds, as each key is a pause.
 
 ## Suggested order
 
@@ -176,12 +195,12 @@ With per-feature caching ([24](24-feature-caching.md#where-an-edit-lands)), only
 2. The status bar: "Building…" at once; after a delay the running feature, elapsed time, Abort; the estimate from the previous build, stored per user.
 3. Build states in the timeline and the code pane, with statuses as features finish.
 4. The stale view and changed sketches at once.
-5. Aborting superseded builds; "Build again" after an abort.
+5. Typing pauses for slow models; "Build again" after an abort.
 6. A setting to try with users: building up to the marker.
 
 ## Implementation
 
-Steps 1–4 of the [suggested order](#suggested-order):
+Steps 1–5 of the [suggested order](#suggested-order):
 
 - **Library:** `beginBuild({ lenient, onFeature })` ([`feature.ts`](../src/features/src/feature.ts)); `progress.test.ts` checks the calls, also of a feature that fails in a strict build.
 - **Kernel:** the worker's `featureStarted` and `featureDone` messages ([`protocol.ts`](../src/cad/src/kernel/protocol.ts)); the engine forwards them with a `build` and an `ended` event around each build, keeps the features that were done for a build it replaces, and has `abort()` ([`engine.ts`](../src/cad/src/kernel/engine.ts)). An aborted build fails as aborted with the features that were done: the shapes stay, the timeline greys out what didn't run, and nothing builds until the next edit, also not a newer source that waited.
@@ -189,6 +208,7 @@ Steps 1–4 of the [suggested order](#suggested-order):
 - **Status bar:** "Building…" at once in place of the last build time; from 0.5 s the running feature, the ribbed bar, the elapsed time, from 10 s the remaining time, and Abort; after a slow build its slowest feature, e.g. "build 6.1 s, slowest a 2.0 s" ([`StatusBar.tsx`](../src/cad/src/components/StatusBar.tsx)). Without motion where the user asks for reduced motion.
 - **Timeline and code:** entries and lane nodes get `data-build` (done, running, waiting), statuses as features finish, and their last time in the tooltip ([`Timeline.tsx`](../src/cad/src/components/editor/Timeline.tsx)); the code pane ribs the running feature's line ([`CodeEditor.tsx`](../src/cad/src/components/CodeEditor.tsx)).
 - **View:** `Topo.faceOps` and `shapers` in the library; the meshes' `shapers`; the viewer's `built` (the features done), whose stale faces take the see-through material by their geometry groups, and the outlines of changed sketches from `changedSketches` ([`Viewer.tsx`](../src/cad/src/components/Viewer.tsx), [`progress.ts`](../src/cad/src/components/progress.ts)), in the editor and the viewer.
+- **Typing pauses:** `edited` in [`createModel.ts`](../src/cad/src/components/createModel.ts), `PAUSE_MS` and `fullTime` in [`progress.ts`](../src/cad/src/components/progress.ts); `cad-pause.spec.ts` checks that two quick edits of a slow model build once, with "Building…" meanwhile, and that a fast model builds on each, in every browser.
 - **Tests:** `cad-progress.spec.ts` builds three features of 2 s each under a 5 s watchdog in every browser, with the states of the status bar, the timeline and the code pane on the way and an estimate in the second build, aborts a 60 s feature, and pauses M3's build twice, in light and dark mode, for its stale faces and the hole's new outline (screenshots with `CAD_SHOTS`); the library's `progress.test.ts` checks that a cut into a face counts among its features.
 
 ## Open
@@ -196,4 +216,5 @@ Steps 1–4 of the [suggested order](#suggested-order):
 - Whether intermediate bodies would communicate progress better than the stale last result; only users can tell, and the first build of a model, where they would help most, is where they cost most.
 - Progress inside one OCCT operation, and stopping one, which need a `Message_ProgressIndicator` that JS can implement in a custom OCCT build.
 - A cooperative stop between features, which needs a cross-origin-isolated Patchwork; it would keep the feature cache, which an abort loses ([24](24-feature-caching.md#aborting-and-restarts)).
+- Slow typists still build at every key of a slow model; a pause longer than 300 ms would cost every edit more.
 - Matching features of two builds by name fails for unnamed features after their line moved (`extrude@L12#3`, [07](07-poc-modelling-ui.md#open)); position and type can stand in.

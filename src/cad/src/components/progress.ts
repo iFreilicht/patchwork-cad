@@ -10,8 +10,14 @@ export const PROGRESS_DELAY_MS = 500;
 export const PROGRESS_MIN_MS = 500;
 /** From this long on, the remaining time shows in words ("Anything slower than 10 seconds needs a percent-done indicator", Nielsen). */
 export const REMAINING_FROM_MS = 10_000;
-/** Builds at least this long are slow: their feature times are kept in this browser, and the status bar names their slowest feature. */
+/** Builds at least this long are slow: their feature times are kept in this browser, the status bar names their slowest feature, and edits wait for typing to pause. */
 export const SLOW_BUILD_MS = 1000;
+/**
+ * How long a slow model waits after an edit for the next before it builds (research/23, "Typing
+ * pauses"): longer than most typists' interval between keys (mean 239 ms, Dhakal et al. 2018), as
+ * IntelliJ's reparse delay (300 ms). Tests change it through `globalThis.patchworkCadPause`.
+ */
+export const PAUSE_MS = (globalThis as { patchworkCadPause?: number }).patchworkCadPause ?? 300;
 /** Remaining times are overestimated by this factor: a bar that jumps to the end feels faster than one that stalls before it (Harrison et al. 2007). */
 const PESSIMISM = 1.15;
 /** The bar stays below this until the result arrives. */
@@ -35,6 +41,9 @@ export function timesOf(trace: readonly FeatureTrace[], total: number): FeatureT
   const ran = trace.reduce((a, t) => a + t.ms, 0);
   return { features, rest: Math.max(0, total - ran) };
 }
+
+/** What a whole build took by `times`: its features as they last ran, and the rest. */
+export const fullTime = (times: FeatureTimes): number => Object.values(times.features).reduce((a, ms) => a + ms, times.rest);
 
 /** A feature as progress names it. */
 export interface RunningFeature {
