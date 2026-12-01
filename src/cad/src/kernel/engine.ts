@@ -1,5 +1,5 @@
 import type { Imports } from "./imports.ts";
-import type { BuildParams, BuildTimings, Failure, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, RefData, ShownSketch, WorkerRequest, WorkerResponse } from "./protocol.ts";
+import type { BuildParams, BuildTimings, Failure, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, RefData, RefPoints, Rewrite, ShownSketch, WorkerRequest, WorkerResponse } from "./protocol.ts";
 
 /** A build's outcome; `imports` are the documents it was given, the same object, e.g. to tell which version of them it built with. */
 export type BuildResult =
@@ -22,7 +22,7 @@ interface Running {
 }
 
 type Request = Exclude<WorkerRequest, { type: "build" }>;
-type Answer = Extract<WorkerResponse, { type: "rolledBack" | "picked" | "resultMeshed" | "differenceMeshed" | "checked" | "located" | "refsMade" | "exported" }>;
+type Answer = Extract<WorkerResponse, { type: "rolledBack" | "picked" | "resultMeshed" | "differenceMeshed" | "checked" | "located" | "refsMade" | "exported" | "rewritten" }>;
 
 export interface EngineStats {
   /** Builds requested with build(). */
@@ -40,6 +40,8 @@ export interface EngineCallbacks {
   /** OCCT has loaded, in the first worker or in a replacement. */
   onReady: (timings: InitTimings) => void;
   onInitFailed: (message: string) => void;
+  /** Where references to pieces resolved in earlier builds, read as each build starts (research/24-piece-names.md). */
+  points?: () => RefPoints | undefined;
 }
 
 /**
@@ -101,9 +103,15 @@ export class Engine {
   }
 
   /** The reference for entity `index` of body `body` in the last build: its code, and as data. */
-  async pick(body: string, kind: "face" | "edge", index: number): Promise<{ code: string; ref: RefData | undefined }> {
-    const answer = await this.#request({ type: "pick", id: this.#nextId++, body, kind, index });
+  async pick(body: string, kind: "face" | "edge", index: number, point?: [number, number, number]): Promise<{ code: string; ref: RefData | undefined }> {
+    const answer = await this.#request({ type: "pick", id: this.#nextId++, body, kind, index, ...(point ? { point } : {}) });
     return answer.type === "picked" ? { code: answer.code, ref: answer.ref } : { code: "", ref: undefined };
+  }
+
+  /** The references of the last build that name a piece by its number, with what a pick writes for them now. */
+  async rewrites(): Promise<Rewrite[]> {
+    const answer = await this.#request({ type: "rewrites", id: this.#nextId++ });
+    return answer.type === "rewritten" ? answer.rewrites : [];
   }
 
   /** The references to `faces` of the last build, as data, null for a face that has none. */
@@ -181,7 +189,7 @@ export class Engine {
         this.#loaded = true;
         this.#callbacks.onReady(message.timings);
       } else if (message.type === "init-failed") this.#callbacks.onInitFailed(message.message);
-      else if (message.type === "rolledBack" || message.type === "picked" || message.type === "resultMeshed" || message.type === "differenceMeshed" || message.type === "checked" || message.type === "located" || message.type === "refsMade" || message.type === "exported" || message.type === "requestFailed") {
+      else if (message.type === "rolledBack" || message.type === "picked" || message.type === "resultMeshed" || message.type === "differenceMeshed" || message.type === "checked" || message.type === "located" || message.type === "refsMade" || message.type === "exported" || message.type === "rewritten" || message.type === "requestFailed") {
         const pending = this.#pending.get(message.id);
         this.#pending.delete(message.id);
         if (message.type === "requestFailed") pending?.reject(new Error(message.message));
@@ -256,7 +264,8 @@ export class Engine {
     this.#running = { id: this.#nextId++, source, params, imports, started: performance.now(), done: [], feature: undefined };
     this.#callbacks.onProgress?.({ kind: "build" });
     // A new worker runs it as soon as OCCT has loaded.
-    this.#worker.postMessage({ type: "build", id: this.#running.id, source, imports, ...(params ? { params } : {}) });
+    const points = this.#callbacks.points?.();
+    this.#worker.postMessage({ type: "build", id: this.#running.id, source, imports, ...(params ? { params } : {}), ...(points ? { points } : {}) });
     this.#watch();
   }
 

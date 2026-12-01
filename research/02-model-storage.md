@@ -94,4 +94,4 @@ import logo from "automerge:3RtmWqXcDkz8hPvN5sYbJ7uELfAa" with { type: "text" };
 
 ## Open
 
-- The shape of feature references (edges, faces): [03-topological-naming.md](03-topological-naming.md#recommendation) recommends history-based names rooted in feature variables and sketch segment ids, cross-checked by geometry and written as JS expressions like `edge(f1.end, f1.side.front).piece(notch, 1)`. [PoC 2](07-poc-modelling-ui.md#the-reference-syntax) prototypes them; adopting them for the product is not decided yet.
+- The shape of feature references (edges, faces): [03-topological-naming.md](03-topological-naming.md#recommendation) recommends history-based names rooted in feature variables and sketch segment ids, cross-checked by geometry and written as JS expressions like `edge(f1.end, f1.side.front).beside(f1.side.right)` ([24](24-piece-names.md)). [PoC 2](07-poc-modelling-ui.md#the-reference-syntax) prototypes them; adopting them for the product is not decided yet.

@@ -2,8 +2,9 @@
  * The reference sweep (research/17-parameters.md, "Parameters stress references"): the examples,
  * built with each numeric parameter scaled and with other rib lists, and every broken feature
  * classified. A reference that reports itself as broken does so because the geometry it names is
- * gone (`gone`), because its `near` hint vetoes the piece it names after a dimension grew
- * (`hint`), or because OCCT fails on the changed geometry (`kernel`).
+ * gone (`gone`), because the point it resolved to before vetoes the piece a number in it names
+ * (`hint`), or because OCCT fails on the changed geometry (`kernel`). The examples name pieces by
+ * the faces they touch (research/24-piece-names.md), which a dimension that grows doesn't change.
  */
 import { beforeAll, expect, test } from "vitest";
 import { beginBuild, currentTrace } from "../src/runtime.ts";
@@ -27,13 +28,11 @@ function kindOf(message: string): Kind | undefined {
 const EXPECTED: Record<string, Kind> = {
   "m1 w×0.25": "gone",
   "m1 w×0.5": "gone",
-  "m1 w×3": "hint",
   "m1 a×0.25": "gone",
   "m1 a×2": "gone",
   "m1 a×3": "gone",
   "m3 w×0.25": "gone",
   "m3 w×0.5": "gone",
-  "m3 w×3": "hint",
   "m3 d×0.25": "kernel",
   "m3 ribs=[]": "gone",
 };

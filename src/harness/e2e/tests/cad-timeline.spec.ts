@@ -150,9 +150,9 @@ test("features move by drag and drop within their dependencies, rewiring the cha
   // The drag didn't open the dialog.
   await expect(editorView(page)).toHaveAttribute("data-open", "");
 
-  // chamfer1 refers to notch, so it can't go before it.
-  await dragTo(page, timelineEntry(page, "chamfer1"), 3);
-  await expect(page.locator(".cad-model__notice")).toHaveText("chamfer1 can't move before notch, which it uses.");
+  // chamfer1 refers to extrude1, so it can't go before it.
+  await dragTo(page, timelineEntry(page, "chamfer1"), 1);
+  await expect(page.locator(".cad-model__notice")).toHaveText("chamfer1 can't move before extrude1, which it uses.");
   expect(await modelSource(page)).toBe(moved);
 });
 

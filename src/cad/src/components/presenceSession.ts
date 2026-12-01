@@ -58,6 +58,8 @@ export class PresenceSession {
   #flush: ReturnType<typeof setTimeout> | undefined;
   #resend: ReturnType<typeof setInterval> | undefined;
   #nextView = 0;
+  /** When presence last started (`Date.now()`). */
+  #since = 0;
   /** For diagnosis: messages sent and received, and when. */
   readonly #stats = { sent: 0, lastSent: 0, received: 0, lastReceived: 0 };
   /** Called when the last view has left. */
@@ -118,6 +120,15 @@ export class PresenceSession {
     });
   }
 
+  /**
+   * Whether no other tab of the model, of anyone, ours too, shows it: undefined until presence has
+   * run for two heartbeats, by when the others have been heard, or while it doesn't run.
+   */
+  alone(): boolean | undefined {
+    if (!this.#presence.running || Date.now() - this.#since < 2 * this.#options.heartbeatMs) return undefined;
+    return this.#presence.getPeerStates().peers.every((peer) => !peer.value?.cad);
+  }
+
   onChange(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
@@ -127,6 +138,7 @@ export class PresenceSession {
   start(): void {
     if (this.#presence.running || !this.#contactUrl || !this.#views.size) return;
     this.#presence.start({ initialState: { cad: this.#state() }, heartbeatMs: this.#options.heartbeatMs, peerTtlMs: this.#options.peerTtlMs });
+    this.#since = Date.now();
     this.#resend = setInterval(this.#send, this.#options.resendMs);
     this.#changed();
   }

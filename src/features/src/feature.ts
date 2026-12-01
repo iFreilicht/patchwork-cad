@@ -5,7 +5,7 @@
 import { cast, type AnyShape } from "replicad";
 import { refForm, setFeaturePrinter, type Vec } from "./names.ts";
 import type { Kind, Shape } from "./oc.ts";
-import { capture, Named, Ref, resolveAll } from "./refs.ts";
+import { capture, Named, Ref, resolveAll, weighted } from "./refs.ts";
 import { entities, indexOf, namingTime, type Topo } from "./topo.ts";
 import { arrange, extentOf, RegionRef, regionCode, regionRef, resolveRegion, samplePath, type Arrangement, type Fill, type Frame, type Path, type Region } from "./profile.ts";
 
@@ -140,6 +140,12 @@ export interface RefDiagnostic {
   message?: string;
   /** Replacement code, offered to the user. */
   suggestion?: string;
+  /**
+   * Where a reference to one of several pieces or edges resolved to (`at`, if it did), which an
+   * editor keeps beside the code by `key` and gives the next build (`BuildOptions.points`) to check
+   * it by (research/24-piece-names.md); without `at`, the point it was checked by stays.
+   */
+  point?: { key: string; at?: Vec };
 }
 
 export interface TraceEntry {
@@ -179,6 +185,8 @@ export interface BuildOptions {
   lenient: boolean;
   /** Called with a feature's trace entry when it starts and when it is done, e.g. for an editor's progress (research/23). */
   onFeature?: (entry: TraceEntry, done: boolean) => void;
+  /** Where references resolved to in earlier builds, by `RefDiagnostic.point.key`; a reference with a point in the code keeps that. */
+  points?: Readonly<Record<string, readonly number[]>>;
 }
 
 interface BuildContext extends BuildOptions {
@@ -218,8 +226,12 @@ export class FeatureError extends Error {
 /** What a feature's build function gets besides its parameters. */
 export interface FeatureContext {
   name: string;
-  /** Resolves a reference parameter against a body, recording its status; throws a FeatureError if it is broken. */
-  resolve(body: Body, param: string, refs: Ref | Ref[], multi: boolean): Shape[];
+  /**
+   * Resolves a reference parameter against a body, recording its status; throws a FeatureError if
+   * it is broken. `multi`: whether it takes several entities, or a test of whether several are as
+   * good as one, e.g. pieces of a face in one plane for a sketch on it.
+   */
+  resolve(body: Body, param: string, refs: Ref | Ref[], multi: boolean | ((shapes: Shape[]) => boolean)): Shape[];
   /** The indices of the regions of `sketch` that parameter `param` names, all of one if it names none; throws a FeatureError if it is broken. */
   resolveRegions(sketch: Sketch, param: string, refs: unknown): number[];
 }
@@ -239,13 +251,32 @@ function makeContext(name: string, diagnostics: RefDiagnostic[]): FeatureContext
         diagnostics.push({ param, body: body.name, kind: "face", matches: [], ...at, code, status: "missing", message: `${param}: ${code} is not a reference` });
         throw new FeatureError(`${param}: ${code} is not a reference`, diagnostics);
       }
-      const { whole, parts } = resolveAll(topo, list, multi);
+      const alike = typeof multi === "function" ? multi : undefined;
+      const pointKey = (r: Ref) => `${name} ${r.key}`;
+      const at = (r: Ref): Vec | undefined => {
+        const p = context.points?.[pointKey(r)];
+        return p?.length === 3 ? [p[0]!, p[1]!, p[2]!] : undefined;
+      };
+      const withPoints = (list as Ref[]).map((r) => {
+        const p = r.near ? undefined : at(r);
+        return p ? new Ref(r.kind, r.names, p) : r;
+      });
+      const resolved = resolveAll(topo, withPoints, multi !== false);
+      let { whole } = resolved;
+      const { parts } = resolved;
+      if (alike && "ok" in whole && whole.ok.length > 1 && !alike(whole.ok)) {
+        const why = `${whole.ok.length} entities match ${list.map(String).join(", ")}`;
+        whole = { ambiguous: whole.ok, why };
+        parts.forEach((r, i) => "ok" in r && (parts[i] = { ambiguous: r.ok, why }));
+      }
       parts.forEach((r, index) => {
         const ok = "ok" in whole || "ok" in r;
         const kind = list[index]!.kind;
         const matches = ("ok" in r ? r.ok : "ambiguous" in r ? r.ambiguous : []).map((e) => indexOf(topo, kind, e));
         const status = ok ? "ok" : "missing" in r ? "missing" : "ambiguous";
         const d: RefDiagnostic = { param, body: body.name, kind, matches, ...(Array.isArray(input) ? { index } : {}), code: String(list[index]), status };
+        const written = list[index]!;
+        if (!written.near && (r.pieces || at(written))) d.point = { key: pointKey(written), ...("ok" in r && r.pieces ? { at: weighted(r.ok, kind) } : {}) };
         if (!ok && !("ok" in r)) {
           d.message = "missing" in r ? r.missing : r.why;
           if (r.suggestion) d.suggestion = suggestionCode(topo, kind, r.suggestion);
@@ -362,9 +393,9 @@ export function entityIndex(b: Body, kind: Kind, e: Shape): number {
   return indexOf(b.topo, kind, e);
 }
 
-/** The reference the GUI writes for entity `index` of body `b`. */
-export function pick(b: Body, kind: Kind, index: number): Ref {
+/** The reference the GUI writes for entity `index` of body `b`, picked at `point` (research/24-piece-names.md). */
+export function pick(b: Body, kind: Kind, index: number, point?: Vec): Ref {
   const e = entities(b.topo, kind)[index];
   if (!e) throw new Error(`pick: ${b.name} has no ${kind} ${index}`);
-  return capture(b.topo, kind, e);
+  return capture(b.topo, kind, e, point);
 }

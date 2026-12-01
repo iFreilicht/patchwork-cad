@@ -5,7 +5,7 @@
  */
 import { Shape as ReplicadShape, type AnyShape } from "replicad";
 import type { BRepAlgoAPI_BuilderAlgo } from "replicad-opencascadejs";
-import { describe, describeFace, dot, scale, sub, unit, type Vec } from "./geom.ts";
+import { describe, describeFace, dist, dot, scale, sub, unit, type Vec } from "./geom.ts";
 import { key, piece, type Name } from "./names.ts";
 import { listToArray, oc, progress, ShapeIndex, subShapes, type Shape } from "./oc.ts";
 import type { Ref } from "./refs.ts";
@@ -101,7 +101,17 @@ export const sketch = defineFeature<{ plane: Frame | Ref; profile: Profile; body
     if (isFrame(plane)) return placed(plane);
     if (body === undefined) throw new FeatureError("a sketch on a face needs the face's body");
     expectBody(body, "body");
-    const [face] = ctx.resolve(body, "plane", plane, false);
+    // Pieces of a face in one plane give one sketch plane (research/24-piece-names.md).
+    const frames = (faces: Shape[]) => faces.map(frameOnFace);
+    const same = (a: Frame, b: Frame) => dist(a.origin, b.origin) < 1e-6 && dist(a.normal, b.normal) < 1e-9;
+    const [face] = ctx.resolve(body, "plane", plane, (faces) => {
+      try {
+        const [first, ...rest] = frames(faces);
+        return rest.every((f) => same(first!, f));
+      } catch {
+        return false;
+      }
+    });
     return placed(frameOnFace(face!));
   },
 });

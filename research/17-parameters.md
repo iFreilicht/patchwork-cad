@@ -87,17 +87,16 @@ Two other designs were confusing in use. A layer of values each user tries over 
 
 ### Parameters stress references
 
-Changing a parameter is a fuzzer for topological naming ([03](03-topological-naming.md#recommendation)). Some references carry absolute coordinates, which a changed dimension moves away from: `piece(notch, 1, { near: [49.75, 0, 20] })` in M1, and `faceAt(near)` for adopted bodies, which picks the face "whose centroid was nearest to `near`" ([`refs.ts`](../src/features/src/refs.ts)). A loop parameter (M3's `ribs`) changes which features exist. Lenient builds pass a failed feature's input through ([07](07-poc-modelling-ui.md#the-feature-library)), so a configuration can look plausible and be wrong; the editor, the viewer and embeds therefore show the build's problems in the status bar.
+Changing a parameter is a fuzzer for topological naming ([03](03-topological-naming.md#recommendation)). Some references carry absolute coordinates, which a changed dimension moves away from: `faceAt(near)` for adopted bodies, which picks the face "whose centroid was nearest to `near`" ([`refs.ts`](../src/features/src/refs.ts)), and the points the editor keeps for references to pieces ([24](24-piece-names.md#implementation)). A loop parameter (M3's `ribs`) changes which features exist. Lenient builds pass a failed feature's input through ([07](07-poc-modelling-ui.md#the-feature-library)), so a configuration can look plausible and be wrong; the editor, the viewer and embeds therefore show the build's problems in the status bar.
 
-The sweep ([`sweep.test.ts`](../src/features/test/sweep.test.ts)) builds M1, M3 and M4 with each numeric parameter scaled by 0.25, 0.5, 0.75, 0.9, 1.1, 1.25, 1.5, 2 and 3, and M3 with five other rib lists: 125 builds, 11 of which break, each for one of three reasons:
+The sweep ([`sweep.test.ts`](../src/features/test/sweep.test.ts)) builds M1, M3 and M4 with each numeric parameter scaled by 0.25, 0.5, 0.75, 0.9, 1.1, 1.25, 1.5, 2 and 3, and M3 with five other rib lists: 125 builds, 9 of which break, each for one of two reasons:
 
 | Reason | Builds | What happens |
 |---|---|---|
 | The geometry the reference names is gone | 8 | M1's notch leaves the plate or sits on its edge (`w` × 0.25 and × 0.5, `a` × 0.25, × 2 and × 3), so the edge or the face pieces it splits don't exist; M3's rib leaves the bracket (`w` × 0.25 and × 0.5); `ribs = []` makes no `rib0`. The reference reports "nothing matches", correctly: the design changed. |
-| A `near` hint vetoes the right piece | 2 | `w` × 3 in M1 and M3: the piece index still names the right piece, but the hint's absolute point is now nearer another piece's centroid. Without the hints, M1 with `w` = 180 resolves the chamfer's edge to the same entity as with 60 (index 15); with them, it is "ambiguous". |
 | OCCT fails | 1 | M3's fillet with `d` × 0.25: the rib reaches past the base ([04](04-kernel-robustness.md)). |
 
-No reference resolved to a visibly wrong entity, but the sweep can't tell a wrong entity from a right one; the hints are what would. They fail safe, and too early: hints relative to the part's size, or ones that only decide between candidates instead of vetoing, would survive scaling.
+No reference resolved to a visibly wrong entity, but the sweep can't tell a wrong entity from a right one. The examples name pieces by the faces they touch (`beside`), which tripling `w` doesn't change; with points in the code, `w` × 3 in M1 and M3 was reported as ambiguous although the piece number still named the right piece. The points the editor keeps only decide between a number's alternatives, and follow the model from build to build, but a jump such as × 3 within one edit can still make another piece nearer.
 
 ## In Patchwork
 
@@ -197,4 +196,4 @@ Every open proxy builds the model in its own kernel worker, and each worker hold
 - `enum` as a choice in the dialog; units other than millimetres for display.
 - Values of a renamed parameter that a rename in the code pane leaves behind in configurations, and stale `paramConfig` keys.
 - A customizer: an embed's view of the parameters, to edit a configuration without opening the editor; and showing only some of `return`'s outputs in a configuration ([15](15-bodies.md#output)).
-- `near` hints that survive scaling ([above](#parameters-stress-references)).
+- Points that survive a dimension's jump within one edit ([above](#parameters-stress-references)).

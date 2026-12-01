@@ -5,12 +5,12 @@ import * as replicad from "replicad";
 import { createBuilder } from "replicad-evaluator/builder";
 import { createBrowserCodeEvaluator } from "replicad-evaluator/evaluate/browser";
 import * as features from "@patchwork-cad/features";
-import { beginBuild, changedVolume, currentTrace, liveBodies, locate, meshIds, outline, owners, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { beginBuild, changedVolume, pieceRewrites, currentTrace, liveBodies, locate, meshIds, outline, owners, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
 import { loadFonts, mayDrawText } from "./fonts.ts";
 import { moduleKey, type Imports } from "./imports.ts";
 import { dataNamespace, evaluate, fileNamespace, lineFromStack, type Namespace } from "./modules.ts";
 import { DERIVED, prepare, prepareImported, PrepareError, PROVIDED, type Resolve } from "./prepare.ts";
-import type { BuildParams, BuildTimings, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, ShownSketch, SketchRegion, WorkerRequest, WorkerResponse } from "./protocol.ts";
+import type { BuildParams, BuildTimings, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, RefPoints, ShownSketch, SketchRegion, WorkerRequest, WorkerResponse } from "./protocol.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -322,7 +322,7 @@ function indices(body: features.Body, faces: MeshedShape["faces"], edges: Meshed
   };
 }
 
-async function build(id: number, source: string, buildParams: BuildParams | undefined, imports: Imports): Promise<void> {
+async function build(id: number, source: string, buildParams: BuildParams | undefined, imports: Imports, points: RefPoints | undefined): Promise<void> {
   params = buildParams;
   resolveInto = resolver(imports);
   paramValues = { params: {}, derived: {} };
@@ -345,6 +345,7 @@ async function build(id: number, source: string, buildParams: BuildParams | unde
   // A message per feature, which also tells the engine's watchdog that the build is alive (research/23).
   beginBuild({
     lenient: true,
+    ...(points ? { points } : {}),
     onFeature: (t, done) => post(done ? { type: "featureDone", id, feature: brief(t) } : { type: "featureStarted", id, name: t.name, featureType: t.type, line: t.line, variable: t.variable }),
   });
   const result = (await builder.buildShapesFromCode(source).finally(() => (buildModule = undefined))) as
@@ -437,6 +438,8 @@ function answer(request: Exclude<WorkerRequest, { type: "build" | "check" | "exp
       }
     });
     post({ type: "refsMade", id: request.id, refs });
+  } else if (request.type === "rewrites") {
+    post({ type: "rewritten", id: request.id, rewrites: pieceRewrites(lastTrace) });
   } else if (request.type === "locate") {
     const shown = request.bodies.flatMap((name) => {
       const body = bodies.get(name);
@@ -451,7 +454,7 @@ function answer(request: Exclude<WorkerRequest, { type: "build" | "check" | "exp
   } else {
     const body = bodies.get(request.body);
     if (!body) throw new Error(`No body ${request.body} in the last build`);
-    post({ type: "picked", id: request.id, code: pickCode(body, request.kind, request.index, lastTrace), ref: pickData(body, request.kind, request.index) });
+    post({ type: "picked", id: request.id, code: pickCode(body, request.kind, request.index, lastTrace, request.point), ref: pickData(body, request.kind, request.index, request.point) });
   }
 }
 
@@ -489,7 +492,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     }
     return;
   }
-  enqueue(() => build(request.id, request.source, request.params, request.imports ?? {}).catch((error: unknown) =>
+  enqueue(() => build(request.id, request.source, request.params, request.imports ?? {}, request.points).catch((error: unknown) =>
     post({
       type: "failed",
       id: request.id,

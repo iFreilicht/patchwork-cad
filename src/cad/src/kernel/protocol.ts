@@ -1,4 +1,4 @@
-import type { Owned, RefDiagnostic } from "@patchwork-cad/features/runtime";
+import type { Owned, PieceRewrite, RefDiagnostic } from "@patchwork-cad/features/runtime";
 import type { ReplicadMeshedEdges, ReplicadMeshedFaces } from "replicad-threejs-helper";
 import type { Imports } from "./imports.ts";
 
@@ -112,6 +112,12 @@ export interface ModelError {
   kind: "import" | "syntax" | "runtime" | "kernel" | "mesh";
 }
 
+/** A reference that names a piece by its number, and what a pick writes for it now (`PieceRewrite` of the feature library). */
+export type Rewrite = PieceRewrite;
+
+/** Where references to pieces resolved in earlier builds (`CadData.points`, research/24-piece-names.md). */
+export type RefPoints = Record<string, number[]>;
+
 /** Values of a model's parameters, by key, that replace those of its `defaultParams`. */
 export type BuildParams = Record<string, unknown>;
 
@@ -123,11 +129,11 @@ export interface ParamValues {
 
 export type WorkerRequest =
   /** `params`: values of parameters that replace the model's defaults (research/17-parameters.md); `imports`: the documents it imports. */
-  | { type: "build"; id: number; source: string; params?: BuildParams; imports?: Imports }
+  | { type: "build"; id: number; source: string; params?: BuildParams; imports?: Imports; points?: RefPoints }
   /** The bodies visible before feature `feature` of the last build (or after it), for picking while it is edited and for the timeline marker. */
   | { type: "rollback"; id: number; feature: string; after?: boolean }
-  /** The reference code for entity `index` of body `body` of the last build. */
-  | { type: "pick"; id: number; body: string; kind: "face" | "edge"; index: number }
+  /** The reference code for entity `index` of body `body` of the last build, picked at `point`. */
+  | { type: "pick"; id: number; body: string; kind: "face" | "edge"; index: number; point?: [number, number, number] }
   /** Body `body` of the last build, meshed, e.g. a feature's result past the timeline marker. */
   | { type: "result"; id: number; body: string }
   /** The volume feature `feature` of the last build added or removed, meshed, for hovering a feature whose schema says `hover: "difference"`. */
@@ -136,6 +142,8 @@ export type WorkerRequest =
   | { type: "refs"; id: number; faces: { body: string; index: number }[] }
   /** The entities of bodies `bodies` of the last build that each of `refs` names, e.g. collaborators' picks. */
   | { type: "locate"; id: number; bodies: string[]; refs: RefData[] }
+  /** The references of the last build that name a piece by its number, with what a pick writes for them now (research/24-piece-names.md). */
+  | { type: "rewrites"; id: number }
   /** A trial build of `source` without meshing, e.g. before moving a Custom Script; it leaves the last build as it is. */
   | { type: "check"; id: number; source: string; params?: BuildParams; imports?: Imports }
   /** What the JS module of document `specifier` exports, as far as it is JSON, run with `imports`, the documents it imports and itself (research/21, "Dropping, pasting, inserting"). */
@@ -162,4 +170,5 @@ export type WorkerResponse =
   /** The trial build's error, or how many of its features are broken or failed, and which. */
   | { type: "checked"; id: number; error: ModelError | undefined; problems: number; failures: Failure[] }
   | { type: "exported"; id: number; value: unknown }
+  | { type: "rewritten"; id: number; rewrites: Rewrite[] }
   | { type: "requestFailed"; id: number; message: string };

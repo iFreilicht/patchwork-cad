@@ -26,6 +26,8 @@ export interface ViewPresenceHandle {
   set(state: PresenceUpdate): void;
   /** Other users' views of the model. */
   peers: Accessor<PeerView[]>;
+  /** Whether no other tab shows the model (`PresenceSession.alone`). */
+  alone(): boolean | undefined;
 }
 
 /** Joins the model's presence with one view, for as long as the calling Solid owner lives. */
@@ -48,7 +50,7 @@ export function joinPresence(element: HTMLElement, handle: DocHandle<unknown>, t
     off();
     view.leave();
   });
-  return { set: view.set, peers };
+  return { set: view.set, peers, alone: () => s.alone() };
 }
 
 /** Contacts' own presence colours, which they choose in Patchwork's account picker, by contact; shared by all sessions in this tab. */

@@ -112,6 +112,8 @@ export interface ModelOptions {
    * document shown read-only, e.g. at an old version. The viewer and embeds read them.
    */
   writeLocks?: boolean;
+  /** Whether this tool writes where references to pieces resolved (`CadData.points`): only the editor does, as it does locks. */
+  writePoints?: boolean;
 }
 
 /**
@@ -272,7 +274,11 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   };
 
   const engine = new Engine({
-    onResult: (result) => void onResult(result),
+    onResult: (result) => {
+      if (options.writePoints && !handle.isReadOnly()) writePoints(handle, result);
+      void onResult(result);
+    },
+    points: () => handle.doc()?.cad?.points,
     onProgress,
     onReady: (timings) => setInit(timings),
     onInitFailed: setInitError,
@@ -341,6 +347,33 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   };
   const model: Model = { engine, shapes, sketches, error, trace, init, initError, last, building, progress, buildStates, abort: () => engine.abort(), status, params: () => params?.(), paramValues, imports: shownImports, documents, held };
   return model;
+}
+
+/**
+ * Keeps where each reference to a piece resolved in `result` (`RefDiagnostic.point`) in the document,
+ * for the next build to check it by (research/24-piece-names.md). A reference that didn't resolve
+ * keeps its point; one no longer in the model loses it, once a build ran the whole model.
+ */
+export function writePoints(handle: DocHandle<CadModelDoc>, result: BuildResult): void {
+  const stored = handle.doc()?.cad?.points ?? {};
+  const round = (x: number) => Math.round(x * 1e6) / 1e6;
+  const found = new Map<string, number[]>();
+  const used = new Set<string>();
+  for (const t of result.trace)
+    for (const d of t.refs) {
+      if (!d.point) continue;
+      used.add(d.point.key);
+      if (d.point.at) found.set(d.point.key, d.point.at.map(round));
+    }
+  const changed = [...found].filter(([key, at]) => stored[key]?.join() !== at.join());
+  const gone = result.ok ? Object.keys(stored).filter((key) => !used.has(key)) : [];
+  if (!changed.length && !gone.length) return;
+  handle.change((d) => {
+    const cad = (d.cad ??= {});
+    const points = (cad.points ??= {});
+    for (const [key, at] of changed) points[key] = at;
+    for (const key of gone) delete points[key];
+  });
 }
 
 /** The data attributes the e2e specs read from a tool's root element, as getters so that a JSX spread tracks them. */

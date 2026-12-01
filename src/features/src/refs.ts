@@ -3,7 +3,7 @@
  * history names, with split indices cross-checked by geometry.
  */
 import { describe, dist, type Vec } from "./geom.ts";
-import { chain, isDescendant, key, lastLevel, piece, printAll, RESERVED, rootKey, type Name } from "./names.ts";
+import { chain, isDescendant, key, matchAt, piece, pieceKey, plain, print, printAll, RESERVED, rootKey, type Name } from "./names.ts";
 import type { Kind, Shape } from "./oc.ts";
 import { entities, histOf, indexOf, type Topo } from "./topo.ts";
 
@@ -27,6 +27,21 @@ export class Ref {
       this.kind,
       this.names.map((n) => piece(n, featureName(op), k)),
       hint?.near,
+    );
+  }
+
+  /**
+   * The pieces split from this face that touched all of `faces` when they were split, e.g.
+   * `extrude1.side.front.beside(extrude1.side.right)`; of an edge, the one that ends at them, also
+   * of several edges between the same faces (research/24-piece-names.md).
+   */
+  beside(...faces: Ref[]): Ref {
+    if (!faces.length) throw new TypeError("beside(): expected at least one face");
+    const of = faces.map(faceNames);
+    return new Ref(
+      this.kind,
+      this.names.map((n) => ({ t: "beside", of: n.t === "edge" && n.n === 1 ? { ...n, n: 0 } : n, faces: of })),
+      this.near,
     );
   }
 
@@ -138,24 +153,14 @@ export function any(...refs: Ref[]): Ref {
   );
 }
 
-/** `suggestion`: a likely replacement offered to the user, never applied silently. */
-export type Resolution = { ok: Shape[] } | { missing: string; suggestion?: Shape[] } | { ambiguous: Shape[]; why: string; suggestion?: Shape[] };
-
-const centroid = (es: Shape[], kind: Kind): Vec => {
-  const cs = es.map((e) => describe(e, kind).centroid);
-  return [0, 1, 2].map((i) => cs.reduce((a, c) => a + c[i]!, 0) / cs.length) as unknown as Vec;
-};
+/**
+ * `suggestion`: a likely replacement offered to the user, never applied silently. `pieces`: the
+ * reference names one of several pieces or edges, by a number or by `beside`, so that the point it
+ * resolved to checks it (a number) or suggests a replacement (both) in later builds (`Ref.near`).
+ */
+export type Resolution = ({ ok: Shape[] } | { missing: string; suggestion?: Shape[] } | { ambiguous: Shape[]; why: string; suggestion?: Shape[] }) & { pieces?: boolean };
 
 const named = (t: Topo, kind: Kind, i: number, of: Name) => [...histOf(t, kind, i).values()].some((n) => isDescendant(n, of));
-
-/** Entities grouped by their piece index k at the split level `<parent>.piece(op, k)`, descendants included. */
-function splitGroups(t: Topo, kind: Kind, parent: Name, op: string): Map<number, Shape[]> {
-  const groups = new Map<number, Shape[]>();
-  entities(t, kind).forEach((e, i) => {
-    for (let k = 1; k <= 16; k++) if (named(t, kind, i, piece(parent, op, k))) groups.set(k, [...(groups.get(k) ?? []), e]);
-  });
-  return groups;
-}
 
 type At = Extract<Name, { t: "at" }>;
 
@@ -216,38 +221,150 @@ export function resolve(t: Topo, ref: Ref, multi: boolean): Resolution {
   return "ok" in nearest ? { ambiguous: nearest.ok, why: why.join("; "), suggestion: nearest.ok } : { missing: why.join("; ") };
 }
 
+/** The `beside` names in a reference, with the kind of entity each names. */
+function besides(n: Name, kind: Kind, out: { kind: Kind; name: Name }[] = []): { kind: Kind; name: Name }[] {
+  switch (n.t) {
+    case "beside":
+      out.push({ kind, name: n });
+      besides(n.of, kind, out);
+      for (const f of n.faces) for (const x of f) besides(x, "face", out);
+      break;
+    case "piece":
+      besides(n.of, kind, out);
+      break;
+    case "edge":
+      for (const side of n.sides) for (const x of side) besides(x, "face", out);
+      break;
+    case "blend":
+      for (const x of n.edge) besides(x, "edge", out);
+      break;
+  }
+  return out;
+}
+
+/** Why a reference is ambiguous because one of its `beside` names more than one piece, if it is. */
+function besideAmbiguity(t: Topo, names: readonly Name[]): string | undefined {
+  for (const { kind, name } of names.flatMap((n) => besides(n, kind0(n)))) {
+    const pieces = new Set<string>();
+    entities(t, kind).forEach((_, i) => {
+      for (const n of histOf(t, kind, i).values()) {
+        const k = pieceKey(n, name);
+        if (k !== undefined) pieces.add(k);
+      }
+    });
+    if (pieces.size > 1) return `${print(name)} names ${pieces.size} pieces, which other faces than these tell apart`;
+  }
+  return undefined;
+}
+
+/** The kind of entity a name names. */
+const kind0 = (n: Name): Kind => (chain(n).base.t === "edge" ? "edge" : "face");
+
+/** A number in a name: a piece's `k` or an edge's `n`, and the name with another number there (0: any). */
+interface Position {
+  label: string;
+  current: number;
+  with(x: number): Name;
+  /** The name without this split, for when it no longer happens. */
+  without?: Name;
+}
+
+function positions(n: Name): Position[] {
+  const wrap = (ps: Position[], up: (x: Name) => Name): Position[] => ps.map((p) => ({ label: p.label, current: p.current, with: (x) => up(p.with(x)), ...(p.without ? { without: up(p.without) } : {}) }));
+  const lists = (lists: Name[][], up: (x: Name[][]) => Name) =>
+    lists.flatMap((list, i) => list.flatMap((x, j) => wrap(positions(x), (y) => up(lists.map((l, a) => (a === i ? l.map((z, b) => (b === j ? y : z)) : l))))));
+  switch (n.t) {
+    case "piece":
+      return [{ label: `piece ${n.k} of ${n.op}`, current: n.k, with: (x) => ({ ...n, k: x }), without: n.of }, ...wrap(positions(n.of), (of) => ({ ...n, of }))];
+    case "beside":
+      return [...wrap(positions(n.of), (of) => ({ ...n, of })), ...lists(n.faces, (faces) => ({ ...n, faces }))];
+    case "edge":
+      return [...(n.n >= 1 ? [{ label: `edge ${n.n} between these faces`, current: n.n, with: (x: number): Name => ({ ...n, n: x }) }] : []), ...lists(n.sides, (sides) => ({ ...n, sides }))];
+    case "blend":
+      return lists([n.edge], ([edge]) => ({ ...n, edge: edge! }));
+    default:
+      return [];
+  }
+}
+
 /**
- * Resolves a reference by its history names.
- *
- * The cross-check differs from the benchmark's S5 in what it compares: the code keeps only the
- * picked piece's centroid (`near`), not those of all its siblings, so the check takes the piece
- * nearest to it instead of a one-to-one matching of all pieces.
+ * Resolves a reference by its history names. A `beside` that names several pieces makes it
+ * ambiguous. A number in it, a piece's or an edge's, is checked by the point it resolved to before
+ * (`near`): the one with that number has to be the nearest of those with other numbers.
  */
 function resolveNames(t: Topo, ref: Ref, multi: boolean): Resolution {
   const { kind } = ref;
   const pool = entities(t, kind);
-  const found = pool.filter((_, i) => ref.names.some((w) => named(t, kind, i, w)));
+  const matching = (names: readonly Name[]) => pool.filter((_, i) => names.some((w) => named(t, kind, i, w)));
+  const found = matching(ref.names);
   const nearest = (es: Shape[], to: Vec) => es.reduce((a, b) => (dist(describe(a, kind).centroid, to) <= dist(describe(b, kind).centroid, to) ? a : b));
+  const besideWhy = found.length ? besideAmbiguity(t, ref.names) : undefined;
   let r: Resolution;
-  if (found.length === 1 || (found.length > 1 && multi)) r = { ok: found };
+  if (besideWhy) r = { ambiguous: found, why: besideWhy, ...(ref.near ? { suggestion: [nearest(found, ref.near)] } : {}) };
+  else if (found.length === 1 || (found.length > 1 && multi)) r = { ok: found };
   else if (found.length > 1) r = { ambiguous: found, why: `${found.length} entities match ${ref}`, ...(ref.near ? { suggestion: [nearest(found, ref.near)] } : {}) };
   else r = { missing: `nothing matches ${ref}` };
+  if (ref.names.length !== 1) return r;
 
-  const level = ref.names.length === 1 ? lastLevel(ref.names[0]!) : undefined;
-  if (!level || !ref.near) return r;
-  const groups = splitGroups(t, kind, level.parent, level.op);
-  // Pieces now present at this split level, or the unsplit parent if the split no longer happens.
-  const pieces: Shape[][] = groups.size ? [...groups.values()] : pool.filter((_, i) => named(t, kind, i, level.parent)).map((e) => [e]);
+  const name = ref.names[0]!;
+  const isFound = (e: Shape) => found.some((x) => x.IsSame(e));
+  const numbered = positions(name).filter((p) => matching([p.with(0)]).some((e) => !isFound(e)));
+  if (numbered.length || besides(name, kind).length) r.pieces = true;
   const near = ref.near;
-  const best = pieces.length ? pieces.reduce((a, b) => (dist(centroid(a, kind), near) <= dist(centroid(b, kind), near) ? a : b)) : undefined;
-  const sameIndex = best !== undefined && groups.get(level.k) === best;
-  if (sameIndex && !("missing" in r)) return r;
-  if ("ambiguous" in r && !sameIndex) return r;
-  if ("missing" in r) return best ? { missing: r.missing, suggestion: best } : r;
-  const candidates = "ok" in r ? r.ok : r.ambiguous;
-  const why = `piece ${level.k} of ${level.op} is no longer the one nearest to ${ref.near.map((x) => +x.toFixed(3)).join(", ")}`;
-  return best ? { ambiguous: candidates, why, suggestion: best } : { ambiguous: candidates, why };
+  if (!near || besideWhy) return r;
+  for (const p of numbered) {
+    const groups = new Map<number, Shape[]>();
+    for (let x = 1; x <= 16; x++) {
+      const es = x === p.current ? found : matching([p.with(x)]);
+      if (es.length) groups.set(x, es);
+    }
+    const options = groups.size ? [...groups.values()] : p.without ? [matching([p.without])].filter((es) => es.length) : [];
+    const best = options.length ? options.reduce((a, b) => (dist(weighted(a, kind), near) <= dist(weighted(b, kind), near) ? a : b)) : undefined;
+    const same = best !== undefined && groups.get(p.current) === best;
+    if (same) continue;
+    if ("ambiguous" in r) return r;
+    if ("missing" in r) return best ? { ...r, suggestion: best } : r;
+    const why = `${p.label} is no longer the one nearest to ${near.map((x) => +x.toFixed(3)).join(", ")}`;
+    return best ? { ambiguous: r.ok, why, suggestion: best, pieces: true } : { ambiguous: r.ok, why, pieces: true };
+  }
+  // A `beside` names a piece and all pieces split from it later, which can't tell a split made
+  // after the one it was made at from one made before: if one of these pieces is where the
+  // reference was, nearer than all of them together, it more likely means that one.
+  if (found.length > 1 && chain(name).levels.some((l) => l.t === "beside")) {
+    const later = new Map<string, Shape[]>();
+    found.forEach((e) => {
+      const i = indexOf(t, kind, e);
+      const n = [...histOf(t, kind, i).values()].find((x) => matchAt(x, name) >= 0);
+      const k = n ? pieceKey(n, name, 1) : undefined;
+      if (k !== undefined) later.set(k, [...(later.get(k) ?? []), e]);
+    });
+    const parts = [...later.values()];
+    const whole = dist(weighted(found, kind), near);
+    const best = parts.reduce((a, b) => (dist(weighted(a, kind), near) <= dist(weighted(b, kind), near) ? a : b));
+    if (parts.length > 1 && dist(weighted(best, kind), near) < whole) {
+      const why = `${ref} names ${found.length} pieces, and the one at ${near.map((x) => +x.toFixed(3)).join(", ")} more likely`;
+      return { ambiguous: found, why, suggestion: best, pieces: true };
+    }
+  }
+  // A piece that is gone suggests the nearest entity of what it was split from, e.g. the face again when the split no longer happens.
+  if ("missing" in r && !r.suggestion)
+    for (let up = outer(name); up; up = outer(up)) {
+      const es = matching([up]);
+      if (es.length) return { ...r, suggestion: [nearest(es, near)] };
+    }
+  return r;
 }
+
+/** The centroid of entities weighted by their area or length, where they were as one before a split. */
+export function weighted(es: Shape[], kind: Kind): Vec {
+  const ds = es.map((e) => describe(e, kind));
+  const w = ds.map((d) => Math.max(d.kind === "face" ? d.area : d.length, 1e-12));
+  const total = w.reduce((a, b) => a + b, 0);
+  return [0, 1, 2].map((i) => ds.reduce((a, d, j) => a + d.centroid[i]! * w[j]!, 0) / total) as unknown as Vec;
+}
+
+/** The name without its outermost split or `beside`, if it has one. */
+const outer = (n: Name): Name | undefined => (n.t === "piece" || n.t === "beside" ? n.of : undefined);
 
 /**
  * A multi-entity reference as a whole: if every part either resolved or only disagrees with
@@ -262,14 +379,124 @@ export function combine(parts: Resolution[]): Resolution | undefined {
   return same ? { ok: byName.filter((x, i) => byName.findIndex((y) => y.IsSame(x)) === i) } : undefined;
 }
 
-/** The reference the GUI writes when the user picks entity `e`: its history names, and the centroid if the name ends in a split. */
-export function capture(t: Topo, kind: Kind, e: Shape): Ref {
+/** A way to write a name: how many names it uses, whether a number tells it apart, and the faces a `beside` in it names. */
+interface Form {
+  name: Name;
+  cost: number;
+  numbered: boolean;
+  beside: Name[][];
+}
+
+const MAX_FORMS = 64;
+
+const cheapest = (forms: Form[]) => forms.sort((a, b) => Number(a.numbered) - Number(b.numbered) || a.cost - b.cost).slice(0, MAX_FORMS);
+
+/** Faces as `beside` takes them: a face's names, if none of them is a piece; a piece is told apart by a face that isn't one. */
+const unsplit = (faces: Name[][] | undefined) => (faces ?? []).filter((f) => f.every((n) => chain(n).levels.length === 0 && n.t !== "blend"));
+
+/**
+ * The ways to write entity name `n` in code, in no order: its base, alone or with a `beside` of one
+ * or two faces it touched at a split, and with all its splits' numbers last.
+ */
+function forms(n: Name): Form[] {
+  const { base, levels } = chain(n);
+  const bases = baseForms(base);
+  const out: Form[] = [...bases];
+  const touched = unsplit(levels.flatMap((l) => (l.t === "piece" ? (l.touches ?? []) : [])));
+  const pieceCount = levels.length;
+  for (const b of levels.length ? bases : []) {
+    touched.forEach((f, i) => {
+      out.push({ name: { t: "beside", of: b.name, faces: [f.map(plain)] }, cost: b.cost + 1, numbered: b.numbered, beside: [...b.beside, f] });
+      for (const g of touched.slice(i + 1)) out.push({ name: { t: "beside", of: b.name, faces: [f.map(plain), g.map(plain)] }, cost: b.cost + 2, numbered: b.numbered, beside: [...b.beside, f, g] });
+    });
+  }
+  if (levels.length) out.push({ name: plain(n), cost: 1 + pieceCount, numbered: true, beside: [] });
+  return cheapest(out);
+}
+
+/** The ways to write a name without splits. */
+function baseForms(base: Name): Form[] {
+  if (base.t === "edge") {
+    const sides = base.sides.map((side) => cheapest(side.flatMap(forms)));
+    const pairs: Form[] = [];
+    const [a = [], b] = sides;
+    for (const x of a)
+      for (const y of b ?? [undefined])
+        pairs.push({ name: { t: "edge", sides: y ? [[x.name], [y.name]] : [[x.name]], n: base.n }, cost: x.cost + (y?.cost ?? 0), numbered: x.numbered || !!y?.numbered || base.n > 1, beside: [...x.beside, ...(y?.beside ?? [])] });
+    const ends = unsplit(base.ends);
+    const besides = cheapest(pairs.filter((p) => !p.numbered)).flatMap((p) => ends.map((f): Form => ({ name: { t: "beside", of: { ...(p.name as Extract<Name, { t: "edge" }>), n: 0 }, faces: [f.map(plain)] }, cost: p.cost + 1, numbered: false, beside: [...p.beside, f] })));
+    return cheapest([...pairs, ...besides]);
+  }
+  if (base.t === "blend") return cheapest(base.edge.flatMap(forms).map((f) => ({ ...f, name: { ...base, edge: [f.name] } })));
+  return [{ name: base, cost: 1, numbered: false, beside: [] }];
+}
+
+/** The name with each edge that `edge()` writes as the first between its faces taking any of them, to check that it is the only one. */
+function anyEdge(n: Name): Name {
+  switch (n.t) {
+    case "edge":
+      return n.n === 1 ? { ...n, n: 0 } : n;
+    case "piece":
+    case "beside":
+      return { ...n, of: anyEdge(n.of) };
+    default:
+      return n;
+  }
+}
+
+/**
+ * The reference the GUI writes when the user picks entity `e` (research/24-piece-names.md): the
+ * fewest names that name it and nothing else, without numbers if it can be told apart otherwise,
+ * then by the faces nearest to `point` (the picked point, else its centroid) and the shortest. If
+ * no single name does, all its history names.
+ */
+export function capture(t: Topo, kind: Kind, e: Shape, point?: Vec): Ref {
   const i = indexOf(t, kind, e);
   if (i < 0) throw new Error(`capture: the ${kind} is not part of this body`);
   const names = [...histOf(t, kind, i).values()];
   if (names.length === 0) throw new Error(`${kind} ${i} has no history name (${describe(e, kind).type} at ${describe(e, kind).centroid.map((x) => +x.toFixed(2)).join(", ")})`);
-  const split = names.length === 1 && lastLevel(names[0]!) !== undefined;
-  return new Ref(kind, names, split ? describe(e, kind).centroid : undefined);
+  const at = point ?? describe(e, kind).centroid;
+  const all: (Form & { source?: Name })[] = names.flatMap((n) => forms(n).map((f) => ({ ...f, source: n })));
+  if (kind === "edge" && names.length === 1 && t.edgeFaces[i]!.length) {
+    const sides = t.edgeFaces[i]!.map((f) => [...t.faceHist[f]!.values()]);
+    all.push(...baseForms({ t: "edge", sides, n: 1 }));
+  }
+  const distances = new Map<string, number>();
+  const distance = (f: Name[]) => {
+    const k = f.map(key).join(" | ");
+    let d = distances.get(k);
+    if (d === undefined) {
+      const faces = t.faces.filter((_, fi) => f.some((n) => named(t, "face", fi, n)));
+      d = faces.length ? Math.min(...faces.map((x) => dist(describe(x, "face").centroid, at))) : Infinity;
+      distances.set(k, d);
+    }
+    return d;
+  };
+  const ranked = all
+    .map((f) => ({ ...f, printed: print(f.name), d: f.beside.length ? Math.max(...f.beside.map(distance)) : 0 }))
+    .sort((a, b) => Number(a.numbered) - Number(b.numbered) || a.cost - b.cost || a.d - b.d || a.printed.length - b.printed.length);
+  const resolves = (n: Name) => resolveNames(t, new Ref(kind, [anyEdge(n)]), true);
+  if (names.length > 1) {
+    // A merged face or edge keeps all its names, so that a reference to it reports itself once they name different ones again.
+    const namesIt = (n: Name) => {
+      const r = resolves(n);
+      return "ok" in r && r.ok.some((x) => x.IsSame(e));
+    };
+    const each = names.map((n) => ranked.find((f) => f.source === n && namesIt(f.name))?.name);
+    if (each.every((x) => x)) {
+      const r = resolveNames(t, new Ref(kind, (each as Name[]).map(anyEdge)), true);
+      if ("ok" in r && r.ok.length === 1 && r.ok[0]!.IsSame(e)) return new Ref(kind, each as Name[]);
+    }
+  } else {
+    const tried = new Set<string>();
+    for (const f of ranked) {
+      if (tried.has(f.printed)) continue;
+      tried.add(f.printed);
+      const r = resolves(f.name);
+      if ("ok" in r && r.ok.length === 1 && r.ok[0]!.IsSame(e)) return new Ref(kind, [f.name]);
+    }
+  }
+  return new Ref(kind, names.map(plain));
 }
 
 /**

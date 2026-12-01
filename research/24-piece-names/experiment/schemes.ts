@@ -26,7 +26,7 @@ export function piecesOf(b: Body, parent: string): Piece[] {
       if (key(c.base) !== parent || c.levels.length === 0) continue;
       const neighbours = new Set<string>();
       for (const adjacent of t.edgeFaces) if (adjacent.includes(i)) for (const j of adjacent) if (j !== i) for (const m of t.faceHist[j]!.values()) neighbours.add(key(chain(m).base));
-      out.push({ levels: c.levels.map((l) => `${l.op}#${l.k}`).join("/"), centroid: describe(f, "face").centroid, neighbours });
+      out.push({ levels: c.levels.map((l) => (l.t === "piece" ? `${l.op}#${l.k}` : "")).join("/"), centroid: describe(f, "face").centroid, neighbours });
     }
   });
   return out;

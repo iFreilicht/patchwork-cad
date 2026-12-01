@@ -92,7 +92,8 @@ test("deleting a feature rewires its users and turns references to it into ref l
   const out = edit(source, (a) => deleteFeature(source, a, feature(source, "notch")));
   expect(out).not.toContain("const notch");
   expect(out).toContain("const fillet1 = fillet({ body: extrude1, edges: [edge(extrude1.end, ref.notch.side.c)], radius: 1.5 });");
-  expect(out).toContain(".piece(ref.notch, 1, ");
+  // References that name the notch's pieces by the faces they touch don't name the notch.
+  expect(out).toContain("edges: [edge(extrude1.end, extrude1.side.front).beside(extrude1.side.right)]");
   expect(out).toContain('edge, ref } from "@patchwork-cad/features"');
   expect(analyze(out).calls).toHaveLength(analyze(source).calls.length - 1);
 });

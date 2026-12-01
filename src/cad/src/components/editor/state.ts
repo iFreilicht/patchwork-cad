@@ -509,7 +509,7 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     }
     const bound = boundBody();
     if (bound !== undefined && bound !== entity.body) throw new Error(`${open()?.name ?? "The feature"} works on ${bound}`);
-    const { code } = await model.engine.pick(entity.body, entity.kind, entity.index);
+    const { code } = await model.engine.pick(entity.body, entity.kind, entity.index, entity.point);
     const bodyIsVariable = model.trace().some((t) => t.variable && t.result === entity.body);
     editOpen((call, a, text) => {
       const edits: Edit[] = [...ensureImports(a, usedFunctions(code))];

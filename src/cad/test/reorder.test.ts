@@ -49,10 +49,13 @@ const volume = (b: features.Body) => measureVolume(b.shape as Parameters<typeof 
 test("M1's dependency ranges: a chain link doesn't bound a move, a reference does", () => {
   const source = example("m1");
   const g = graph(analyze(source), tlOf(source));
-  // chamfer1 works on fillet1 (a chain link) and refers to extrude1 and notch.
-  expect(allowedRange(g, indexOf(source, "chamfer1"))).toMatchObject({ min: indexOf(source, "fillet1"), max: 8 });
+  // chamfer1 works on fillet1 (a chain link) and refers to extrude1 only: its edge is named by the
+  // faces it touches, not by the notch that split it (research/24-piece-names.md), so it may move
+  // before the notch, where its reference then reports itself.
+  expect(allowedRange(g, indexOf(source, "chamfer1"))).toMatchObject({ min: indexOf(source, "extrude1") + 1, max: 8 });
   expect(canMove(g, indexOf(source, "chamfer1"), indexOf(source, "fillet1"))).toBe(true);
-  expect(canMove(g, indexOf(source, "chamfer1"), indexOf(source, "notch"))).toBe(false);
+  expect(canMove(g, indexOf(source, "chamfer1"), indexOf(source, "notch"))).toBe(true);
+  expect(canMove(g, indexOf(source, "chamfer1"), indexOf(source, "extrude1"))).toBe(false);
   // sketch2 is used by notch only, so it can go before extrude1 but not after notch.
   expect(canMove(g, indexOf(source, "sketch2"), indexOf(source, "extrude1"))).toBe(true);
   expect(canMove(g, indexOf(source, "sketch2"), indexOf(source, "fillet1"))).toBe(false);
@@ -171,7 +174,7 @@ test("concurrent edits and moves merge as deletes and inserts of text", () => {
   const edited = A.change(A.clone(base), (d) => A.splice(d, ["content"], source.indexOf("distance: 1 })"), "distance: 1".length, "distance: 2"));
   const orphaned = A.merge(A.clone(moved), edited).content;
   expect(orphaned).toContain("radius: 1.5 });\ndistance: 2  const sketch3");
-  expect(orphaned).toContain("const chamfer1 = chamfer({ body: notch, edges: [edge(extrude1.end, extrude1.side.front).piece(notch, 1, { near: [49.75, 0, 20] })], distance: 1 });");
+  expect(orphaned).toContain("const chamfer1 = chamfer({ body: notch, edges: [edge(extrude1.end, extrude1.side.front).beside(extrude1.side.right)], distance: 1 });");
   expect(parses(orphaned)).toBe(false);
 
   // A and B move chamfer1 at once: its statement is there twice, a redeclared const that doesn't parse.

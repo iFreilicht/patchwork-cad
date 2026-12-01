@@ -13,6 +13,7 @@ import { Ref, resolve } from "./refs.ts";
 import { cast, type AnyShape } from "replicad";
 import { oc, progress, subShapes, type Kind } from "./oc.ts";
 import { entities } from "./topo.ts";
+import { describe as describeEntity } from "./geom.ts";
 
 /** The built-in features by function name, for recognizing calls and rendering their forms. */
 export const builtins = { sketch, extrude, fillet, chamfer, combine, move, body } as const;
@@ -40,11 +41,46 @@ export function owners(b: Body): Owned {
   return out;
 }
 
-/** The code for picking entity `index` of `b`, with feature names printed as variables where `trace` (that build's) has them. */
-export function pickCode(b: Body, kind: Kind, index: number, trace: readonly TraceEntry[]): string {
+/** The code for picking entity `index` of `b` at `point`, with feature names printed as variables where `trace` (that build's) has them. */
+export function pickCode(b: Body, kind: Kind, index: number, trace: readonly TraceEntry[], point?: Vec): string {
   const variables = new Set(trace.filter((t) => t.variable).flatMap((t) => t.names ?? [t.name]));
   setFeaturePrinter((feature) => (variables.has(feature) ? feature : refForm(feature)));
-  return String(pickRef(b, kind, index));
+  return String(pickRef(b, kind, index, point));
+}
+
+/**
+ * A reference of a build that names a piece by its number (`.piece(op, k)`), in parameter `param`
+ * (at `index` of a list) of feature `feature`, and `text`, what a pick of what it names writes now.
+ */
+export interface PieceRewrite {
+  feature: string;
+  param: string;
+  index: number | undefined;
+  text: string;
+}
+
+/**
+ * The references of build `trace` that name a piece by its number, with what a pick writes for
+ * them now (research/24-piece-names.md, "Existing references"): only those of features with a
+ * variable, which an editor finds in the code, that resolved to one entity, as their `near` agreed.
+ */
+export function pieceRewrites(trace: readonly TraceEntry[]): PieceRewrite[] {
+  const bodies = new Map<string, Body>();
+  for (const t of trace) for (const b of [...t.before, ...t.results, ...t.after]) bodies.set(b.name, b);
+  return trace.flatMap((t) =>
+    !t.variable
+      ? []
+      : t.refs.flatMap((d) => {
+          const body = bodies.get(d.body);
+          if (!body || d.status !== "ok" || d.kind === "region" || d.matches.length !== 1 || !d.code.includes(".piece(")) return [];
+          try {
+            const text = pickCode(body, d.kind, d.matches[0]!, trace);
+            return text === d.code ? [] : [{ feature: t.name, param: d.param, index: d.index, text }];
+          } catch {
+            return [];
+          }
+        }),
+  );
 }
 
 /** A reference as plain data, e.g. to send to a collaborator, who resolves it against their own build (`locate`). */
@@ -54,10 +90,15 @@ export interface RefData {
   near?: Vec;
 }
 
-/** The reference a pick of entity `index` of `b` writes, as data. */
-export function pickData(b: Body, kind: Kind, index: number): RefData {
-  const ref = pickRef(b, kind, index);
-  return { kind: ref.kind, names: [...ref.names], ...(ref.near ? { near: ref.near } : {}) };
+/**
+ * The reference a pick of entity `index` of `b` writes, as data, with the entity's centroid: a
+ * collaborator whose build lacks the piece is shown what it was split from, or the piece nearest to it.
+ */
+export function pickData(b: Body, kind: Kind, index: number, point?: Vec): RefData {
+  const ref = pickRef(b, kind, index, point);
+  // Rounded: Automerge 3.4.1 stores 0.9999999999999999 in a list as 0 (research/10-view-state.md).
+  const near = describeEntity(entities(b.topo, kind)[index]!, kind).centroid.map((x) => Math.round(x * 1e9) / 1e9) as unknown as Vec;
+  return { kind: ref.kind, names: [...ref.names], near };
 }
 
 /**

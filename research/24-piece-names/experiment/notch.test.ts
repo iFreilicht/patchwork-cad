@@ -47,7 +47,8 @@ const edits: [string, Partial<P>, ReturnType<typeof identifiers> | undefined][] 
   ["taller block (h 20 → 30)", { h: 30 }, { occt: "notch#2", corner: 2, origin: 2, touches: right }],
   ["block extruded downwards (h → -20)", { h: -20 }, { occt: "notch#2", corner: 2, origin: 2, touches: right }],
   ["block wider to the left (x0 → -30)", { x0: -30 }, { occt: "notch#2", corner: 2, origin: 2, touches: right }],
-  ["outline drawn clockwise", { clockwise: true }, { occt: "notch#1", corner: 2, origin: 2, touches: right }],
+  // The library draws every loop counterclockwise before extruding it, so OCCT's order doesn't follow the drawing direction.
+  ["outline drawn clockwise", { clockwise: true }, { occt: "notch#2", corner: 2, origin: 2, touches: right }],
   ["2nd notch first, left of it (x 10)", { second: 10 }, { occt: "notch2#2/notch#2", corner: 3, origin: 3, touches: right }],
   ["2nd notch first, right of it (x 50)", { second: 50 }, { occt: "notch2#1/notch#2", corner: 2, origin: 2, touches: [] }],
   ["block ends inside the notch (x1 → 36)", { x1: 36 }, undefined],

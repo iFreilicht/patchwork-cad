@@ -42,6 +42,8 @@ export interface Entity {
   body: string;
   kind: EntityKind;
   index: number;
+  /** Where the pointer was on it, in model coordinates, when it was found under the pointer. */
+  point?: [number, number, number];
 }
 
 /** The points of a sketch's paths. */
@@ -1636,7 +1638,7 @@ export function Viewer(props: ViewerProps) {
         const r = faceHit && rendered.find((x) => x.mesh === faceHit.object);
         if (!r || faceHit?.faceIndex == null) return undefined;
         const index = groupEntity(r.shape.faceIndex, getFaceIndex(faceHit.faceIndex, r.mesh.geometry));
-        return index < 0 ? undefined : { body: r.id, kind, index };
+        return index < 0 ? undefined : { body: r.id, kind, index, point: faceHit.point.toArray() };
       }
       // A pixel's size at the face under the pointer, or at the target.
       const depth = faceHit?.distance ?? camera.position.distanceTo(controls.target);
@@ -1649,7 +1651,7 @@ export function Viewer(props: ViewerProps) {
       const r = rendered.find((x) => x.lines === lineHit.object);
       if (!r?.lines) return undefined;
       const index = groupEntity(r.shape.edgeIndex, getEdgeIndex(lineHit.index, r.lines.geometry));
-      return index < 0 ? undefined : { body: r.id, kind, index };
+      return index < 0 ? undefined : { body: r.id, kind, index, point: (lineHit.pointOnLine ?? lineHit.point).toArray() };
     };
     /** What hovering at a position shows: the pick kind's entity, or else an edge if one is there, else a face. */
     const hoverAt = (clientX: number, clientY: number): Entity | undefined =>

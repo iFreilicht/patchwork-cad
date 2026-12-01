@@ -27,8 +27,8 @@ export default function main({ w, d, h, a, r }) {
   const sketch2 = sketch({ plane: plane("XY"), profile: circle({ center: [a, 0], radius: r }) });
   const notch = extrude({ sketch: sketch2, operation: "cut", target: extrude1, extent: "through" });
   const fillet1 = fillet({ body: notch, edges: [edge(extrude1.end, notch.side.c)], radius: 1.5 });
-  const chamfer1 = chamfer({ body: fillet1, edges: [edge(extrude1.end, extrude1.side.front).piece(notch, 1, { near: [49.75, 0, 20] })], distance: 1 });
-  const sketch3 = sketch({ body: chamfer1, plane: extrude1.side.front.piece(notch, 2, { near: [49.501, 0, 9.499] }), profile: circle({ center: [w - 6, h / 2], radius: 2 }) });
+  const chamfer1 = chamfer({ body: fillet1, edges: [edge(extrude1.end, extrude1.side.front).beside(extrude1.side.right)], distance: 1 });
+  const sketch3 = sketch({ body: chamfer1, plane: extrude1.side.front.beside(extrude1.side.right), profile: circle({ center: [w - 6, h / 2], radius: 2 }) });
   const extrude2 = extrude({ sketch: sketch3, distance: 4, operation: "join", target: chamfer1 });
   return { block: extrude2 };
 }
@@ -121,20 +121,16 @@ What the GUI writes for M1 and M3:
 
 ```js
 edge(extrude1.end, notch.side.c)
-edge(extrude1.end, extrude1.side.front).piece(notch, 1, { near: [49.75, 0, 20] })
-edge(upright.side.back, upright.start).piece(ref.rib0, 1, { near: [46.5, 8, 8] })
+edge(extrude1.end, extrude1.side.front).beside(extrude1.side.right)
+edge(upright.side.back, upright.start).beside(ref.rib0.end)
 any(base.side.front, upright.side.front)
 edge(lid.plate.end, lid.plate.side.front)
 ```
 
 - **Feature variables, with `ref.<name>` as a fallback.** Variables keep the file portable and make renames carry over. `ref.rib0` names features that have no variable, e.g. those an explicit `{ name }` names in a loop.
-- **A copy names its faces through itself.** `move` copies a body; the copy's faces are named by the copy, then the names they have in the original: `lid.plate.end`, a copy of a copy `lid2.lid.plate.end`. A copy and its original, or two copies, have no names in common, so a pick, a hover or a collaborator's highlight on one doesn't reach the other, and a reference into a copy only mentions the copy's variable. A feature whose name is a property of bodies (`end`, `side`, `face`, `name`, …) or isn't an identifier is reached through `of`, `lid.of("end").side.front`. Renames switch between the two forms. Splits stay suffixes, `lid.plate.side.front.piece(notch, 2)`. A copy's faces are owned by the copy ([12](12-hover-highlighting.md)), so hovering the original's features doesn't highlight the copy.
+- **A copy names its faces through itself.** `move` copies a body; the copy's faces are named by the copy, then the names they have in the original: `lid.plate.end`, a copy of a copy `lid2.lid.plate.end`. A copy and its original, or two copies, have no names in common, so a pick, a hover or a collaborator's highlight on one doesn't reach the other, and a reference into a copy only mentions the copy's variable. A feature whose name is a property of bodies (`end`, `side`, `face`, `name`, …) or isn't an identifier is reached through `of`, `lid.of("end").side.front`. Renames switch between the two forms. Pieces stay suffixes, `lid.plate.side.front.beside(lid.plate.side.right)`. A copy's faces are owned by the copy ([12](12-hover-highlighting.md)), so hovering the original's features doesn't highlight the copy.
 - **A deleted feature is a problem for references.** Deleting a feature in code makes every reference to it a `ReferenceError`, so the whole model fails, although a reference only names history. The editor's delete therefore rewrites them to `ref.notch`, which reports itself as broken with a suggestion, as the benchmark expects.
-- **The geometric hint is one centroid.** S5's cross-check compared all sibling pieces' centroids at pick time. The code keeps only the picked piece's (`near`), and the check takes the piece nearest to it. Rerun through the library's code path ([`bench.test.ts`](../src/features/test/bench.test.ts)), M1 and M3 give the benchmark's S5 results: no reference silently wrong, and the same 8 of 54 cells reported.
-- **Suggestions:**
-  - 7 of the 8 reported cells come with a suggestion, all of them right; the prototype offered 5.
-  - Merged faces carry no hint, so M3's ambiguous back face gets none.
-  - When an entity is really gone ("notch to right end"), the nearest piece is still offered, and it is wrong. A suggestion must stay the user's choice.
+- **Pieces are named by the faces they touch** (`beside`), with numbers only where nothing tells them apart, and the geometric check is one point per reference that the editor keeps beside the code, not in it ([24](24-piece-names.md#implementation)). S5's cross-check compared all sibling pieces' centroids at pick time; the point is the picked entity's, and the check takes the piece nearest to it. Rerun through the library's code path ([`bench.test.ts`](../src/features/test/bench.test.ts)), M1 and M3 have no reference silently wrong, and 7 of 54 cells reported, all with a right suggestion. A suggestion stays the user's choice: when an entity is really gone, the nearest one is still offered.
 - **Blends name more faces than they were asked for.** A chamfer or fillet propagates along tangent edges, and OCCT reports the faces this creates as `Generated` from the edges of the chain, not from the picked edge. M1's chamfer meets the notch's fillet that way. Naming now asks every input edge, and a test checks that every face and edge of M1 and M3 has a name ([`names.test.ts`](../src/features/test/names.test.ts)).
 
 ### Collapsed timelines

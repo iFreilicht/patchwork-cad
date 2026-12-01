@@ -34,6 +34,7 @@ import { annotationRowId, canvasRowId, createDocuments, type DocumentRow } from 
 import { ANCHOR_PICK, DocumentDialog, InsertDialog } from "./DocumentDialog.tsx";
 import { createInserts, type PendingInsert } from "./inserts.ts";
 import { UNDO_IGNORE } from "../../model/locks.ts";
+import { migratePieces } from "./migration.ts";
 import { getRegistry, type ToolDescription } from "@inkandswitch/patchwork-plugins";
 import { createAnnotationStore, placeAnnotations } from "../annotations.tsx";
 import { HOME } from "../../model/views.ts";
@@ -69,7 +70,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   onCleanup(() => props.handle.off("change", onCode));
   const params = createParams(props.handle, code, createConfigurations(props.handle), ui);
   // The editor alone writes locks of the documents the model follows (research/21, "Following and pinning").
-  const model = createModel(props.handle, params.shown, { writeLocks: true });
+  const model = createModel(props.handle, params.shown, { writeLocks: true, writePoints: true });
   const editor = createEditor(props.handle, model, ui);
   const documentInfo = createDocumentInfo();
   // Documents shown at places on the model (research/21, "Annotation"); where they show is placed with the view, below.
@@ -108,6 +109,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   const bodies = createBodies(editor, ui);
   const resultHovered = editor.resultHovered;
   const presence = joinPresence(props.element, props.handle, "editor");
+  migratePieces(props.handle, model, presence.alone);
   const comments = createComments(props.element, props.handle);
   // Comments, Patchwork's metadata (`@…`) and the locks aren't undone (research/16-undo-redo.md).
   const undo = bindUndo(props.element, props.handle, { ignore: UNDO_IGNORE });

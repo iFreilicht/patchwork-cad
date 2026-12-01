@@ -156,7 +156,7 @@ test("a collaborator's face shows by its reference, also on a timeline rolled ba
   await expect(editorView(b)).toHaveAttribute("data-rolled-back", "true");
 
   // A selects the piece of the front face right of the notch.
-  const piece = await hoverNamed(a, "extrude1.side.front.piece(notch, 2");
+  const piece = await hoverNamed(a, "extrude1.side.front.beside(extrude1.side.right)");
   await a.mouse.down();
   await a.mouse.up();
   await expect(viewer(a)).toHaveAttribute("data-selected", `${piece.body}:face:${piece.index}`);
