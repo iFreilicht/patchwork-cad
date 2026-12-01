@@ -7,8 +7,7 @@ import { any, circle, edge, extrude, plane, polygon, ref, sketch, type Body, typ
 import { describe } from "../src/geom.ts";
 import { Ref, resolve } from "../src/refs.ts";
 import { beginBuild, currentTrace, pick, pickCode, type BuildOptions } from "../src/runtime.ts";
-import { oc, type Shape } from "../src/oc.ts";
-import { alongEdge } from "../src/topo.ts";
+import type { Shape } from "../src/oc.ts";
 import { loadOC } from "./oc.ts";
 
 beforeAll(loadOC);
@@ -67,13 +66,13 @@ test("the name follows the piece when the outline is drawn the other way round",
 });
 
 // The piece right of notch2 touched the right side when notch2 split the front, and notch split it
-// later: the name can't tell this from a split after the one it was made at. The point the
-// reference resolved to before tells that the piece by the right side is meant.
-test("a notch cut before the one a name was made at adds its pieces, which the point it was at reports", () => {
+// later: the name can't tell this from a split after the one it was made at, and names both. A face
+// is then ambiguous, and the point the reference resolved to before suggests the piece by the side.
+test("a notch cut before the one a name was made at adds its pieces; one face can't take both", () => {
   const b = build({ ...base, first: 10 });
   expect(xs(b, front.beside(right))).toEqual([17, 49]);
-  const res = resolve(b.topo, new Ref("face", front.beside(right).names, [49, 0, 10]), true);
-  expect(res).toMatchObject({ why: "ref.block.side.front.beside(ref.block.side.right) names 2 pieces, and the one at 49, 0, 10 more likely" });
+  const res = resolve(b.topo, new Ref("face", front.beside(right).names, [49, 0, 10]), false);
+  expect(res).toMatchObject({ why: "2 entities match ref.block.side.front.beside(ref.block.side.right)" });
   expect("suggestion" in res && res.suggestion?.map((f) => Math.round(describe(f, "face").centroid[0]))).toEqual([49]);
 });
 
@@ -141,13 +140,4 @@ test("a build reports where a reference to a piece resolved, and the next checks
   const b = build(base, { lenient: true });
   sketch({ plane: ref["block"]!.end, body: b, profile: circle({ center: [45, 10], radius: 1 }) }, { name: "s" });
   expect(currentTrace().at(-1)!.refs[0]!.point).toBeUndefined();
-});
-
-test("pieces of an edge are numbered along it, from its start", () => {
-  const o = oc();
-  const line = (a: number, b: number) => new o.BRepBuilderAPI_MakeEdge(new o.gp_Pnt(a, 0, 0), new o.gp_Pnt(b, 0, 0)).Edge();
-  const pieces = [line(6, 10), line(0, 2), line(2, 6)];
-  const starts = (es: Shape[]) => es.map((e) => Math.round(describe(e, "edge").bboxMin[0]));
-  expect(starts(alongEdge(line(0, 10), pieces))).toEqual([0, 2, 6]);
-  expect(starts(alongEdge(line(0, 10).Reversed(), pieces))).toEqual([6, 2, 0]);
 });

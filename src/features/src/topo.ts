@@ -3,7 +3,7 @@
  * names the faces and edges of its result from OCCT's Generated/Modified/IsDeleted history.
  */
 import { copied, key, piece, plain, type Name } from "./names.ts";
-import { listToArray, oc, ShapeIndex, subShapes, type Kind, type Shape } from "./oc.ts";
+import { listToArray, ShapeIndex, subShapes, type Kind, type Shape } from "./oc.ts";
 
 /** Names of one entity by key. A face carries several after a merge. */
 export type Hist = Map<string, Name>;
@@ -62,9 +62,7 @@ export function propagate(h: History, inputs: Topo[], generators: { from: Shape;
       // result (research/03, kernel findings). Presence in the result wins.
       if (h.IsDeleted(s) && pool.indexOf(s) < 0) return;
       const names = [...hists[i]!.values()];
-      const modified = listToArray(h.Modified(s));
-      // Pieces of an edge one after another along it (research/24-piece-names.md, "Edges").
-      const mods = kind === "edge" && modified.length > 1 ? alongEdge(s, modified) : modified;
+      const mods = listToArray(h.Modified(s));
       const assign = assignTo(targets, kind === "face" ? faceHist : edgeHist);
       if (mods.length === 0) assign(s, names);
       else if (mods.length === 1) assign(mods[0]!, names);
@@ -165,44 +163,3 @@ function neighbours(faces: Shape[], edges: Shape[], known?: number[][]) {
   };
 }
 
-/**
- * Pieces of edge `source` in the order they lie along it, from its start as its orientation runs:
- * they can't pass each other, so the order changes only when a piece comes or goes.
- */
-export function alongEdge(source: Shape, pieces: Shape[]): Shape[] {
-  const o = oc();
-  const curve = new o.BRepAdaptor_Curve(o.TopoDS.Edge(source));
-  const [t0, t1] = [curve.FirstParameter(), curve.LastParameter()];
-  const at = (t: number) => {
-    const p = curve.Value(t);
-    return [p.X(), p.Y(), p.Z()] as const;
-  };
-  const d2 = (a: readonly number[], b: readonly number[]) => (a[0]! - b[0]!) ** 2 + (a[1]! - b[1]!) ** 2 + (a[2]! - b[2]!) ** 2;
-  const N = 256;
-  const samples = Array.from({ length: N + 1 }, (_, i) => at(t0 + ((t1 - t0) * i) / N));
-  /** The parameter on `source` of the point nearest to `p`: the nearest sample, refined between its neighbours. */
-  const parameter = (p: readonly number[]) => {
-    let best = 0;
-    samples.forEach((x, i) => d2(x, p) < d2(samples[best]!, p) && (best = i));
-    let lo = t0 + ((t1 - t0) * Math.max(0, best - 1)) / N;
-    let hi = t0 + ((t1 - t0) * Math.min(N, best + 1)) / N;
-    for (let k = 0; k < 40; k++) {
-      const a = lo + (hi - lo) / 3;
-      const b = hi - (hi - lo) / 3;
-      if (d2(at(a), p) <= d2(at(b), p)) hi = b;
-      else lo = a;
-    }
-    return (lo + hi) / 2;
-  };
-  const middle = (e: Shape) => {
-    const c = new o.BRepAdaptor_Curve(o.TopoDS.Edge(e));
-    const p = c.Value((c.FirstParameter() + c.LastParameter()) / 2);
-    const out = [p.X(), p.Y(), p.Z()];
-    c.delete();
-    return out;
-  };
-  const sign = source.Orientation() === o.TopAbs_Orientation.TopAbs_REVERSED ? -1 : 1;
-  const keys = pieces.map((e) => sign * parameter(middle(e)));
-  curve.delete();
-  return pieces.map((_, i) => i).sort((a, b) => keys[a]! - keys[b]!).map((i) => pieces[i]!);
-}

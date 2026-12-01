@@ -64,4 +64,10 @@ test("a reference whose point no longer agrees, or that the code builds at run t
   expect(migrate(legacy(wrong))).toContain(wrong);
   const computed = "edges: [1].map((k) => edge(extrude1.end, extrude1.side.front).piece(notch, k, { near: [49.75, 0, 20] }))";
   expect(migrate(legacy(computed))).toContain(computed);
+  // A number from a parameter.
+  const parameter = "edges: [edge(extrude1.end, extrude1.side.front).piece(notch, w > 100 ? 2 : 1)]";
+  expect(migrate(legacy(parameter))).toContain(parameter);
+  // A spread: the list's positions at run time aren't its elements'.
+  const spread = "edges: [...[edge(extrude1.end, extrude1.side.front).piece(notch, 2, { near: [11, 0, 20] })], edge(extrude1.end, extrude1.side.front).piece(notch, 1, { near: [49.75, 0, 20] })]";
+  expect(migrate(legacy(spread))).toContain(spread);
 });

@@ -9,7 +9,7 @@ import { any, edge, ref, type Body } from "../src/index.ts";
 import { describe, type Vec } from "../src/geom.ts";
 import { Ref } from "../src/refs.ts";
 import { beginBuild, currentTrace, pick } from "../src/runtime.ts";
-import { resolveAll, type Resolution } from "../src/refs.ts";
+import { resolve, resolveAll, type Resolution } from "../src/refs.ts";
 import { entities, indexOf } from "../src/topo.ts";
 import type { Shape } from "../src/oc.ts";
 import { m1, m3, type Case, type Expected } from "./cases.ts";
@@ -49,7 +49,7 @@ interface Cell {
 function run<P>(c: Case<P>): { codes: Record<string, string>; cells: Cell[] } {
   const codes: Record<string, string> = {};
   // The centroids the picks resolved to, which the editor keeps beside the code (research/24-piece-names.md).
-  const hints: Record<string, Vec[]> = {};
+  const hints: Record<string, (Vec | undefined)[]> = {};
   let variables: string[] = [];
   // Base model: pick what the oracle means and record the code the GUI would write.
   beginBuild({ lenient: true });
@@ -59,7 +59,8 @@ function run<P>(c: Case<P>): { codes: Record<string, string>; cells: Cell[] } {
     if (picked === "gone") throw new Error(`${c.model}/${slot}: oracle finds nothing in the base model`);
     const refs = picked.map((e) => pick(before, spec.kind, indexOf(before.topo, spec.kind, e)));
     codes[slot] = refs.map(String).join(", ");
-    hints[slot] = picked.map((e) => describe(e, spec.kind).centroid);
+    // Only for references to pieces or several names, as the editor keeps them (`RefDiagnostic.point`).
+    hints[slot] = refs.map((r, i) => ((res) => (res.pieces ? describe(picked[i]!, spec.kind).centroid : undefined))(resolve(before.topo, r, spec.multi)));
     return refs;
   });
   variables = currentTrace().filter((t) => t.variable && t.result).map((t) => t.name);

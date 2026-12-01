@@ -145,7 +145,7 @@ export type WorkerRequest =
   /** The references of the last build that name a piece by its number, with what a pick writes for them now (research/24-piece-names.md). */
   | { type: "rewrites"; id: number }
   /** A trial build of `source` without meshing, e.g. before moving a Custom Script; it leaves the last build as it is. */
-  | { type: "check"; id: number; source: string; params?: BuildParams; imports?: Imports }
+  | { type: "check"; id: number; source: string; params?: BuildParams; imports?: Imports; points?: RefPoints }
   /** What the JS module of document `specifier` exports, as far as it is JSON, run with `imports`, the documents it imports and itself (research/21, "Dropping, pasting, inserting"). */
   | { type: "exports"; id: number; specifier: string; imports: Imports };
 

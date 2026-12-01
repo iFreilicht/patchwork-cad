@@ -382,7 +382,7 @@ async function build(id: number, source: string, buildParams: BuildParams | unde
  * Runs a model on trial without meshing, keeping the last build's trace for rollback and picking.
  * Its bodies are left to the heap limit (research/08).
  */
-async function check(id: number, source: string, buildParams: BuildParams | undefined, imports: Imports): Promise<void> {
+async function check(id: number, source: string, buildParams: BuildParams | undefined, imports: Imports, points: RefPoints | undefined): Promise<void> {
   params = buildParams;
   resolveInto = resolver(imports);
   const problems = () => currentTrace().filter((t) => t.status !== "ok").length;
@@ -392,7 +392,7 @@ async function check(id: number, source: string, buildParams: BuildParams | unde
     const code = prepare(source, resolveInto(keys));
     await kernel;
     if (mayDrawText(source, imports)) await loadFonts();
-    beginBuild({ lenient: true });
+    beginBuild({ lenient: true, ...(points ? { points } : {}) });
     // The globals that replicad-evaluator's builder gives a model (`evaluateModule` in its builder).
     Object.assign(globalThis, { replicad, replicadShapeFns: undefined, oc: (await kernel).oc });
     const module = await run(code, "cad-model", keys);
@@ -476,7 +476,7 @@ const enqueue = (job: () => Promise<void>) => (queue = queue.then(job, job));
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const request = event.data;
   if (request.type === "check") {
-    enqueue(() => check(request.id, request.source, request.params, request.imports ?? {}));
+    enqueue(() => check(request.id, request.source, request.params, request.imports ?? {}, request.points));
     return;
   }
   if (request.type === "exports") {

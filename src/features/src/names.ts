@@ -254,14 +254,13 @@ export function matchAt(n: Name, ref: Name): number {
 
 /**
  * The key of the piece of entity name `n` that `ref` names: its base and the splits `ref` went
- * through (`matchAt`), so that two pieces a `beside` names tell apart; with `more` further splits,
- * the piece split from it later that `n` is in.
+ * through (`matchAt`), so that two pieces a `beside` names tell apart.
  */
-export function pieceKey(n: Name, ref: Name, more = 0): string | undefined {
+export function pieceKey(n: Name, ref: Name): string | undefined {
   const p = matchAt(n, ref);
   if (p < 0) return undefined;
   const { base, levels } = chain(n);
-  const splits = levels.slice(0, (base.t === "edge" && base.ends ? Math.max(0, p - 1) : p) + more);
+  const splits = levels.slice(0, (base.t === "edge" && base.ends ? Math.max(0, p - 1) : p));
   return [key(plain(base)), ...splits.map((l) => (l.t === "piece" ? `${l.op}#${l.k}` : ""))].join("/");
 }
 

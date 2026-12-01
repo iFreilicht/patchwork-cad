@@ -3,7 +3,7 @@
  * history names, with split indices cross-checked by geometry.
  */
 import { describe, dist, type Vec } from "./geom.ts";
-import { chain, isDescendant, key, matchAt, piece, pieceKey, plain, print, printAll, RESERVED, rootKey, type Name } from "./names.ts";
+import { chain, isDescendant, key, piece, pieceKey, plain, print, printAll, RESERVED, rootKey, type Name } from "./names.ts";
 import type { Kind, Shape } from "./oc.ts";
 import { entities, histOf, indexOf, type Topo } from "./topo.ts";
 
@@ -37,7 +37,7 @@ export class Ref {
    */
   beside(...faces: Ref[]): Ref {
     if (!faces.length) throw new TypeError("beside(): expected at least one face");
-    const of = faces.map(faceNames);
+    const of = faces.map((f) => faceNames(f, "beside"));
     return new Ref(
       this.kind,
       this.names.map((n) => ({ t: "beside", of: n.t === "edge" && n.n === 1 ? { ...n, n: 0 } : n, faces: of })),
@@ -49,7 +49,9 @@ export class Ref {
   nth(n: number): Ref {
     return new Ref(
       this.kind,
-      this.names.map((x) => (x.t === "edge" ? { ...x, n } : x)),
+      this.names.map(function nth(x: Name): Name {
+        return x.t === "edge" ? { ...x, n } : x.t === "beside" || x.t === "piece" ? { ...x, of: nth(x.of) } : x;
+      }),
       this.near,
     );
   }
@@ -132,8 +134,8 @@ export class Named {
  */
 export const ref: Readonly<Record<string, Named>> = new Proxy({}, { get: (_, name) => (typeof name === "string" ? new Named(name) : undefined) });
 
-function faceNames(r: Ref): Name[] {
-  if (!isRef(r) || r.kind !== "face") throw new TypeError(`edge(): expected face references, got ${String(r)}`);
+function faceNames(r: Ref, caller = "edge"): Name[] {
+  if (!isRef(r) || r.kind !== "face") throw new TypeError(`${caller}(): expected face references, got ${String(r)}`);
   return [...r.names];
 }
 
@@ -197,6 +199,8 @@ function snap(n: Name, adopted: Map<string, At[]>, why: string[], forceNearest: 
     }
     case "piece":
       return { ...n, of: snap(n.of, adopted, why, forceNearest) };
+    case "beside":
+      return { ...n, of: snap(n.of, adopted, why, forceNearest), faces: n.faces.map((f) => f.map((x) => snap(x, adopted, why, forceNearest))) };
     case "edge":
       return { ...n, sides: n.sides.map((side) => side.map((x) => snap(x, adopted, why, forceNearest))) };
     case "blend":
@@ -304,7 +308,8 @@ function resolveNames(t: Topo, ref: Ref, multi: boolean): Resolution {
   else if (found.length === 1 || (found.length > 1 && multi)) r = { ok: found };
   else if (found.length > 1) r = { ambiguous: found, why: `${found.length} entities match ${ref}`, ...(ref.near ? { suggestion: [nearest(found, ref.near)] } : {}) };
   else r = { missing: `nothing matches ${ref}` };
-  if (ref.names.length !== 1) return r;
+  // Several names, e.g. of a merged face: the point suggests one of them once they name different faces.
+  if (ref.names.length !== 1) return { ...r, pieces: true };
 
   const name = ref.names[0]!;
   const isFound = (e: Shape) => found.some((x) => x.IsSame(e));
@@ -326,25 +331,6 @@ function resolveNames(t: Topo, ref: Ref, multi: boolean): Resolution {
     if ("missing" in r) return best ? { ...r, suggestion: best } : r;
     const why = `${p.label} is no longer the one nearest to ${near.map((x) => +x.toFixed(3)).join(", ")}`;
     return best ? { ambiguous: r.ok, why, suggestion: best, pieces: true } : { ambiguous: r.ok, why, pieces: true };
-  }
-  // A `beside` names a piece and all pieces split from it later, which can't tell a split made
-  // after the one it was made at from one made before: if one of these pieces is where the
-  // reference was, nearer than all of them together, it more likely means that one.
-  if (found.length > 1 && chain(name).levels.some((l) => l.t === "beside")) {
-    const later = new Map<string, Shape[]>();
-    found.forEach((e) => {
-      const i = indexOf(t, kind, e);
-      const n = [...histOf(t, kind, i).values()].find((x) => matchAt(x, name) >= 0);
-      const k = n ? pieceKey(n, name, 1) : undefined;
-      if (k !== undefined) later.set(k, [...(later.get(k) ?? []), e]);
-    });
-    const parts = [...later.values()];
-    const whole = dist(weighted(found, kind), near);
-    const best = parts.reduce((a, b) => (dist(weighted(a, kind), near) <= dist(weighted(b, kind), near) ? a : b));
-    if (parts.length > 1 && dist(weighted(best, kind), near) < whole) {
-      const why = `${ref} names ${found.length} pieces, and the one at ${near.map((x) => +x.toFixed(3)).join(", ")} more likely`;
-      return { ambiguous: found, why, suggestion: best, pieces: true };
-    }
   }
   // A piece that is gone suggests the nearest entity of what it was split from, e.g. the face again when the split no longer happens.
   if ("missing" in r && !r.suggestion)
@@ -493,7 +479,9 @@ export function capture(t: Topo, kind: Kind, e: Shape, point?: Vec): Ref {
       if (tried.has(f.printed)) continue;
       tried.add(f.printed);
       const r = resolves(f.name);
-      if ("ok" in r && r.ok.length === 1 && r.ok[0]!.IsSame(e)) return new Ref(kind, [f.name]);
+      // As written, and with `edge(a, b)` taking any edge between them: it is that edge, and the only one.
+      const exact = resolveNames(t, new Ref(kind, [f.name]), true);
+      if ("ok" in r && r.ok.length === 1 && r.ok[0]!.IsSame(e) && "ok" in exact && exact.ok.length === 1 && exact.ok[0]!.IsSame(e)) return new Ref(kind, [f.name]);
     }
   }
   return new Ref(kind, names.map(plain));

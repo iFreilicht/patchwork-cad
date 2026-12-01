@@ -146,6 +146,8 @@ export interface RefDiagnostic {
    * it by (research/24-piece-names.md); without `at`, the point it was checked by stays.
    */
   point?: { key: string; at?: Vec };
+  /** It resolved only together with its parameter's other references, e.g. two piece numbers that swapped (`combine` in refs.ts). */
+  combined?: true;
 }
 
 export interface TraceEntry {
@@ -274,7 +276,7 @@ function makeContext(name: string, diagnostics: RefDiagnostic[]): FeatureContext
         const kind = list[index]!.kind;
         const matches = ("ok" in r ? r.ok : "ambiguous" in r ? r.ambiguous : []).map((e) => indexOf(topo, kind, e));
         const status = ok ? "ok" : "missing" in r ? "missing" : "ambiguous";
-        const d: RefDiagnostic = { param, body: body.name, kind, matches, ...(Array.isArray(input) ? { index } : {}), code: String(list[index]), status };
+        const d: RefDiagnostic = { param, body: body.name, kind, matches, ...(Array.isArray(input) ? { index } : {}), code: String(list[index]), status, ...(ok && !("ok" in r) ? { combined: true as const } : {}) };
         const written = list[index]!;
         if (!written.near && (r.pieces || at(written))) d.point = { key: pointKey(written), ...("ok" in r && r.pieces ? { at: weighted(r.ok, kind) } : {}) };
         if (!ok && !("ok" in r)) {

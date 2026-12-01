@@ -72,7 +72,7 @@ export function pieceRewrites(trace: readonly TraceEntry[]): PieceRewrite[] {
       ? []
       : t.refs.flatMap((d) => {
           const body = bodies.get(d.body);
-          if (!body || d.status !== "ok" || d.kind === "region" || d.matches.length !== 1 || !d.code.includes(".piece(")) return [];
+          if (!body || d.status !== "ok" || d.combined || d.kind === "region" || d.matches.length !== 1 || !d.code.includes(".piece(")) return [];
           try {
             const text = pickCode(body, d.kind, d.matches[0]!, trace);
             return text === d.code ? [] : [{ feature: t.name, param: d.param, index: d.index, text }];

@@ -217,6 +217,8 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   const finish = (plan: Plan, result: BuildResult, decision: Decision, texts: Record<string, string> = {}) => {
     show(result);
     setBuilding(false);
+    // Only the build that is shown, with the model's own parameters: another configuration's points would replace them.
+    if (options.writePoints && plan.writable && !Object.keys(result.params ?? {}).length) writePoints(handle, result);
     setHeld(
       decision.held.map((h) => {
         const d = plan.followed.find((f) => f.doc === h.doc)!;
@@ -274,10 +276,7 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   };
 
   const engine = new Engine({
-    onResult: (result) => {
-      if (options.writePoints && !handle.isReadOnly()) writePoints(handle, result);
-      void onResult(result);
-    },
+    onResult: (result) => void onResult(result),
     points: () => handle.doc()?.cad?.points,
     onProgress,
     onReady: (timings) => setInit(timings),
@@ -352,7 +351,8 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
 /**
  * Keeps where each reference to a piece resolved in `result` (`RefDiagnostic.point`) in the document,
  * for the next build to check it by (research/24-piece-names.md). A reference that didn't resolve
- * keeps its point; one no longer in the model loses it, once a build ran the whole model.
+ * keeps its point. One that a feature which ran fine no longer has loses it; a feature that is gone
+ * or failed keeps its points, e.g. while it is cut and pasted again.
  */
 export function writePoints(handle: DocHandle<CadModelDoc>, result: BuildResult): void {
   const stored = handle.doc()?.cad?.points ?? {};
@@ -366,11 +366,14 @@ export function writePoints(handle: DocHandle<CadModelDoc>, result: BuildResult)
       if (d.point.at) found.set(d.point.key, d.point.at.map(round));
     }
   const changed = [...found].filter(([key, at]) => stored[key]?.join() !== at.join());
-  const gone = result.ok ? Object.keys(stored).filter((key) => !used.has(key)) : [];
+  const ran = new Set(result.trace.flatMap((t) => (t.status === "ok" ? [t.name] : [])));
+  const gone = Object.keys(stored).filter((key) => !used.has(key) && ran.has(key.slice(0, key.indexOf(" "))));
   if (!changed.length && !gone.length) return;
   handle.change((d) => {
-    const cad = (d.cad ??= {});
-    const points = (cad.points ??= {});
+    // Assigned, then read again: an assignment's value is the plain object, not the document's.
+    if (!d.cad) d.cad = {};
+    if (!d.cad.points) d.cad.points = {};
+    const points = d.cad.points;
     for (const [key, at] of changed) points[key] = at;
     for (const key of gone) delete points[key];
   });

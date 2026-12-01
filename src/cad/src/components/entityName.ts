@@ -18,7 +18,8 @@ export function createEntityName(model: Model, delayMs: number): { name: Accesso
     setPicked(undefined);
     if (!entity) return;
     timer = setTimeout(() => {
-      model.engine.pick(entity.body, entity.kind, entity.index).then(
+      // Where the pointer was, as a click there would pick it.
+      model.engine.pick(entity.body, entity.kind, entity.index, entity.point).then(
         (answer) => current === entity && setPicked(answer),
         () => undefined,
       );

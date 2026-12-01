@@ -13,6 +13,8 @@ import type { Model } from "../createModel.ts";
  * whether another tab shows the model, and leaves it to a later load if one does.
  */
 export function migratePieces(handle: DocHandle<CadModelDoc>, model: Model, alone: () => boolean | undefined): void {
+  // The code the model loaded with: changed before its first build, it isn't rewritten.
+  const loaded = handle.doc()?.content;
   let settled = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Without presence, e.g. without an account, no answer comes: it gives up after a while.
@@ -22,7 +24,7 @@ export function migratePieces(handle: DocHandle<CadModelDoc>, model: Model, alon
     const last = model.last();
     const source = handle.doc()?.content ?? "";
     if (settled || !last?.ok || last.source !== source || handle.isReadOnly()) return;
-    if (!hasPieces(source)) return void (settled = true);
+    if (!hasPieces(source) || source !== loaded) return void (settled = true);
     const answer = alone();
     if (answer === undefined) {
       if (--tries > 0) timer = setTimeout(() => void attempt(), 1_000);

@@ -60,6 +60,16 @@ async function setMarker(page: Page, position: number): Promise<void> {
 
 const pastMarker = (page: Page) => page.locator('.cad-editor__entry[data-past-marker="true"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-name")));
 
+/**
+ * M1 with its references to the notch's pieces by number, as picks wrote them before
+ * (research/24-piece-names.md): references that name the notch, which a move can't pass.
+ */
+const M1_NUMBERED = () =>
+  exampleSource("m1", [
+    ["edges: [edge(extrude1.end, extrude1.side.front).beside(extrude1.side.right)]", "edges: [edge(extrude1.end, extrude1.side.front).piece(notch, 1, { near: [49.75, 0, 20] })]"],
+    ["plane: extrude1.side.front.beside(extrude1.side.right)", "plane: extrude1.side.front.piece(notch, 2, { near: [49.501, 0, 9.499] })"],
+  ]);
+
 async function openM1(page: Page, source = exampleSource("m1")): Promise<void> {
   await bootToFrame(page);
   await createModel(page);
@@ -129,7 +139,7 @@ test("features move by drag and drop within their dependencies, rewiring the cha
   const [a] = await users(1);
   if (!a) throw new Error("users(1) returned no user");
   const { page } = a;
-  await openM1(page);
+  await openM1(page, M1_NUMBERED());
   await openCode(page);
 
   // Hovering shows what an entry depends on and what depends on it, in the timeline and the code.
@@ -150,9 +160,9 @@ test("features move by drag and drop within their dependencies, rewiring the cha
   // The drag didn't open the dialog.
   await expect(editorView(page)).toHaveAttribute("data-open", "");
 
-  // chamfer1 refers to extrude1, so it can't go before it.
-  await dragTo(page, timelineEntry(page, "chamfer1"), 1);
-  await expect(page.locator(".cad-model__notice")).toHaveText("chamfer1 can't move before extrude1, which it uses.");
+  // chamfer1 refers to notch, so it can't go before it.
+  await dragTo(page, timelineEntry(page, "chamfer1"), 3);
+  await expect(page.locator(".cad-model__notice")).toHaveText("chamfer1 can't move before notch, which it uses.");
   expect(await modelSource(page)).toBe(moved);
 });
 
@@ -160,7 +170,7 @@ test("a drop line shows where an entry goes, on either side of the marker", asyn
   const [a] = await users(1);
   if (!a) throw new Error("users(1) returned no user");
   const { page } = a;
-  await openM1(page);
+  await openM1(page, M1_NUMBERED());
   const source = await modelSource(page);
   await setMarker(page, 4);
   const drop = page.locator(".cad-editor__drop");
@@ -248,7 +258,7 @@ test("highlights keep their colours past the marker, and the focused entry stand
   const [a] = await users(1);
   if (!a) throw new Error("users(1) returned no user");
   const { page } = a;
-  await openM1(page);
+  await openM1(page, M1_NUMBERED());
   await openCode(page);
   await setMarker(page, 5);
   await timelineEntry(page, "chamfer1").click();

@@ -140,7 +140,8 @@ export class Engine {
 
   /** Builds `source` on trial, without showing it: whether it throws, and how many features are broken or failed, and which. */
   async check(source: string, params?: BuildParams, imports: Imports = {}): Promise<{ error: ModelError | undefined; problems: number; failures: Failure[] }> {
-    const answer = await this.#request({ type: "check", id: this.#nextId++, source, imports, ...(params ? { params } : {}) });
+    const points = this.#callbacks.points?.();
+    const answer = await this.#request({ type: "check", id: this.#nextId++, source, imports, ...(params ? { params } : {}), ...(points ? { points } : {}) });
     return answer.type === "checked" ? { error: answer.error, problems: answer.problems, failures: answer.failures } : { error: undefined, problems: 0, failures: [] };
   }
 
