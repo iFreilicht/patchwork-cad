@@ -3,7 +3,7 @@ import * as A from "@automerge/automerge";
 import type { DocHandle } from "@automerge/automerge-repo";
 import { expect, test } from "vitest";
 import { analyze } from "../src/model/analyze.ts";
-import { apply, appendElement, deleteFeature, insertFeature, resketch, retarget, setProp, type Edit } from "../src/model/splice.ts";
+import { apply, appendElement, deleteFeature, insertFeature, resketch, retarget, setProp, usedFunctions, type Edit } from "../src/model/splice.ts";
 import { timeline, type FeatureEntry } from "../src/model/timeline.ts";
 import type { FeatureTrace } from "../src/kernel/protocol.ts";
 import type { CadModelDoc } from "../src/types.ts";
@@ -179,4 +179,12 @@ test("a body that a retargeted feature no longer uses comes back into the result
 test("a body that another feature still uses doesn't come back", () => {
   // fillet1 stays used by chamfer1.
   expect(retargetExtrude(branching("fillet1", "{ extrude1, chamfer1 }"), "chamfer1")).toBe("return { extrude1 };");
+});
+
+test("generated code imports the library functions it calls, `text` only where it is called", () => {
+  expect(usedFunctions('sketch({ plane: plane("XY"), profile: text("Hi", { size: 8 }) })')).toEqual(["sketch", "plane", "text"]);
+  expect(usedFunctions('decal({ body: plate, face: plate.end, image: label, width: 20 })')).toEqual(["decal"]);
+  // An import's attribute, or a variable named text, is no call.
+  expect(usedFunctions('import logo from "automerge:x" with { type: "text" };')).toEqual([]);
+  expect(usedFunctions("svg(text)")).toEqual(["svg"]);
 });

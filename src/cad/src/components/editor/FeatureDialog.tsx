@@ -402,6 +402,7 @@ const PROFILES: Record<string, string> = {
   rect: "rect({ from: [0, 0], to: [20, 10] })",
   circle: "circle({ center: [0, 0], radius: 5 })",
   polygon: "polygon({ a: [0, 0], b: [20, 0], c: [0, 10] })",
+  text: 'text("Text", { size: 10 })',
 };
 
 /** The sketch's profile: rectangle, circle or polygon, each value an expression. */
@@ -442,6 +443,9 @@ function ProfileField(props: FieldProps) {
           {field("center y", ["center", 1])}
           {field("radius", ["radius"])}
         </div>
+      </Show>
+      <Show when={kind() === "text"}>
+        <TextFields {...props} size={props.entry.trace?.size} />
       </Show>
       <Show when={kind() === "svg"}>
         <code class="cad-editor__drawing" title="The drawing">
@@ -513,8 +517,8 @@ function RegionsField(props: FieldProps) {
 /** How an SVG profile is sized: as the drawing is, or to a width, a height or a scale. */
 const SVG_SIZES = ["natural", "width", "height", "scale"] as const;
 
-/** An SVG profile, `svg(logo, { width, center })`: the drawing, its size and where its middle lies (research/21, "Sketch from a drawing"). */
-function SvgFields(props: FieldProps & { size: [number, number] | undefined }) {
+/** The options of a profile call, `svg(logo, { … })` or `text("…", { … })`: reading and setting them, and its centre, an option either has. */
+function profileOptions(props: FieldProps) {
   const profileOf = (call: FeatureCall) => {
     const n = call.props?.find((p) => p.key === props.name)?.node;
     return n?.type === "CallExpression" ? n : undefined;
@@ -525,12 +529,115 @@ function SvgFields(props: FieldProps & { size: [number, number] | undefined }) {
     return p?.type === "Property" ? p : undefined;
   };
   const option = (key: string) => property(props.entry.call, key)?.value as Expression | undefined;
-  const sizing = () => SVG_SIZES.find((k) => k !== "natural" && option(k)) ?? "natural";
   const setOptionOf = (key: string, text: string | undefined) =>
     props.editor.editOpen((call) => {
       const node = profileOf(call);
       return node ? setOption(node, key, text) : [];
     });
+  const center = (i: 0 | 1) => {
+    const n = option("center");
+    return n?.type === "ArrayExpression" ? textOf(props.source, n.elements[i] as Expression | undefined) : "";
+  };
+  const setCenter = (i: 0 | 1, t: string) => {
+    const xy = [center(0) || "0", center(1) || "0"];
+    xy[i] = t || "0";
+    return setOptionOf("center", xy.every((v) => v === "0") ? undefined : `[${xy.join(", ")}]`);
+  };
+  const centerFields = () => (
+    <>
+      <label class="cad-editor__subfield">
+        <span>center x</span>
+        <ExpressionInput label="center x" value={center(0)} placeholder="0" allowEmpty disabled={props.disabled} onCommit={(t) => setCenter(0, t)} />
+      </label>
+      <label class="cad-editor__subfield">
+        <span>center y</span>
+        <ExpressionInput label="center y" value={center(1)} placeholder="0" allowEmpty disabled={props.disabled} onCommit={(t) => setCenter(1, t)} />
+      </label>
+    </>
+  );
+  return { profileOf, property, option, setOptionOf, centerFields };
+}
+
+/** The fonts the editor has (`kernel/fonts.ts`), which a text offers; another family stays as it is. */
+const TEXT_FONTS = ["Liberation Sans", "Liberation Serif", "Liberation Mono"];
+const TEXT_ALIGNS = ["start", "middle", "end"];
+
+/** A text profile, `text("Label", { size, font, bold, italic, align, center })`: its text, its font and where its middle lies (research/21, "Text"). */
+function TextFields(props: FieldProps & { size: [number, number] | undefined }) {
+  const { profileOf, option, setOptionOf, centerFields } = profileOptions(props);
+  const content = () => profileOf(props.entry.call)?.arguments[0] as Expression | undefined;
+  const setContent = (code: string) =>
+    props.editor.editOpen((call) => {
+      const first = profileOf(call)?.arguments[0];
+      return first ? [{ start: first.start, end: first.end, text: code }] : [];
+    });
+  const font = () => stringValue(option("font")) ?? (option("font") ? "" : TEXT_FONTS[0]!);
+  const align = () => stringValue(option("align")) ?? (option("align") ? "" : "start");
+  const flag = (key: string) => textOf(props.source, option(key)) === "true";
+  let area!: HTMLTextAreaElement;
+  createEffect(() => {
+    const value = stringValue(content());
+    if (value !== undefined && document.activeElement !== area) area.value = value;
+  });
+  return (
+    <div class="cad-editor__grid">
+      {/* A string as it is typed; any other expression, e.g. a parameter, as code. */}
+      <Show
+        when={stringValue(content()) !== undefined}
+        fallback={
+          <label class="cad-editor__subfield">
+            <span>text</span>
+            <ExpressionInput label="Text" value={textOf(props.source, content())} disabled={props.disabled} onCommit={setContent} />
+          </label>
+        }
+      >
+        <label class="cad-editor__subfield cad-editor__subfield--wide">
+          <span>text</span>
+          <textarea ref={area} class="cad-editor__input" aria-label="Text" rows={2} disabled={props.disabled} onInput={(e) => setContent(JSON.stringify(e.currentTarget.value))} />
+        </label>
+      </Show>
+      <label class="cad-editor__subfield">
+        <span>font</span>
+        <select class="cad-editor__input" aria-label="Font" disabled={props.disabled} value={font()} onChange={(e) => setOptionOf("font", e.currentTarget.value === TEXT_FONTS[0] ? undefined : JSON.stringify(e.currentTarget.value))}>
+          <For each={TEXT_FONTS}>{(f) => <option value={f}>{f}</option>}</For>
+          <Show when={!TEXT_FONTS.includes(font())}>
+            <option value={font()}>{font() || textOf(props.source, option("font"))}</option>
+          </Show>
+        </select>
+      </label>
+      <label class="cad-editor__subfield">
+        <span>size</span>
+        <ExpressionInput label="Text size" value={textOf(props.source, option("size"))} placeholder="10" allowEmpty disabled={props.disabled} onCommit={(t) => setOptionOf("size", t || undefined)} />
+      </label>
+      <label class="cad-editor__subfield">
+        <span>align</span>
+        <select class="cad-editor__input" aria-label="Align" disabled={props.disabled} value={align()} onChange={(e) => setOptionOf("align", e.currentTarget.value === "start" ? undefined : JSON.stringify(e.currentTarget.value))}>
+          <For each={TEXT_ALIGNS}>{(a) => <option value={a}>{a}</option>}</For>
+        </select>
+      </label>
+      <div class="cad-editor__subfield">
+        <span>style</span>
+        <div class="cad-editor__checks">
+          <For each={["bold", "italic"] as const}>
+            {(key) => (
+              <label>
+                <input type="checkbox" aria-label={key === "bold" ? "Bold" : "Italic"} disabled={props.disabled} checked={flag(key)} onChange={(e) => setOptionOf(key, e.currentTarget.checked ? "true" : undefined)} />
+                {key}
+              </label>
+            )}
+          </For>
+        </div>
+      </div>
+      {centerFields()}
+      <Show when={props.size}>{(s) => <span class="cad-editor__muted" data-size>{`${+s()[0].toFixed(2)} × ${+s()[1].toFixed(2)}`}</span>}</Show>
+    </div>
+  );
+}
+
+/** An SVG profile, `svg(logo, { width, center })`: the drawing, its size and where its middle lies (research/21, "Sketch from a drawing"). */
+function SvgFields(props: FieldProps & { size: [number, number] | undefined }) {
+  const { profileOf, property, option, setOptionOf, centerFields } = profileOptions(props);
+  const sizing = () => SVG_SIZES.find((k) => k !== "natural" && option(k)) ?? "natural";
   /** Sizes it another way: the other option in place of the one it has, at the size it has now, or as drawn. */
   const chooseSizing = (next: string) =>
     props.editor.editOpen((call) => {
@@ -543,15 +650,6 @@ function SvgFields(props: FieldProps & { size: [number, number] | undefined }) {
       const p = property(call, current)!;
       return [{ start: p.key.start, end: p.value.end, text: `${next}: ${value}` }];
     });
-  const center = (i: 0 | 1) => {
-    const n = option("center");
-    return n?.type === "ArrayExpression" ? textOf(props.source, n.elements[i] as Expression | undefined) : "";
-  };
-  const setCenter = (i: 0 | 1, t: string) => {
-    const xy = [center(0) || "0", center(1) || "0"];
-    xy[i] = t || "0";
-    return setOptionOf("center", xy.every((v) => v === "0") ? undefined : `[${xy.join(", ")}]`);
-  };
   return (
     <div class="cad-editor__grid">
       <label class="cad-editor__subfield">
@@ -569,14 +667,7 @@ function SvgFields(props: FieldProps & { size: [number, number] | undefined }) {
           </label>
         )}
       </Show>
-      <label class="cad-editor__subfield">
-        <span>center x</span>
-        <ExpressionInput label="center x" value={center(0)} placeholder="0" allowEmpty disabled={props.disabled} onCommit={(t) => setCenter(0, t)} />
-      </label>
-      <label class="cad-editor__subfield">
-        <span>center y</span>
-        <ExpressionInput label="center y" value={center(1)} placeholder="0" allowEmpty disabled={props.disabled} onCommit={(t) => setCenter(1, t)} />
-      </label>
+      {centerFields()}
       <Show when={props.size}>{(s) => <span class="cad-editor__muted" data-size>{`${+s()[0].toFixed(2)} × ${+s()[1].toFixed(2)}`}</span>}</Show>
     </div>
   );

@@ -615,6 +615,31 @@
   color: var(--cad-model-muted);
 }
 
+/* A text's text spans both columns; checkboxes sit in a row, each beside its label. */
+.cad-editor__subfield--wide {
+  grid-column: 1 / -1;
+}
+
+.cad-editor__subfield--wide textarea {
+  resize: vertical;
+  font: inherit;
+}
+
+.cad-editor__checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-space-xs, 8px);
+  min-height: 24px;
+  color: var(--cad-model-fg);
+}
+
+.cad-editor__checks label {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-space-2xs, 4px);
+}
+
 .cad-editor__chip,
 .cad-editor__version {
   display: inline-flex;

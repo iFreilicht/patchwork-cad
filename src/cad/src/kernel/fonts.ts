@@ -1,5 +1,5 @@
 /**
- * The fonts that SVG texts are drawn in (research/21, "Sketch from a drawing"): Liberation Sans, Serif
+ * The fonts that SVG texts and `text()` are drawn in (research/21, "Sketch from a drawing", "Text"): Liberation Sans, Serif
  * and Mono from the devshell (`CAD_FONTS` in flake.nix), which the build bundles, and which have the
  * metrics of Arial, Times New Roman and Courier New. Loaded once, by the first build that has a text.
  */
@@ -39,8 +39,11 @@ export const loadFonts = (): Promise<void> =>
 const TEXT = /<(?:\w+:)?text[\s>]/;
 const decoder = new TextDecoder();
 
-/** Whether a model or the documents it imports may draw a text: an SVG `<text>` in its code, or in a file it imports. */
+/** A call of the feature library's `text()` (research/21, "Text"). */
+const TEXT_CALL = /(^|[^.\w$])text\s*\(/;
+
+/** Whether a model or the documents it imports may draw a text: an SVG `<text>` or a `text()` in its code, or in a file it imports. */
 export function mayDrawText(source: string, imports: Record<string, ImportedModule>): boolean {
-  if (TEXT.test(source)) return true;
-  return Object.values(imports).some((m) => (m.kind === "text" ? TEXT.test(m.text) : m.kind === "bytes" ? TEXT.test(decoder.decode(m.bytes)) : false));
+  if (TEXT.test(source) || TEXT_CALL.test(source)) return true;
+  return Object.values(imports).some((m) => (m.kind === "text" ? TEXT.test(m.text) : m.kind === "bytes" ? TEXT.test(decoder.decode(m.bytes)) : m.kind === "js" ? TEXT_CALL.test(m.code) : false));
 }

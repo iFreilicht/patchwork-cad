@@ -5,6 +5,8 @@ export type { Decal, Feature, FeatureDefinition, FeatureMeta, Frame, Profile } f
 export { RegionRef } from "./profile.ts";
 export { svg } from "./svg.ts";
 export type { SvgOptions } from "./svg.ts";
+export { text } from "./lettering.ts";
+export type { TextProfileOptions } from "./lettering.ts";
 export { registerFont } from "./text.ts";
 export type { Curve, Fill, Path, Point, Segment } from "./profile.ts";
 export type { ParamSpec } from "./schema.ts";

@@ -42,6 +42,7 @@ import { lanes as lanesOf, type Lanes } from "../../model/lanes.ts";
 import { deleteScript, rename, renameOutput, unwrapBody, wrapInBody, type Refactoring } from "../../model/refactor.ts";
 import { markerPosition, ownerNames, ownersOf, timeline, type Entry, type FeatureEntry, type Timeline } from "../../model/timeline.ts";
 import { documentStatements, usersOf, type DocumentStatement } from "../../model/documents.ts";
+import { calleeName } from "../../model/nodes.ts";
 import type { CadModelDoc, TimelineMarker } from "../../types.ts";
 import type { Model } from "../createModel.ts";
 import type { UiState } from "../uiState.ts";
@@ -467,7 +468,9 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     const sketch = lastOf(before, "sketch");
     // An extrusion of a sketch on a body's face joins that body, away from the face (research/21, "Sketch from a drawing").
     const onFace = type === "extrude" ? sketchBody(a, sketch) : undefined;
-    const made = custom ? custom(text, a, { body }) : inToolbar(type) ? { code: onFace ? `extrude({ sketch: ${sketch}, distance: 10, operation: "join", target: ${onFace} })` : DEFAULTS[type]({ sketch: sketch ?? "undefined", body }), edits: [] } : undefined;
+    // An extrusion of a text extrudes its letters (research/21, "Text"), which are as many profiles as it has outlines.
+    const letters = type === "extrude" && calleeName(a.calls.find((c) => c.variable === sketch)?.props?.find((p) => p.key === "profile")?.node) === "text" ? `regions: ${sketch}.filled, ` : "";
+    const made = custom ? custom(text, a, { body }) : inToolbar(type) ? { code: onFace ? `extrude({ sketch: ${sketch}, ${letters}distance: 10, operation: "join", target: ${onFace} })` : letters ? `extrude({ sketch: ${sketch}, ${letters}distance: 10 })` : DEFAULTS[type]({ sketch: sketch ?? "undefined", body }), edits: [] } : undefined;
     if (!made) return;
     const { code } = made;
     const consumes = "consumes" in made ? made.consumes : type === "fillet" || type === "chamfer" || type === "combine" ? body : onFace;
@@ -484,7 +487,7 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
       setSelection({ kind: "feature", id: cursor, from: "toolbar" });
     });
     // An extrusion of a sketch with several profiles starts with picking them, as Fusion's does (research/21, "Sketch from a drawing").
-    const profiles = type === "extrude" ? (model.trace().find((t) => t.name === sketch)?.regions?.length ?? 0) : 0;
+    const profiles = type === "extrude" && !letters ? (model.trace().find((t) => t.name === sketch)?.regions?.length ?? 0) : 0;
     setPickTarget(type === "fillet" || type === "chamfer" ? { param: "edges", kind: "edge", multi: true } : type === "combine" ? { param: "tools", kind: "body", multi: true } : profiles > 1 ? { param: "regions", kind: "region", multi: true } : undefined);
   };
 
