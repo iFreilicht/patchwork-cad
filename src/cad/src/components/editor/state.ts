@@ -129,9 +129,10 @@ export interface Editor {
   insert(type: InsertableType): void;
   /**
    * Adds a feature of `type` whose call `code` makes, at the marker, and opens it; with `edits` of the
-   * code as it is, e.g. an import the call uses, in the same change.
+   * code as it is, e.g. an import the call uses, in the same change, and the body it `consumes`, if any;
+   * `defaults.body` is the body a new feature works on there.
    */
-  insertCall(type: InsertableType, code: (source: string, analysis: Analysis) => { code: string; edits: Edit[] } | undefined): void;
+  insertCall(type: InsertableType, code: (source: string, analysis: Analysis, defaults: { body: string }) => { code: string; edits: Edit[]; consumes?: string | undefined } | undefined): void;
   deleteOpen(): void;
   /** Fills the pick target with the picked entity's reference, or with its body's variable. */
   pick(entity: Entity): Promise<void>;
@@ -259,10 +260,14 @@ function tryAnalyze(source: string): { analysis?: Analysis; error?: string } {
 /** Features without a form: body() adopts code, so it is written, not added; delay() is for trying out build progress (research/23). */
 export type FormlessType = "body" | "delay";
 export const hasForm = (type: string): boolean => type !== "body" && type !== "delay";
-/** The features the toolbar adds. */
+/** Features that are added at the timeline marker: by the toolbar, or as a document's role. */
 export type InsertableType = Exclude<FeatureType, FormlessType>;
+/** Features made of a document, which a role of "Use as" adds rather than the toolbar (research/21, "Roles"). */
+export const OF_DOCUMENT = ["decal"] as const satisfies readonly InsertableType[];
+export type ToolbarType = Exclude<InsertableType, (typeof OF_DOCUMENT)[number]>;
+export const inToolbar = (type: string): type is ToolbarType => hasForm(type) && !(OF_DOCUMENT as readonly string[]).includes(type);
 
-const DEFAULTS: Record<InsertableType, (d: { sketch: string; body: string }) => string> = {
+const DEFAULTS: Record<ToolbarType, (d: { sketch: string; body: string }) => string> = {
   combine: ({ body }) => `combine({ target: ${body}, tools: [] })`,
   sketch: () => `sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [20, 10] }) })`,
   extrude: ({ sketch }) => `extrude({ sketch: ${sketch}, distance: 10 })`,
@@ -462,10 +467,10 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     const sketch = lastOf(before, "sketch");
     // An extrusion of a sketch on a body's face joins that body, away from the face (research/21, "Sketch from a drawing").
     const onFace = type === "extrude" ? sketchBody(a, sketch) : undefined;
-    const made = custom ? custom(text, a) : { code: onFace ? `extrude({ sketch: ${sketch}, distance: 10, operation: "join", target: ${onFace} })` : DEFAULTS[type]({ sketch: sketch ?? "undefined", body }), edits: [] };
+    const made = custom ? custom(text, a, { body }) : inToolbar(type) ? { code: onFace ? `extrude({ sketch: ${sketch}, distance: 10, operation: "join", target: ${onFace} })` : DEFAULTS[type]({ sketch: sketch ?? "undefined", body }), edits: [] } : undefined;
     if (!made) return;
     const { code } = made;
-    const consumes = type === "fillet" || type === "chamfer" || type === "combine" ? body : onFace;
+    const consumes = "consumes" in made ? made.consumes : type === "fillet" || type === "chamfer" || type === "combine" ? body : onFace;
     const hides = type === "extrude" ? sketch : undefined;
     apply(handle, [...made.edits, ...insertFeatureAt(text, a, tl, name, code, position, { shows: true, ...(consumes ? { consumes } : {}), ...(hides ? { hides } : {}) })]);
     const after = tryAnalyze(doc().content).analysis;

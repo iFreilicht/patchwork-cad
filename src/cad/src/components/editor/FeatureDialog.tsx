@@ -139,6 +139,43 @@ function ScalarField(props: FieldProps) {
   );
 }
 
+/** A point of a plane, `[x, y]`, each an expression; any other expression, e.g. a variable, as it is. Left out, the spec's default. */
+function PointField(props: FieldProps) {
+  const node = () => propNode(props.entry.call, props.name);
+  const optional = () => props.spec.optional ?? false;
+  const part = (i: 0 | 1) => {
+    const n = node();
+    return n?.type === "ArrayExpression" ? textOf(props.source, n.elements[i] as Expression | undefined) : "";
+  };
+  const set = (i: 0 | 1, t: string) => {
+    const xy = [part(0) || "0", part(1) || "0"];
+    xy[i] = t || "0";
+    return setParam(props.editor, props.name, optional() && xy.every((v) => v === "0") ? "" : `[${xy.join(", ")}]`, optional());
+  };
+  return (
+    <Show
+      when={!node() || node()!.type === "ArrayExpression"}
+      fallback={<ExpressionInput label={props.spec.label} value={textOf(props.source, node())} disabled={props.disabled} allowEmpty={optional()} onCommit={(t) => setParam(props.editor, props.name, t, optional())} />}
+    >
+      <div class="cad-editor__grid">
+        <For each={["x", "y"] as const}>
+          {(axis, i) => (
+            <label class="cad-editor__subfield">
+              <span>{axis}</span>
+              <ExpressionInput label={`${props.spec.label} ${axis}`} value={part(i() as 0 | 1)} placeholder="0" allowEmpty disabled={props.disabled} onCommit={(t) => set(i() as 0 | 1, t)} />
+            </label>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+/** A file's content, an expression that is usually an import's name (research/21, "Files as modules"). */
+function FileField(props: FieldProps) {
+  return <ExpressionInput label={props.spec.label} value={textOf(props.source, propNode(props.entry.call, props.name))} disabled={props.disabled} onCommit={(t) => setParam(props.editor, props.name, t, false)} />;
+}
+
 /**
  * An extrusion that starts to join or cut needs a target: the body its sketch lies on, as in Fusion,
  * or else the one the user picks next.
@@ -263,6 +300,33 @@ export function PickButton(props: { editor: Editor; param: string; kind: "face" 
 }
 
 function ReferenceListField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "edges" | "faces" }> }) {
+  return (
+    <Show when={props.spec.multi} fallback={<ReferenceField {...props} />}>
+      <ReferenceList {...props} />
+    </Show>
+  );
+}
+
+/** One face or edge, e.g. a decal's face. */
+function ReferenceField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "edges" | "faces" }> }) {
+  const node = () => propNode(props.entry.call, props.name);
+  const diagnostic = () => props.entry.trace?.refs.find((d) => d.param === props.name);
+  return (
+    <div class="cad-editor__refs">
+      <Show when={node()} fallback={<span class="cad-editor__muted">nothing selected</span>}>
+        <ReferenceChip
+          code={textOf(props.source, node())}
+          diagnostic={diagnostic()}
+          disabled={props.disabled}
+          onSuggestion={(s) => props.editor.editOpen((call, analysis) => [...setProp(call, props.name, s), ...ensureImports(analysis, usedFunctions(s))])}
+        />
+      </Show>
+      <PickButton editor={props.editor} param={props.name} kind={props.spec.kind === "edges" ? "edge" : "face"} multi={false} disabled={props.disabled} label={`Select ${props.spec.kind === "edges" ? "edge" : "face"}`} />
+    </div>
+  );
+}
+
+function ReferenceList(props: FieldProps & { spec: Extract<ParamSpec, { kind: "edges" | "faces" }> }) {
   const items = () => elements(props.entry.call, props.name).map((s) => props.source.slice(s.start, s.end));
   const diagnostic = (index: number) => props.entry.trace?.refs.find((d) => d.param === props.name && d.index === index);
   const kind = props.spec.kind === "edges" ? "edge" : "face";
@@ -537,6 +601,10 @@ function Field(props: FieldProps): JSX.Element {
       return <ReferenceListField {...props} spec={spec} />;
     case "plane":
       return <PlaneField {...props} />;
+    case "point":
+      return <PointField {...props} />;
+    case "file":
+      return <FileField {...props} />;
     case "profile":
       return <ProfileField {...props} />;
     case "code":

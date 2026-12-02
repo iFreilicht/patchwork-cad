@@ -4,8 +4,8 @@
  * the code pane, the timeline and the documents list Import, which is written at once; a number field
  * a value of the document for it; anywhere else nothing, and the document waits as a pending insert,
  * a selection with the document dialog, until the user chooses. A face preselects Annotation for any
- * document but an image or an SVG: an SVG becomes a sketch on it, an image waits for Decal, and can
- * be a canvas there.
+ * document but an image or an SVG: an SVG becomes a sketch on it, and an image waits with the face,
+ * where it can be a decal, a canvas or an annotation.
  */
 import { batch, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { AutomergeUrl, DocHandle, UrlHeads } from "@automerge/automerge-repo";
@@ -38,7 +38,7 @@ import type { Editor, SelectionFrom } from "./state.ts";
  * own preselection rule (`preselects`) and its own fields in the dialog.
  */
 export interface Role {
-  id: "import" | "annotation" | "canvas" | "sketch";
+  id: "import" | "annotation" | "canvas" | "sketch" | "decal";
   label: string;
   title: string;
   allows(value: unknown, path: boolean): boolean;
@@ -47,6 +47,8 @@ export interface Role {
 export const ROLES: readonly Role[] = [
   // The curves of an SVG in a sketch, to extrude (research/21, "Sketch from a drawing").
   { id: "sketch", label: "Sketch", title: "Draw its curves in a sketch, to extrude them", allows: (value, path) => !path && isFile(value) && fileKind(value) === "svg" },
+  // An image on a face, part of the product (research/21, "Decal").
+  { id: "decal", label: "Decal", title: "Put it on a face, as part of the model", allows: (value, path) => !path && isImage(value) },
   // An image on a plane, drawn in the view only (research/21, "Canvas").
   { id: "canvas", label: "Canvas", title: "Show it on a plane, to trace or compare", allows: (value, path) => !path && (isImage(value) || (value as { "@patchwork"?: { type?: unknown } } | undefined)?.["@patchwork"]?.type !== "cad-model") },
   { id: "import", label: "Import", title: "Import it in the code", allows: (value, path) => path || importKinds(value).length > 0 },
@@ -65,8 +67,8 @@ export type DropTarget =
 
 /**
  * The role a drop of a document whose value is `value` on a target preselects (research/21,
- * "Dropping, pasting, inserting"): on a face, Sketch for an SVG, nothing yet for an image, which is to
- * be a decal, and Annotation for anything else.
+ * "Dropping, pasting, inserting"): on a face, Sketch for an SVG, nothing for an image, which may be a
+ * decal, a canvas or an annotation there, and Annotation for anything else.
  */
 export const preselects = (target: Pick<DropTarget, "kind">, value: unknown): Role["id"] | undefined => {
   if (target.kind === "import") return "import";
@@ -315,6 +317,41 @@ export function createInserts(props: {
     if (role === "annotation") return annotate(d.url, anchor, loaded?.value);
     if (role === "sketch") return sketchOf(d.url, d.name, face, point);
     begin(d.url, undefined, "view", d.name, anchor, face, point);
+  };
+
+  /**
+   * Puts an image on a face as a decal at the timeline marker (research/21, "Decal"): on the face it was
+   * dropped on, centred where it was dropped, half as wide as the model; elsewhere, on the body a new
+   * feature works on, whose face is picked next. Imported as bytes, an SVG as text, once. The import
+   * and the decal are one change, and the decal is opened.
+   */
+  const decalOf = async (url: AutomergeUrl, name: string | undefined, face: Entity | undefined, point: [number, number, number] | undefined) => {
+    const loaded = await load(url).catch((error: unknown) => ({ problem: String((error as Error)?.message ?? error) }));
+    if ("problem" in loaded) return editor.setNotice(`${titleOf(url, name)} can't be read: ${loaded.problem}.`);
+    if (!isImage(loaded.value)) return editor.setNotice(`${titleOf(url, name)} isn't an image.`);
+    const picked = face ? await props.model.engine.pick(face.body, "face", face.index).catch(() => undefined) : undefined;
+    const bodyIsVariable = !!face && props.model.trace().some((t) => t.variable && (t.result === face.body || t.names?.includes(face.body)));
+    const onFace = face && picked?.code && bodyIsVariable ? { face, code: picked.code } : undefined;
+    const anchor = onFace && picked?.ref ? props.anchorOf(onFace.face, picked.ref, onFace.code) : undefined;
+    const place = props.placeCanvas(onFace?.face, anchor, onFace ? point : undefined);
+    const round = (v: number) => +v.toFixed(2);
+    // Centred where it was dropped, in the face's frame, which a sketch on it has too; a face that isn't planar fails the decal, visibly.
+    const centred = onFace && !("origin" in place.plane);
+    const options = [`width: ${round(place.width / 2)}`, ...(centred && place.center.some((v) => round(v) !== 0) ? [`center: [${place.center.map(round).join(", ")}]`] : [])];
+    editor.insertCall("decal", (source, analysis, defaults) => {
+      const statements = documentStatements(source, analysis.program);
+      const id = documentId(url, fileKind(loaded.value as Parameters<typeof fileKind>[0]) === "svg" ? "text" : "bytes");
+      const existing = statements.find((s) => s.id === id && s.name)?.name;
+      const local = existing ?? importName(baseName(url, loaded.value, name), namesIn(analysis));
+      const imported = existing ? undefined : defaultImport(url, loaded.value, loaded.heads, local);
+      if (!existing && imported?.type !== "text" && imported?.type !== "bytes") return undefined;
+      // Without a face, on the body a new feature works on, whose face is picked next.
+      const body = onFace?.face.body ?? (defaults.body === "undefined" ? undefined : defaults.body);
+      const target = [...(body ? [`body: ${body}`] : []), ...(onFace ? [`face: ${onFace.code}`] : [])];
+      return { code: `decal({ ${[...target, `image: ${local}`, ...options].join(", ")} })`, edits: imported ? insertImports(source, analysis.program, [imported]) : [], consumes: body };
+    });
+    if (!onFace) editor.setPickTarget({ param: "face", kind: "face", multi: false });
+    editor.setNotice(face && !onFace ? (picked?.code ? "The face's body has no variable: select a face for the decal." : "The face has no reference: select a face for the decal.") : undefined);
   };
 
   /**
@@ -647,6 +684,7 @@ export function createInserts(props: {
       if (role === "annotation") return annotate(p.url, p.anchor, documentOf(p)?.info.value);
       if (role === "canvas") return canvas(p);
       if (role === "sketch") return sketchOf(p.url, p.name, p.face, p.point);
+      if (role === "decal") return decalOf(p.url, p.name, p.face, p.point);
       await importDocuments([{ url: p.url, ...(p.name ? { name: p.name } : {}) }]);
     },
     async pick(path) {

@@ -13,6 +13,7 @@ import { cameraOf, corners, DEFAULT_MARGINS, expand, fitLens, fitted, inside, ma
 import { contactToken } from "./presence.ts";
 import { regionDirection, ViewCube, type Region } from "./ViewCube.ts";
 import { iconElement } from "./icons.tsx";
+import { createDecalImages, decalGeometry } from "./decals.ts";
 import { DOCUMENT_FRAME, DOCUMENT_PX, measureFramesAsLaidOut, presetCamera, scaleCamera, storedCamera } from "./documentCanvases.ts";
 import type { DocumentCamera } from "../types.ts";
 
@@ -566,7 +567,9 @@ export function Viewer(props: ViewerProps) {
     };
     const regionGroup = new THREE.Group();
     regionGroup.renderOrder = 1;
-    scene.add(group, canvasGroup, sketchGroup, regionGroup, overlayGroup, highlightGroup, peerGroup);
+    // Decals (research/21, "Decal"): part of the model, drawn on its faces.
+    const decalGroup = new THREE.Group();
+    scene.add(group, decalGroup, canvasGroup, sketchGroup, regionGroup, overlayGroup, highlightGroup, peerGroup);
     let rendered: Rendered[] = [];
 
     const cube = new ViewCube({
@@ -1125,6 +1128,52 @@ export function Viewer(props: ViewerProps) {
         if (r.wide) r.wide.material = faded ? fadedEdgeMaterial : edgeMaterial;
       }
       container.dataset["faded"] = rendered.filter((r) => !pickableShape(r)).map((r) => r.id).join(" ");
+    });
+
+    // ---------- decals (research/21, "Decal") ----------
+
+    const [decalsLoaded, setDecalsLoaded] = createSignal(0);
+    const decalImages = createDecalImages(() => setDecalsLoaded((n) => n + 1));
+    const decalTextures = new Map<HTMLCanvasElement, THREE.Texture>();
+    createEffect(() => {
+      renders();
+      decalsLoaded();
+      for (const child of decalGroup.children) if (child instanceof THREE.Mesh) (child.geometry.dispose(), (child.material as THREE.Material).dispose());
+      decalGroup.clear();
+      const keys = new Set(rendered.flatMap((r) => (r.shape.decals ?? []).map((d) => d.key)));
+      decalImages.keep(keys);
+      const used = new Set<HTMLCanvasElement>();
+      const shown: string[] = [];
+      for (const r of rendered)
+        for (const d of r.shape.decals ?? []) {
+          const state = decalImages.get(d);
+          if (state.status !== "ready") {
+            shown.push(`${d.name}:${state.status}`);
+            continue;
+          }
+          const { positions, uvs } = decalGeometry(r.shape, d);
+          shown.push(`${d.name}:${positions.length / 9}`);
+          if (!positions.length) continue;
+          let texture = decalTextures.get(state.image);
+          if (!texture) {
+            texture = new THREE.CanvasTexture(state.image);
+            texture.colorSpace = THREE.SRGBColorSpace;
+            texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+            decalTextures.set(state.image, texture);
+          }
+          used.add(state.image);
+          const geometry = new THREE.BufferGeometry();
+          geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+          geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+          geometry.computeVertexNormals();
+          // Lit as the faces are, in front of them, which their polygon offset pushes back; faded with its body.
+          const faded = !pickableShape(r);
+          const material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.45, metalness: 0.15, transparent: true, opacity: faded ? 0.25 : 1, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+          decalGroup.add(Object.assign(new THREE.Mesh(geometry, material), { userData: { decal: d.name, body: r.id } }));
+        }
+      for (const [image, texture] of decalTextures) if (!used.has(image)) (texture.dispose(), decalTextures.delete(image));
+      // Each decal with how many triangles it is drawn with, or its image's state, for tests.
+      container.dataset["decals"] = shown.join(" ");
     });
 
     // A running build's stale shapes (research/23, "The view"): those it isn't done with, which may still change.

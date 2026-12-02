@@ -194,7 +194,7 @@ test("an SVG dropped in the view is a sketch on XY once Sketch is chosen, at its
   const box = (await page.locator(".cad-editor__stage").boundingBox())!;
   await drag(page, "plan.svg", { x: box.x + 40, y: box.y + 40 });
   const roles = dialog(page).getByRole("radiogroup", { name: "Use as" }).getByRole("radio");
-  await expect(roles).toHaveText(["Sketch", "Canvas", "Import", "Annotation"]);
+  await expect(roles).toHaveText(["Sketch", "Decal", "Canvas", "Import", "Annotation"]);
   await roles.getByText("Sketch", { exact: true }).click();
 
   // On XY, under the model's centre, in millimetres as drawn: no size of its own to write.

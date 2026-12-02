@@ -20,6 +20,10 @@ export type ParamSpec =
   | { kind: "faces" | "edges"; multi: boolean; label: string; optional?: boolean }
   /** An origin plane (`plane("XY")`) or a planar face reference. */
   | { kind: "plane"; label: string; optional?: boolean }
+  /** A point of a plane, `[x, y]`, e.g. where a decal's middle lies on its face. */
+  | { kind: "point"; label: string; optional?: boolean; default?: readonly [number, number] }
+  /** A file's content, given by an import, e.g. an image's bytes (research/21, "Files as modules"). */
+  | { kind: "file"; label: string; optional?: boolean; accepts: "image" }
   /** Code that makes shapes, e.g. a function with replicad calls; edited as code, not in a form. */
   | { kind: "code"; label: string; optional?: boolean };
 
@@ -104,6 +108,20 @@ export const schemas = {
       x: { kind: "length", label: "X", optional: true, default: 0 },
       y: { kind: "length", label: "Y", optional: true, default: 0 },
       z: { kind: "length", label: "Z", optional: true, default: 0 },
+    },
+  },
+  decal: {
+    label: "Decal",
+    icon: "Sticker",
+    // It makes no faces: the image lies on the body's.
+    hover: "faces",
+    params: {
+      body: { kind: "body", label: "Body", from: "face" },
+      face: { kind: "faces", label: "Face", multi: false },
+      image: { kind: "file", label: "Image", accepts: "image" },
+      width: { kind: "length", label: "Width" },
+      center: { kind: "point", label: "Center", optional: true, default: [0, 0] },
+      angle: { kind: "number", label: "Angle", optional: true, default: 0 },
     },
   },
   body: {

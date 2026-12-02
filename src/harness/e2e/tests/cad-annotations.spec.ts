@@ -138,7 +138,7 @@ test("an image dropped on a face waits for its role; the dialog moves its annota
   await sidebarDocuments(page, { "logo.png": { file: "logo.png", mimeType: "image/png", text: "not really a PNG" } });
   const { at } = await faceNamed(page, "extrude1.end");
 
-  // An image is to be a decal, so nothing is preselected: it waits, with the face it was dropped on.
+  // An image may be a decal, a canvas or an annotation on the face, so nothing is preselected: it waits, with the face it was dropped on.
   await drag(page, "logo.png", at, false);
   await expect(status(page)).toContainText("Insert logo.png to the face");
   await page.mouse.up();

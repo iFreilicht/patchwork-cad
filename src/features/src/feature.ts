@@ -66,6 +66,36 @@ export class Body extends Named {
   }
 }
 
+/**
+ * An image on a body's faces (research/21, "Decal"): a rectangle in a plane, which the view fills
+ * with the image on the faces of the body that lie in it. The kernel never decodes the image.
+ */
+export interface Decal {
+  /** The feature that placed it. */
+  name: string;
+  /** The image's bytes, or an SVG's text, as the model gave them. */
+  image: Uint8Array | string;
+  mimeType: string;
+  /** The middle of the rectangle in world coordinates; `u` points along the image's width, `v` up its height, `normal` out of the faces. */
+  center: Vec;
+  u: Vec;
+  v: Vec;
+  normal: Vec;
+  width: number;
+  height: number;
+}
+
+/** The decals each body carries: its feature's, and those of the bodies it was made from (`finish`). */
+const decalMap = new WeakMap<Body, readonly Decal[]>();
+
+/** The decals a body carries (research/21, "Decal"). */
+export const decalsOf = (b: Body): readonly Decal[] => decalMap.get(b) ?? [];
+
+/** Gives a body that was just made its decals, in place of those it would carry from its inputs. */
+export function setDecals(b: Body, decals: readonly Decal[]): void {
+  decalMap.set(b, Object.freeze([...new Set(decals)]));
+}
+
 /** A body's replicad shape, for the tool, without counting it as read (`Body.shape`). */
 export const shapeOf = (b: Body): AnyShape => wrappers.get(b)!;
 
@@ -545,6 +575,8 @@ function finish(entry: TraceEntry, outcome: Outcome, uses: Set<Body | Sketch> | 
   }
   const bodies = result instanceof Body ? [result] : result instanceof Sketch ? [] : Object.values(result);
   if (uses) for (const b of bodies) if (!lineage.has(b)) lineage.set(b, [...uses]);
+  // A body keeps the decals of the bodies it was made from, unless its feature gave it its own (research/21, "Decal").
+  for (const b of bodies) if (!decalMap.has(b)) setDecals(b, entry.inputs.flatMap(decalsOf));
   if (bodies.length > 0) {
     entry.result = bodies[0]!;
     entry.results = bodies;

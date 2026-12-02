@@ -1,13 +1,13 @@
 import { For } from "solid-js";
 import { schemas, type FeatureType } from "@patchwork-cad/features/schema";
-import { hasForm, type Editor, type InsertableType } from "./state.ts";
+import { inToolbar, type Editor } from "./state.ts";
 
 /**
- * Adds features at the timeline marker, those with a form; body() adopts code, so it is written, not added (research/11).
+ * Adds features at the timeline marker, those with a form; body() adopts code, so it is written, not added (research/11), and a decal is a document's role.
  * Insert opens the document dialog for a document to insert (research/21, "Dropping, pasting, inserting").
  */
 export function Toolbar(props: { editor: Editor; codeOpen: boolean; onToggleCode: () => void; browserOpen: boolean; onToggleBrowser: () => void; onInsert: () => void }) {
-  const types = (Object.keys(schemas) as FeatureType[]).filter((t): t is InsertableType => hasForm(t));
+  const types = (Object.keys(schemas) as FeatureType[]).filter(inToolbar);
   return (
     <div class="cad-editor__toolbar" role="toolbar">
       <For each={types}>

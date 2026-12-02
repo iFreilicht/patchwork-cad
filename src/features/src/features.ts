@@ -5,12 +5,13 @@
  */
 import { Shape as ReplicadShape, type AnyShape } from "replicad";
 import type { BRepAlgoAPI_BuilderAlgo } from "replicad-opencascadejs";
-import { describe, describeFace, dist, dot, scale, sub, unit, type Vec } from "./geom.ts";
+import { add, cross, describe, describeFace, dist, dot, scale, sub, unit, type Vec } from "./geom.ts";
+import { imageInfo } from "./image.ts";
 import { key, piece, type Name } from "./names.ts";
 import { boolean, copyShape, listToArray, oc, progress, ShapeIndex, subShapes, type Shape } from "./oc.ts";
 import type { Ref } from "./refs.ts";
 import { copyOf, propagate, withTopology, type Hist, type History } from "./topo.ts";
-import { Body, defineFeature, FeatureError, markReusable, Sketch, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
+import { Body, decalsOf, defineFeature, FeatureError, markReusable, setDecals, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
 import { joinRegions, type RegionRef } from "./profile.ts";
 import { schemas } from "./schema.ts";
 
@@ -297,7 +298,10 @@ export const combine = markReusable(defineFeature<{ target: Body; tools: Body[];
       topo = propagate(simplify(bop), [topo, tool.topo], [], bop.Shape(), ctx.name);
     }
     if (topo.faces.length === 0) throw new FeatureError(`the ${operation} leaves nothing`);
-    return new Body(ctx.name, topo);
+    const made = new Body(ctx.name, topo);
+    // A cut keeps the target's decals; the tools' faces it keeps are the target's now, inside it (research/21, "Decal").
+    if (operation === "cut") setDecals(made, decalsOf(target));
+    return made;
   },
 }));
 
@@ -318,7 +322,63 @@ export const move = markReusable(defineFeature<{ body: Body; x?: number; y?: num
     t.SetTranslation(new o.gp_Vec(x, y, z));
     const mk = new o.BRepBuilderAPI_Transform(body.topo.shape, t, true, false);
     if (!mk.IsDone()) throw new FeatureError("the move failed");
-    return new Body(ctx.name, copyOf(propagate(mk as unknown as History, [body.topo], [], mk.Shape(), ctx.name), ctx.name));
+    const made = new Body(ctx.name, copyOf(propagate(mk as unknown as History, [body.topo], [], mk.Shape(), ctx.name), ctx.name));
+    // The copy's decals move with it.
+    setDecals(made, decalsOf(body).map((d) => ({ ...d, center: add(d.center, [x, y, z]) })));
+    return made;
+  },
+}));
+
+// ---------- decals ----------
+
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/**
+ * An image on a planar face of a body (research/21, "Decal"): `width` wide, its height from the
+ * image's aspect, its middle at `center` in the face's sketch frame, turned by `angle` degrees about
+ * the face's normal. It returns a new version of the body that carries the decal, and later features
+ * keep it: the view draws it on the body's faces that lie in the face's plane, within its rectangle.
+ * The image is an import's bytes (PNG, JPEG, GIF, WebP or SVG) or an SVG's text; it is never decoded here.
+ */
+export const decal = markReusable(defineFeature<{ body: Body; face: Ref; image: Uint8Array | string; width: number; center?: [number, number]; angle?: number }, Body>({
+  type: "decal",
+  ...schemas.decal,
+  inputs: ({ body }) => [body],
+  build({ body, face, image, width, center = [0, 0], angle = 0 }, ctx) {
+    expectBody(body, "body");
+    if (!finite(width) || width <= 0) throw new FeatureError(`width: expected a length greater than 0, got ${String(width)}`);
+    if (!Array.isArray(center) || center.length !== 2 || !center.every(finite)) throw new FeatureError(`center: expected [x, y], got ${JSON.stringify(center)}`);
+    if (!finite(angle)) throw new FeatureError(`angle: expected a number of degrees, got ${String(angle)}`);
+    let info;
+    try {
+      info = imageInfo(image);
+    } catch (error) {
+      throw new FeatureError(`image: ${(error as Error).message}`);
+    }
+    const [shape] = ctx.resolve(body, "face", face, false);
+    let frame: Frame;
+    try {
+      frame = frameOnFace(shape!);
+    } catch {
+      throw new FeatureError("face: a decal lies on a planar face, and this one isn't");
+    }
+    const yDir = cross(frame.normal, frame.xDir);
+    const a = (angle * Math.PI) / 180;
+    const u = add(scale(frame.xDir, Math.cos(a)), scale(yDir, Math.sin(a)));
+    const d: Decal = {
+      name: ctx.name,
+      image,
+      mimeType: info.mimeType,
+      center: add(frame.origin, add(scale(frame.xDir, center[0]), scale(yDir, center[1]))),
+      u,
+      v: cross(frame.normal, u),
+      normal: frame.normal,
+      width,
+      height: (width * info.height) / info.width,
+    };
+    const made = new Body(ctx.name, body.topo);
+    setDecals(made, [...decalsOf(body), d]);
+    return made;
   },
 }));
 

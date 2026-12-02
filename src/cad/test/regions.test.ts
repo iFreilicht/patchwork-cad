@@ -91,8 +91,8 @@ test("an SVG is a sketch where it is dropped on a face, and can be one anywhere"
   expect(preselects({ kind: "face" }, png)).toBeUndefined();
   expect(preselects({ kind: "insert" }, svgFile)).toBeUndefined();
   const roles = (value: unknown) => ROLES.filter((r) => r.allows(value, false)).map((r) => r.id);
-  expect(roles(svgFile)).toEqual(["sketch", "canvas", "import", "annotation"]);
-  expect(roles(png)).toEqual(["canvas", "import", "annotation"]);
+  expect(roles(svgFile)).toEqual(["sketch", "decal", "canvas", "import", "annotation"]);
+  expect(roles(png)).toEqual(["decal", "canvas", "import", "annotation"]);
   expect(ROLES.find((r) => r.id === "sketch")!.allows(svgFile, true)).toBe(false);
   expect(hasAbsoluteSize('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm">')).toBe(true);
   expect(hasAbsoluteSize("<svg width='2in'>")).toBe(true);

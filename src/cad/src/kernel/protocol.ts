@@ -39,6 +39,28 @@ export interface MeshedShape {
    * the shown one is still right by its key (research/23, "The view").
    */
   key: string | undefined;
+  /** The images on its faces (research/21, "Decal"). */
+  decals?: ShownDecal[] | undefined;
+}
+
+/**
+ * A decal of a body (`Decal` of the feature library): a rectangle in a plane, which the view fills
+ * with the image on the body's faces in that plane.
+ */
+export interface ShownDecal {
+  /** The feature that placed it. */
+  name: string;
+  /** The image's identity in its worker: the same key, the same bytes, so that the view decodes them once. */
+  key: string;
+  image: Uint8Array;
+  mimeType: string;
+  center: [number, number, number];
+  /** Along the image's width, up its height, and out of the faces. */
+  u: [number, number, number];
+  v: [number, number, number];
+  normal: [number, number, number];
+  width: number;
+  height: number;
 }
 
 /** A polyline in world coordinates, e.g. a path of a sketch's profile. */
