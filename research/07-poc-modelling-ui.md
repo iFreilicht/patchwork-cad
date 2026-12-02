@@ -48,7 +48,7 @@ The tool's [`prepare.ts`](../src/cad/src/kernel/prepare.ts) adds names in memory
 
 | Tool id | Name | What it is |
 |---|---|---|
-| `cad-model` | CAD Editor | The WYSIWYG editor: toolbar, 3D view with picking, timeline, feature dialogs, and the code editor on demand. It is the default because Patchwork opens a datatype's first listed tool by id (`@inkandswitch/patchwork-plugins`, `getFallbackTool`: `sortPlugins(plugins, "supportedDatatypes", type, "id")?.filter((tool) => !tool.unlisted)?.[0]`). |
+| `cad-model` | CAD Editor | The WYSIWYG editor: toolbar, its features in menus by group as Fusion's Solid tab has them (Create: Sketch, Extrude; Modify: Fillet, Chamfer, Combine, Move; Insert: a document, for a role; Assemble: the joints), 3D view with picking, timeline, feature dialogs, and the code editor on demand. It is the default because Patchwork opens a datatype's first listed tool by id (`@inkandswitch/patchwork-plugins`, `getFallbackTool`: `sortPlugins(plugins, "supportedDatatypes", type, "id")?.filter((tool) => !tool.unlisted)?.[0]`). |
 | `cad-model-viewer` | CAD Viewer | The 3D view alone, for embedding a model, and the tool of embeds (`cad-model-embed`, [18](18-named-views.md#embeds)). |
 
 ### The editor

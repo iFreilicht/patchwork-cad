@@ -840,7 +840,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
 
   return (
     <div class="cad-model cad-model--editor" classList={{ "cad-model--with-code": codeOpen(), "cad-model--with-browser": ui.browserOpen() }} {...modelAttributes(model)} data-open={editor.open()?.name ?? ""} data-selection={selectionKey()} data-rolled-back={rolledBack() ? "true" : "false"} data-marker={editor.marker()}>
-      <Toolbar editor={editor} codeOpen={codeOpen()} onToggleCode={() => setCodeOpen(!codeOpen())} browserOpen={ui.browserOpen()} onToggleBrowser={() => ui.setBrowserOpen(!ui.browserOpen())} onInsert={() => inserts.begin(undefined, undefined, "toolbar")} />
+      <Toolbar editor={editor} codeOpen={codeOpen()} onToggleCode={() => setCodeOpen(!codeOpen())} browserOpen={ui.browserOpen()} onToggleBrowser={() => ui.setBrowserOpen(!ui.browserOpen())} onInsert={(role) => (role ? inserts.beginAs(role) : inserts.begin(undefined, undefined, "toolbar"))} />
       <Show when={ui.browserOpen()}>
         <Browser
           editor={editor}

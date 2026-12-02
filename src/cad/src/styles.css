@@ -450,6 +450,9 @@
 
 .cad-editor__toolbar {
   grid-area: toolbar;
+  /* Its menus open over the view, and over the dialogs in it. */
+  position: relative;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   gap: var(--studio-space-2xs, 4px);
@@ -1395,6 +1398,17 @@
   background: none;
   color: var(--cad-model-fg);
   cursor: pointer;
+}
+
+/* What an item is about, e.g. the documents an insert takes, on the right as a column of its own. */
+.cad-editor__menu-item:has(.cad-editor__menu-detail) {
+  display: flex;
+  justify-content: space-between;
+  gap: 1.5em;
+}
+
+.cad-editor__menu-detail {
+  color: var(--cad-model-muted);
 }
 
 .cad-editor__menu-item:hover,

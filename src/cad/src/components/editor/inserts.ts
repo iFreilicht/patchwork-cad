@@ -7,7 +7,7 @@
  * document but an image or an SVG: an SVG becomes a sketch on it, and an image waits with the face,
  * where it can be a decal, a canvas or an annotation.
  */
-import { batch, createSignal, onCleanup, type Accessor } from "solid-js";
+import { batch, createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import type { AutomergeUrl, DocHandle, UrlHeads } from "@automerge/automerge-repo";
 import { analyze, returnedOutputs } from "../../model/analyze.ts";
 import { documentId, documentStatements, importName, insertImports, valueReference, type NewImport } from "../../model/documents.ts";
@@ -41,6 +41,8 @@ export interface Role {
   id: "import" | "annotation" | "canvas" | "sketch" | "decal" | "body" | "part";
   label: string;
   title: string;
+  /** What documents it takes, e.g. in the toolbar's Insert menu. */
+  takes: string;
   allows(value: unknown, path: boolean): boolean;
 }
 
@@ -49,18 +51,18 @@ const isModel = (value: unknown) => (value as { "@patchwork"?: { type?: unknown 
 
 export const ROLES: readonly Role[] = [
   // Another model's bodies, placed on this one's by a joint (research/27).
-  { id: "part", label: "Part", title: "Add its bodies, to place them by joints", allows: (value, path) => !path && isModel(value) },
+  { id: "part", label: "Part", title: "Add its bodies, to place them by joints", takes: "a CAD model", allows: (value, path) => !path && isModel(value) },
   // The curves of an SVG in a sketch, to extrude (research/21, "Sketch from a drawing").
-  { id: "sketch", label: "Sketch", title: "Draw its curves in a sketch, to extrude them", allows: (value, path) => !path && isFile(value) && fileKind(value) === "svg" },
+  { id: "sketch", label: "Sketch", title: "Draw its curves in a sketch, to extrude them", takes: "an SVG drawing", allows: (value, path) => !path && isFile(value) && fileKind(value) === "svg" },
   // A STEP file's shapes as a body (research/21, "Files as modules").
-  { id: "body", label: "Body", title: "Make a body of its shapes", allows: (value, path) => !path && isFile(value) && fileKind(value) === "step" },
+  { id: "body", label: "Body", title: "Make a body of its shapes", takes: "a STEP file", allows: (value, path) => !path && isFile(value) && fileKind(value) === "step" },
   // An image on a face, part of the product (research/21, "Decal").
-  { id: "decal", label: "Decal", title: "Put it on a face, as part of the model", allows: (value, path) => !path && isImage(value) },
+  { id: "decal", label: "Decal", title: "Put it on a face, as part of the model", takes: "an image", allows: (value, path) => !path && isImage(value) },
   // An image on a plane, drawn in the view only (research/21, "Canvas").
-  { id: "canvas", label: "Canvas", title: "Show it on a plane, to trace or compare", allows: (value, path) => !path && (isImage(value) || (value as { "@patchwork"?: { type?: unknown } } | undefined)?.["@patchwork"]?.type !== "cad-model") },
-  { id: "import", label: "Import", title: "Import it in the code", allows: (value, path) => path || importKinds(value).length > 0 },
+  { id: "canvas", label: "Canvas", title: "Show it on a plane, to trace or compare", takes: "an image or a document", allows: (value, path) => !path && (isImage(value) || (value as { "@patchwork"?: { type?: unknown } } | undefined)?.["@patchwork"]?.type !== "cad-model") },
+  { id: "import", label: "Import", title: "Import it in the code", takes: "data, code or a file", allows: (value, path) => path || importKinds(value).length > 0 },
   // A view of the whole document, which the embed frame shows (research/21, "Annotation").
-  { id: "annotation", label: "Annotation", title: "Show it at a place on the model", allows: (_, path) => !path },
+  { id: "annotation", label: "Annotation", title: "Show it at a place on the model", takes: "any document", allows: (_, path) => !path },
 ];
 
 /** A number field a value is dropped on: a feature's argument, a parameter's default, or a configuration's value. */
@@ -146,6 +148,8 @@ export interface PendingInsert {
   face?: Entity | undefined;
   /** Where on the face it was dropped, which a canvas is centred on. */
   point?: [number, number, number] | undefined;
+  /** The role chosen before its document, in the toolbar's Insert menu: used once a document that allows it is given. */
+  role?: Role["id"] | undefined;
 }
 
 export interface Inserts {
@@ -159,6 +163,8 @@ export interface Inserts {
   dropFace: Accessor<Entity | undefined>;
   /** Selects a new pending insert of `url`, or of no document yet. */
   begin(url: AutomergeUrl | undefined, target: ValueTarget | undefined, from: SelectionFrom, name?: string): void;
+  /** Selects a new pending insert of no document yet, for role `role`, which the document it is given is used as. */
+  beginAs(role: Role["id"]): void;
   /** Gives the pending insert the document of a pasted URL; says why not. */
   setDocument(text: string): string | undefined;
   /** Chooses a role for the pending insert's document. */
@@ -741,6 +747,29 @@ export function createInserts(props: {
     document.removeEventListener("paste", onPaste);
   });
 
+  async function choose(role: Role["id"]): Promise<void> {
+    const p = pending();
+    if (!p?.url) return;
+    if (role === "annotation") return annotate(p.url, p.anchor, documentOf(p)?.info.value);
+    if (role === "canvas") return canvas(p);
+    if (role === "sketch") return sketchOf(p.url, p.name, p.face, p.point);
+    if (role === "decal") return decalOf(p.url, p.name, p.face, p.point);
+    if (role === "body") return bodyOf(p.url, p.name);
+    if (role === "part") return partOf(p.url, p.name);
+    await importDocuments([{ url: p.url, ...(p.name ? { name: p.name } : {}) }]);
+  }
+
+  // A role chosen in the toolbar's Insert menu is used once the document it is given has loaded and allows it, once per pending insert.
+  const used = new Set<string>();
+  createEffect(() => {
+    const p = pending();
+    const role = ROLES.find((r) => r.id === p?.role);
+    const d = p && documentOf(p);
+    if (!p || !role || !d || d.info.status !== "ready" || used.has(p.id) || !role.allows(d.info.value, !!d.path?.length)) return;
+    used.add(p.id);
+    untrack(() => void choose(role.id));
+  });
+
   return {
     pending,
     status,
@@ -754,17 +783,14 @@ export function createInserts(props: {
       if (p) setPending({ ...p, url, name: undefined });
       return undefined;
     },
-    async choose(role) {
-      const p = pending();
-      if (!p?.url) return;
-      if (role === "annotation") return annotate(p.url, p.anchor, documentOf(p)?.info.value);
-      if (role === "canvas") return canvas(p);
-      if (role === "sketch") return sketchOf(p.url, p.name, p.face, p.point);
-      if (role === "decal") return decalOf(p.url, p.name, p.face, p.point);
-      if (role === "body") return bodyOf(p.url, p.name);
-      if (role === "part") return partOf(p.url, p.name);
-      await importDocuments([{ url: p.url, ...(p.name ? { name: p.name } : {}) }]);
+    beginAs(role) {
+      const id = String(++count);
+      batch(() => {
+        setPending({ id, url: undefined, target: undefined, name: undefined, role });
+        editor.select({ kind: "insert", id }, "toolbar");
+      });
     },
+    choose,
     async pick(path) {
       const p = pending();
       const d = p && documentOf(p);

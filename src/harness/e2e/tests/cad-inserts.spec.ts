@@ -10,7 +10,7 @@ import type { Locator, Page } from "@playwright/test";
 import { CAD_MODULES, createModel, dialog, docUrl, editorView, modelSource, openCode, setModelSource, timelineEntry } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
 import { bootToFrame, pressMod } from "../ui.ts";
-import { centre, drag, sidebarDocuments, sidebarEntry, type Repo } from "../documents.ts";
+import { centre, drag, pngBytes, sidebarDocuments, sidebarEntry, type Repo } from "../documents.ts";
 
 test.use({ siteModules: CAD_MODULES });
 
@@ -246,6 +246,46 @@ test("a drop on a number field picks a value: an import for an argument or a def
   await expect(insertDialog(page)).toHaveCount(0);
 });
 
+test("the toolbar groups the features; Insert lists the roles, and one chosen there is used once a document that fits it is given", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(page, PLATE);
+  const toolbar = page.locator(".cad-editor__toolbar");
+  const menu = (group: string) => toolbar.getByRole("menu", { name: group }).getByRole("menuitem");
+  await expect(toolbar.getByRole("button", { name: /^(Create|Modify|Insert|Assemble)$/ })).toHaveText(["Create", "Modify", "Insert", "Assemble"]);
+  const groups: [string, string[]][] = [
+    ["Create", ["Sketch", "Extrude"]],
+    ["Modify", ["Fillet", "Chamfer", "Combine", "Move"]],
+    ["Assemble", ["Rigid", "Revolute", "Slider"]],
+    ["Insert", ["Any document…", "Part…a CAD model", "Sketch…an SVG drawing", "Body…a STEP file", "Decal…an image", "Canvas…an image or a document", "Import…data, code or a file", "Annotation…any document"]],
+  ];
+  for (const [group, items] of groups) {
+    await toolbar.getByRole("button", { name: group, exact: true }).click();
+    await expect(menu(group)).toHaveText(items);
+    if (process.env["CAD_SHOTS"]) await page.screenshot({ path: `${process.env["CAD_SHOTS"]}/toolbar-${group}.png` });
+    // Its button closes it again.
+    await toolbar.getByRole("button", { name: group, exact: true }).click();
+    await expect(menu(group)).toHaveCount(0);
+  }
+
+  // Insert › Decal: a document that isn't an image says so; an image is a decal at once.
+  const docs = await sidebarDocuments(page, { "notes.md": { file: "notes.md", mimeType: "text/markdown", text: "# Notes" }, "label.png": { file: "label.png", mimeType: "image/png", bytes: await pngBytes(page, 40, 20) } });
+  await toolbar.getByRole("button", { name: "Insert", exact: true }).click();
+  await menu("Insert").filter({ hasText: "Decal" }).click();
+  await expect(insertDialog(page).locator(".cad-editor__dialog-header strong")).toHaveText("Insert Decal");
+  const field = insertDialog(page).getByLabel("Document URL", { exact: true });
+  await field.fill(docs["notes.md"]!);
+  await field.press("Enter");
+  await expect(insertDialog(page).locator('.cad-editor__problem[data-status="unfit"]')).toHaveText("notes isn't an image, which Decal takes.");
+  await expect(insertDialog(page).getByRole("radio", { name: "Decal" })).toHaveCount(0);
+  await field.fill(docs["label.png"]!);
+  await field.press("Enter");
+  await expect.poll(() => modelSource(page)).toContain(`import label from "${docs["label.png"]}" with { type: "bytes" };`);
+  expect(await modelSource(page)).toMatch(/const decal1 = decal\(\{ body: \w+, image: label, width: [\d.]+ \}\);/);
+  await expect(dialog(page)).toHaveAttribute("data-feature", "decal1");
+});
+
 /** Pastes `text` with the keyboard into `into`: copied from a field outside the editor first, as a synthetic paste event carries no data in Firefox. */
 async function paste(page: Page, text: string, into: Locator) {
   await page.evaluate((text) => {
@@ -271,6 +311,7 @@ test("Insert takes a pasted URL; a URL pasted into the view opens the dialog wit
   const docs = await sidebarDocuments(page, { Dimensions: { data: { title: "Dimensions", w: 30 } }, "notes.md": { file: "notes.md", mimeType: "text/markdown", text: "# Notes" } });
 
   await page.locator(".cad-editor__toolbar").getByRole("button", { name: "Insert", exact: true }).click();
+  await page.locator(".cad-editor__toolbar").getByRole("menuitem", { name: "Any document…" }).click();
   await expect(insertDialog(page)).toHaveAttribute("data-insert", "");
   await expect(insertDialog(page).getByRole("radio")).toHaveCount(0);
   // A Patchwork web link names the document too.

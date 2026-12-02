@@ -191,7 +191,19 @@ export async function chooseField(page: Page, label: string, value: string): Pro
   await dialog(page).getByLabel(label, { exact: true }).selectOption(value);
 }
 
-export const toolbarButton = (page: Page, label: string) => page.locator(".cad-editor__toolbar").getByRole("button", { name: label, exact: true });
+/** The toolbar's group of each feature it adds. */
+const TOOL_GROUPS: Record<string, string> = { Sketch: "Create", Extrude: "Create", Fillet: "Modify", Chamfer: "Modify", Combine: "Modify", Move: "Modify", Rigid: "Assemble", Revolute: "Assemble", Slider: "Assemble" };
+
+/** A feature the toolbar adds, whose click opens its group's menu and clicks its item there; or another of its buttons, e.g. Code. */
+export const toolbarButton = (page: Page, label: string) => ({
+  async click(): Promise<void> {
+    const group = TOOL_GROUPS[label];
+    const toolbar = page.locator(".cad-editor__toolbar");
+    if (!group) return toolbar.getByRole("button", { name: label, exact: true }).click();
+    await toolbar.getByRole("button", { name: group, exact: true }).click();
+    await toolbar.getByRole("menu", { name: group }).getByRole("menuitem", { name: label, exact: true }).click();
+  },
+});
 
 /** An example model of the feature library (src/features/examples), with `replace` applied to it. */
 export function exampleSource(name: "m1" | "m3" | "m4", replace: [string, string][] = []): string {
