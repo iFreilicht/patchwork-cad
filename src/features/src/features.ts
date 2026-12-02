@@ -7,7 +7,7 @@ import { Shape as ReplicadShape, type AnyShape } from "replicad";
 import type { BRepAlgoAPI_BuilderAlgo } from "replicad-opencascadejs";
 import { describe, describeFace, dot, scale, sub, unit, type Vec } from "./geom.ts";
 import { key, piece, type Name } from "./names.ts";
-import { boolean, listToArray, oc, progress, ShapeIndex, subShapes, type Shape } from "./oc.ts";
+import { boolean, copyShape, listToArray, oc, progress, ShapeIndex, subShapes, type Shape } from "./oc.ts";
 import type { Ref } from "./refs.ts";
 import { copyOf, propagate, withTopology, type Hist, type History } from "./topo.ts";
 import { Body, defineFeature, FeatureError, markReusable, Sketch, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
@@ -325,10 +325,12 @@ const isNamed = (value: unknown): value is Readonly<Record<string, unknown>> => 
 /**
  * A body from a shape without history. Each face is named by its centroid (`cut_plate.faceAt([…])`),
  * each edge by its adjacent faces. A body of this library is treated the same: its history is not
- * kept (research/11, "Open").
+ * kept (research/11, "Open"). A replicad shape is copied: replicad deletes its OCCT shape once the
+ * shape is garbage-collected, or when the model deletes it, and a body may be reused in later builds
+ * (research/24).
  */
 function adoptOne(value: unknown, name: string): Body {
-  const shape = value instanceof Body ? value.topo.shape : value instanceof ReplicadShape ? (value.wrapped as Shape) : undefined;
+  const shape = value instanceof Body ? value.topo.shape : value instanceof ReplicadShape ? copyShape(value.wrapped as Shape) : undefined;
   if (!shape) throw new FeatureError(`expected a shape, got ${value === undefined ? "nothing" : typeof value}`);
   const faces = subShapes(shape, "face");
   const hist: Hist[] = faces.map((f) => {

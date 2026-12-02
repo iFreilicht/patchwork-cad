@@ -12,20 +12,12 @@ import { pick as pickRef, type Body, type TraceEntry } from "./feature.ts";
 import { owningFeatures, refForm, withFeaturePrinter, type Name, type Vec } from "./names.ts";
 import { Ref, resolve } from "./refs.ts";
 import { cast, type AnyShape } from "replicad";
-import { boolean, oc, subShapes, type Kind, type Shape } from "./oc.ts";
+import { boolean, copyShape, oc, subShapes, type Kind } from "./oc.ts";
 import { entities, opsOf } from "./topo.ts";
 
 /** The built-in features by function name, for recognizing calls and rendering their forms. */
 export const builtins = { sketch, extrude, fillet, chamfer, combine, move, body } as const;
 
-/** A deep copy of a shape: new faces and edges with copies of their geometry, which share nothing with it. */
-function copyShape(s: Shape): Shape {
-  const o = oc();
-  const copy = new o.BRepBuilderAPI_Transform(s, new o.gp_Trsf(), true, false);
-  const shape = copy.Shape();
-  copy.delete();
-  return shape;
-}
 
 /** A shape's triangles and its edges' polylines, as replicad's `mesh` and `meshEdges` give them. */
 interface Meshes {

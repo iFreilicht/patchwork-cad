@@ -82,6 +82,15 @@ export function shapeList(shapes: readonly Shape[]) {
   return list;
 }
 
+/** A deep copy of a shape: new faces and edges with copies of their geometry, which share nothing with it. */
+export function copyShape(s: Shape): Shape {
+  const o = oc();
+  const copy = new o.BRepBuilderAPI_Transform(s, new o.gp_Trsf(), true, false);
+  const shape = copy.Shape();
+  copy.delete();
+  return shape;
+}
+
 /**
  * A boolean of `target` with `tool` that leaves both as they were. By default OCCT's booleans
  * change their arguments, e.g. "tolerance increase, addition of the P-Curves on edges"
