@@ -1,15 +1,14 @@
 # Assemblies
 
-How a model places other parts by joints, and shapes its own geometry by their motion: a part inserted with a revolute joint, and a clearance cut from the original part for its rotation. [Scene](https://github.com/inkandswitch/patchwork-experiments/tree/scene-stage/scene) arranges and composes 3D objects, but it won't constrain their motion or shape geometry from other models, so this is the model's own; step 9 of [21](21-embedding.md#suggested-order) leaves it here. A report with two prototypes ([`experiment/`](27-assemblies/experiment/)): joints as features of the library ([Prototype A](#prototype-a-joints)), and the volume a part sweeps through a joint's range ([Prototype B](#prototype-b-swept-volumes)).
+How a model places parts by joints, and how a user moves them: a part inserted with a revolute joint, turned by dragging it. [Scene](https://github.com/inkandswitch/patchwork-experiments/tree/scene-stage/scene) arranges and composes 3D objects, but it won't constrain their motion or shape geometry from other models, so this is the model's own; step 9 of [21](21-embedding.md#suggested-order) leaves it here. A report with two prototypes ([`experiment/`](27-assemblies/experiment/)): joints as features of the library ([Prototype A](#prototype-a-joints)), and, for later, the volume a part sweeps through a joint's range ([Prototype B](#prototype-b-swept-volumes)); and the design of [moving joints](#moving-joints).
 
 ## The problem
 
-Two problems that the example joins:
-
 1. **Placing a part by a joint:** where the part lies follows from a face or edge of each part and the joint's value, an angle or an offset, within a range. This is what CAD assemblies do.
-2. **Shaping geometry by motion:** what a part sweeps through its joint's range, grown by a gap, cut from another part. CAD programs leave this to the user ([Prior art](#swept-volumes)).
+2. **Moving a joint:** a user turns the lid to see it open, by dragging it or typing an angle. Where that value lives decides what dragging changes: the model, a user's view of it, or a named position ([Moving joints](#moving-joints)).
+3. **Shaping geometry by motion,** e.g. a clearance cut for a part's rotation, is out of scope: a user gets it with simpler means, a body projected into a sketch before the joint is made and a circle constrained to it, once sketches can do that ([00](00-status.md#not-started)). Prototype B keeps what was found for later.
 
-Both must stay in the model's code: the clearance changes what the model is, and a model "MUST stay plain, portable JS" ([02](02-model-storage.md#design-goal-portable-models)).
+Placing must stay in the model's code: where a part lies is what the model returns, and a model "MUST stay plain, portable JS" ([02](02-model-storage.md#design-goal-portable-models)).
 
 ## Prior art
 
@@ -25,27 +24,33 @@ Both must stay in the model's code: the clearance changes what the model is, and
 - **CadQuery solves constraints numerically:** "When at least one constraint is supplied and the method solve() is run, an optimization problem is set up", and "The solver varies the location of the assembly's children and attempts to minimize the sum of all cost functions"; it warns that "In an underconstrained system the solver may not move an object if it does not contribute to the cost function" and "initial locations can cause the solver to converge on one particular solution" ([Assemblies](https://cadquery.readthedocs.io/en/latest/assy.html)). The optimizer is casadi's IPOPT ([`solver.py`](https://github.com/CadQuery/cadquery/blob/master/cadquery/occ_impl/solver.py): `import casadi as ca`, `"ipopt"`).
 - **replicad has no assemblies;** its `createAssembly` only exports ([01](01-basic-idea-and-literature.md#problems-and-risks)).
 
+### Moving joints
+
+- **Fusion's joints have a value in the design, and dragging moves components outside it until it is captured.** "Use Drive Joints to move the joint with more precision. Enter exact values in the dialog or drag the manipulator handles in the canvas"; "Lock Motion locks the location of the joint", and "The home position is where the joint was first created, relative to the linked component. To redefine the home position, move the joint to the location you want, then click Set as Home Position" ([Edit joints](https://help.autodesk.com/cloudhelp/ENU/Fusion-Assemble/files/GUID-C0DCB65B-87F6-43AC-8A62-CC68B27EEB6E.htm)). A joint's limits have a Minimum, a Maximum and a Rest, which "Sets the resting position for components within the range of motion", and "Each change you make to joint limits has a parameter associated with it" ([Joint limits](https://help.autodesk.com/view/fusion360/ENU/?contextId=ASM-JOINT-LIMIT)). Components dragged are a state of their own: "The Capture Position command captures the positions of components that you recently moved or rotated", "Positions are captured silently as you move them until you activate a command that requires you to decide", then "A message displays, notifies you that some components have moved, and prompts you to capture or revert their positions", and Revert returns them: "The components in the assembly revert to their most recently captured position" ([Capture Position](https://help.autodesk.com/cloudhelp/ENU/Fusion-Assemble/files/ASM-CAPTURE-POSITION.htm)).
+- **Onshape drags instances freely and saves positions by name, apart from its features:** a named position stores "the Mate degree of freedom values, and absolute transforms for instances with no Mates", "A named position references the position of every part in the Assembly", "Mates are not required in order to create named positions"; to make one, "Click and drag to move parts to their desired positions in the graphics area"; applied, "Whatever the Mate values are at the time of selecting this option, the Assembly updates to reflect these values", and "A named position will fail if the degree of freedom is outside the limit definition placed on a mate" ([Named Positions](https://cad.onshape.com/help/Content/Assembly/named_positions.htm)). Mates can be animated, "Animate works with only one degree of freedom at a time" ([Mates](https://cad.onshape.com/help/Content/mate.htm)).
+- **FreeCAD drags a part by the joint that holds it:** dragging a part looks up the joint that connects it towards the grounded part (`getJointOfPartConnectingToGround`), takes its type for the drag (rotation on a plane for a revolute, translation along an axis for a slider, both for a cylindrical, a ball's rotations) and moves the parts downstream with it; a part fixed to another moves the joint above it instead: "If fixed joint we need to find the upstream joint to find move mode. For example : Gnd -(revolute)- A -(fixed)- B : if user try to move B, then we should actually move A" ([`ViewProviderAssembly.cpp`](https://github.com/FreeCAD/FreeCAD/blob/main/src/Mod/Assembly/Gui/ViewProviderAssembly.cpp), `findDragMode`). The solver runs at every step of the drag (`doDragStep` in [`AssemblyObject.h`](https://github.com/FreeCAD/FreeCAD/blob/main/src/Mod/Assembly/App/AssemblyObject.h)), and the parts' placements, which the drag writes, are the document's.
+- **In code-CAD, the value is an argument:** build123d's `connect_to` takes the angle ([Joints](https://build123d.readthedocs.io/en/stable/joints.html)); moving means editing the code.
+
 ### Swept volumes
 
 Searching Fusion's and Onshape's help found no tool for the volume a moving part sweeps. Siemens NX's Swept Volume, since NX 11, "Sweeps a solid body along a path using various options to control the orientation of the tool with respect to the path" and can "either substract it from or intersect it with a target body" ([NX video tutorials](https://nxcadtutorials.blogspot.com/2018/06/nx-11-swept-volume.html)): a tool's path, for machining, not a joint's range. A clearance for a joint's motion is left to the user, e.g. with copies of the part at steps of the motion.
 
 ## Design questions
 
-1. **Where an assembly lives:** in the model's code. A joint is a feature; a part of another model is an import adopted as bodies ([`body()`](11-adopting-shapes.md#body), as [21](21-embedding.md#files-as-modules) imports a model), with the [configuration](17-parameters.md#configurations-and-named-views-in-the-model-document) it is built with. Fusion's split of bodies and components isn't needed for motion: any body can be a joint's part.
+1. **Where an assembly lives:** in the model's code. A joint is a feature; its part is any body: one of the model's own, e.g. several bodies designed from one sketch and then assembled, which is much simpler in one file, or one of another model, imported and adopted with [`body()`](11-adopting-shapes.md#body) as [21](21-embedding.md#files-as-modules) imports a model, in the [configuration](17-parameters.md#configurations-and-named-views-in-the-model-document) it is built with. Fusion's split of bodies and components isn't needed: any body can be a joint's part.
 2. **Connectors:** a frame taken from a face or an edge of each part, as Onshape's mate connectors and Fusion's joint origins: a plane's centroid and normal, a cylinder's axis, a circle's centre and axis.
-3. **Trees or loops:** build123d's one-time placement composes along a tree of joints without a solver; a loop, e.g. a four-bar linkage, needs one (OndselSolver, or a solver as CadQuery's).
-4. **Motion into geometry:** a clearance, the part's swept volume grown by a gap, cut from another body.
+3. **Joints as the source of truth, a solver only where asked for:** build123d's one-time placement composes along a tree of joints without a solver, and each joint's value is set, not solved. Fusion's solver often makes it hard to move any part of an assembly, even where that is physically possible. A solver, for a loop such as a four-bar linkage, is to be opt-in per joint: a joint marked as driven takes its value from the others, which stay the source of truth.
+4. **Moving joints:** where a joint's value lives, and what dragging a part changes ([Moving joints](#moving-joints)).
 
 ## Prototype A: joints
 
-[`joints.ts`](27-assemblies/experiment/src/joints.ts) defines `rigid`, `revolute` and `slider` as features of the library ([`defineFeature`](../src/features/src/feature.ts)), and `clearance`, which cuts what a joint's part sweeps through the joint's range from a body (prototype B's sweep):
+[`joints.ts`](27-assemblies/experiment/src/joints.ts) defines `rigid`, `revolute` and `slider` as features of the library ([`defineFeature`](../src/features/src/feature.ts)), and, trying prototype B's sweep, `clearance`, which cuts what a joint's part sweeps through the joint's range from a body:
 
 ```js
 const base = body(() => base_model.default(base_model.defaultParams));
 const lid = body(() => lid_model.default(lid_model.defaultParams));
 const hinge = revolute({ base, at: base.faceAt([0, 20, 10]), part: lid, to: lid.faceAt([-20, 0, 0]), angle: 30, range: [0, 120] });
-const cleared = clearance({ body: base, joint: hinge, gap: 0.5 });
-return { base: cleared, lid: hinge };
+return { base, lid: hinge };
 ```
 
 - **A joint places a copy of its part** so that the part's connector `to` lies on the base's connector `at`, facing it (z against z, as faces in contact; `flip` turns it round), turned by `angle` about the connector's z, or moved by `offset` along it. Its faces are named through the joint, as `move` names its copy's ([07](07-poc-modelling-ui.md#the-feature-library)): `hinge.lid.faceAt([-20, 0, 0])`. A value outside `range` fails the joint ("angle: 130 is outside its range, 0 to 120"), and a lenient build goes on, as with any failing feature.
@@ -53,9 +58,36 @@ return { base: cleared, lid: hinge };
 - **Results** ([`results-joints.json`](27-assemblies/experiment/results-joints.json)): the lid's bore axis lies on the base's at 0°, 45° and 110° (0 apart), and the lid's centre turns about it by exactly the angle; a chain of two arms ends at (80, 0), (0, −80) and (−40, −40) for (0°, 0°), (90°, 0°) and (90°, 90°), its second joint on `j1.arm1.faceAt([40, 1.273, 2.5])`; the hinge's clearance in the base, through 0–120°, removes 1200.4 mm³ in 2.3 s exactly (21 faces), and 1196.5 mm³ in 3.0 s with 32 copies (30 faces); with a gap of 0.5 mm, the exact sweep fails on a torus of the grown lid that folds and can't be split by a plane, and 32 copies remove 1297.4 mm³ in 24.8 s.
 - **Changing the angle rebuilds the clearance,** though it depends on the range alone: its joint argument, the placed part, changed. Computed in the joint's frame, from the unplaced part, it would be reused ([25](25-feature-caching.md)).
 
+## Moving joints
+
+The questions: where a joint's value lives, what dragging a part changes, who sees it, and how a drag is shown while the model takes seconds to build.
+
+### Where the value lives
+
+| Option | What it means | For | Against |
+|---|---|---|---|
+| **A literal in the code** | `revolute({ …, angle: 30 })`; dragging rewrites it, as a dialog's field does | One place, portable: the model returns the parts where they are; collaborators see the same; undo as any edit ([16](16-undo-redo.md)) | Every drag is a change of the model; a value to look at, not to keep, is written too |
+| **A parameter** | `angle: lid_angle`, with `defaultParams`; dragging writes the default or the shown [configuration](17-parameters.md#configurations-and-named-views-in-the-model-document)'s override | Positions are configurations: "Open", "Closed", picked per user and embedded as configurations are; expressions and limits as parameters; Fusion gives every limit a parameter | One more name per joint; a joint is moved through the configuration shown, which one may not expect |
+| **Tool data, per user** | The code has a rest value; each user's pose lies over it in tool storage, as the camera does ([10](10-view-state.md)) | Looking at motion changes nothing; nobody else's lid opens | Two values for one joint: what the view shows isn't what the code says, nor what features after the joint were built with; Fusion's Capture Position and Revert exist to settle that, and our own per-user layer of tried parameter values was confusing in use ([17](17-parameters.md#configurations-in-the-dialog)) |
+| **Tool data, named** | Positions as named views are, in the `cad` field, as Onshape's named positions | Positions apart from the code, listed and picked | Not portable: another runtime builds the parts where the code has them; a second mechanism beside configurations |
+
+A joint's value changes what the model returns, where its parts lie, and what features after it build on, so it is the model's, as a dimension is: in the code, a literal or a parameter. Views and configurations are the precedent for keeping values apart from the code only where they don't change what the code means: a view changes nothing, a configuration only chooses among values the code declares. Positions are therefore configurations of parameters, not a mechanism of their own.
+
+### What a drag does
+
+- **A drag edits the value where it is written:** a literal in the code, or the parameter in the defaults or in the shown configuration, as a value picked for a field does ([21](21-embedding.md#dropping-pasting-inserting)); one change and one undo step per drag, written when it ends. Typing the value in the joint's dialog does the same, at once. "Make a parameter of this value" (ƒ, [17](17-parameters.md)) turns a literal into a parameter, from which configurations can position the joint.
+- **Drag or orbit:** a left drag orbits the view today, anywhere (three's `OrbitControls`, [`Viewer.tsx`](../src/cad/src/components/Viewer.tsx)). A drag that starts on a part a joint can move moves it instead, as a drag on a part in FreeCAD's assembly does; one on anything else, or with the orbit's modifier, orbits; a click without moving still selects. The cursor shows a movable part on hover, and the status bar names the joint ("Drag to turn hinge"). The other choices keep a drag on a part orbiting: a tool to pick up first, as Scene's Move is ("**Move** (`V`) is a tool", [README](https://github.com/inkandswitch/patchwork-experiments/blob/scene-stage/scene/README.md)), which costs a step every time, or a modifier to move, which is hard to discover.
+- **What a drag moves:** the joint that placed the body under the pointer, as FreeCAD's: a placed body knows its joint, and a body placed rigidly moves the joint above it. Parts placed on the dragged one move with it. A joint whose value isn't a number or a parameter, e.g. an expression of other values, can't be dragged, and the status bar says why.
+- **From pointer to value:** a revolute's angle is where the pointer's ray meets the plane across the axis through the connector, from where the drag started; a slider's offset is the point of its axis nearest to the ray. Seen edge-on, the plane gives no angle, and the pointer's movement across the screen does instead. Values are clamped to the joint's range, and the status bar shows the value; a modifier key snaps it to whole degrees or millimetres.
+- **Shown at once, built when it ends:** a placed part is a rigid copy, so while dragging, the view moves its mesh and those of the parts on it by the joints' transformations, without building; the worker gives each placed body its joint, axis, value, range and the joint it sits on. When the drag ends, the value is written and the model builds; features that depend on the position, e.g. a sketch on a placed face, are right only then, and the view marks them stale meanwhile ([23](23-build-progress.md)).
+- **The viewer drags too, and writes nothing:** a reader can try a hinge in an embed without changing the model, the pose gone with the view; the editor writes, as it edits every value.
+- **Collaborators** see a drag when it is written, and while it runs as the dragging user's presence, as a selection is shared ([13](13-collaboration.md)).
+- **Manipulators,** a ring or an arrow on the joint as Fusion's Drive Joints has, are the precise handle; they belong to the research on manipulators for all features ([00](00-status.md#not-started)).
+- **Driven joints,** when there is a solver: a joint marked driven takes its value from the solver and can't be dragged or typed; dragging a part on it moves the joints that drive it, as far as they have freedom.
+
 ## Prototype B: swept volumes
 
-[`sweep.ts`](27-assemblies/experiment/src/sweep.ts) computes what a part sweeps through a revolute's or a slider's range in two ways, for four cases: a lever turning about its bore, a filleted flap about a hinge axis below it, an arm with a boss and a slanted end about a skewed axis, and the lever sliding diagonally.
+Out of scope for now ([The problem](#the-problem)); kept for a clearance feature later. [`sweep.ts`](27-assemblies/experiment/src/sweep.ts) computes what a part sweeps through a revolute's or a slider's range in two ways, for four cases: a lever turning about its bore, a filleted flap about a hinge axis below it, an arm with a boss and a slanted end about a skewed axis, and the lever sliding diagonally.
 
 - **Copies:** the part at n + 1 steps of the range, fused in pairs, then pairs of those (one fuse of 129 copies ran OCCT out of its wasm memory). Each copy lies inside the swept volume, so copies cut too little, by the slivers between them: about r·Δθ²/8 deep at radius r for steps of Δθ, e.g. 0.02 mm at 40 mm for 32 steps through 120°.
 - **Exact:** a point the part sweeps is first reached by a face that moves out of the body there, unless the part covers it at the start. So the swept volume is the part at the start and what its faces that move outwards (v·n > 0, with v the velocity of a point and n the face's normal) sweep: each such face revolved about the axis (`BRepPrimAPI_MakeRevol`) or extruded along the slide (`BRepPrimAPI_MakePrism`), fused. Faces that move along themselves (perpendicular to the axis, or surfaces of revolution about it) sweep no volume.
@@ -92,23 +124,26 @@ Results ([`results-sweep.json`](27-assemblies/experiment/results-sweep.json), No
 
 ## Recommendation
 
-- **Joints as features of the library, placed once, as build123d's:** `rigid`, `revolute` and `slider` first, with connectors from faces and edges taken in the part's own coordinates, an angle or offset, a range, and names through the joint. Without a solver, a model's joints form a tree, which covers parts on parts and the example; a loop is an error at its joint for now. The model stays plain JS: a joint is a function call, as every feature is.
-- **Parts are bodies:** of the model itself, or of another model, imported and adopted with `body()` in a configuration; no separate notion of components. Whether Fusion's split is needed for a bill of materials or for Scene is left [open](#open).
-- **A clearance feature with copies, exact where it can be:** copies are the method that never failed, and their error is known and small, so the default is copies of the part grown by the gap, as many as the gap needs: steps of Δθ ≤ √(8·tol/r) at the part's largest radius r for a tolerance tol well below the gap. The exact sweep is tried first, for its clean geometry: with the volume check it fails visibly, and copies take over. Both are slow for a model edited live (seconds), so the clearance is computed in the joint's frame, from the unplaced part, and so reused while only the joint's angle changes, and shown as progress ([23](23-build-progress.md)).
-- **Interference, not geometry, for everything else:** whether placed parts overlap at the joint's value, or anywhere in its range at its steps, is a check with a warning.
+- **Joints as features of the library, placed once, as build123d's:** `rigid`, `revolute` and `slider` first, with connectors from faces and edges taken in the part's own coordinates, an angle or offset, a range, and names through the joint. Without a solver, a model's joints form a tree, which covers parts on parts; a loop is an error at its joint. The model stays plain JS: a joint is a function call, as every feature is.
+- **Parts are bodies,** of the model itself or of another model, adopted with `body()` in a configuration; no separate notion of components.
+- **A joint's value is in the code,** a literal or a parameter; dragging a part edits it there, shown at once by moving meshes and built when the drag ends ([Moving joints](#moving-joints)). Positions are configurations.
+- **A solver later, opt-in per joint:** joints are the source of truth; one marked driven is solved from the others.
+- **No clearance feature for now;** prototype B's findings are for when one is wanted: copies of the part grown by the gap are robust, the exact sweep is clean but fragile in OCCT.
 
 ## Suggested order
 
 1. **Joints in the library:** `rigid`, `revolute`, `slider`, connectors from faces and edges, placements carried with placed bodies, ranges; tests as prototype A's.
-2. **Joints in the editor:** the joint dialog with its connector picks on both bodies, the angle or offset and the range; a part placed from another model by a drop, with the role Part in "Use as" ([21](21-embedding.md#dropping-pasting-inserting)).
-3. **Clearance:** copies of the grown part, the exact sweep where it succeeds, cached in the joint's frame.
-4. **Interference checks** along a joint's range.
-5. **Joints with more freedom:** cylindrical, pin-slot, planar, ball.
-6. **Loops:** a solver, OndselSolver in wasm or another.
+2. **Joints in the editor:** the joint dialog with its connector picks on both bodies, the value and the range; a part of another model placed by a drop, with a role in "Use as" ([21](21-embedding.md#dropping-pasting-inserting)).
+3. **Dragging:** the worker's joint tree with each placed body, meshes moved while dragging, the value written when it ends; the viewer's drags that write nothing.
+4. **Positions as configurations:** "Make a parameter" for a joint's value, and configurations named for positions.
+5. **Joints with more freedom:** cylindrical, pin-slot, planar, ball, with drags on two or three values.
+6. **Driven joints:** an opt-in solver, OndselSolver in wasm or another.
 
 ## Open
 
-- Loops of joints and a solver: whether OndselSolver builds to wasm, its size, and how its joints map to the library's.
-- Joints with two or three degrees of freedom (cylindrical, pin-slot, planar, ball), and a clearance for them: a sweep over two parameters.
+- Loops of joints and a solver: whether OndselSolver builds to wasm, its size, how its joints map to the library's, and how a drag moves the joints that drive a driven one.
+- Joints with two or three degrees of freedom (cylindrical, pin-slot, planar, ball): which of their values a drag changes.
 - Contact and interference between placed parts, as a check rather than geometry.
+- Clearances and other geometry shaped by motion, from prototype B, and projecting a body into a sketch as the simpler means.
+- Dragging on touch, where a drag on the model orbits the camera ([11](11-adopting-shapes.md#touch)).
 - How Scene shows an assembly: the placed parts as one model's bodies, or each as a part of its own.
