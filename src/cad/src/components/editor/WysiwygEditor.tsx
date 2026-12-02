@@ -70,8 +70,14 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   onCleanup(() => props.handle.off("change", onCode));
   const params = createParams(props.handle, code, createConfigurations(props.handle), ui);
   // The editor alone writes locks of the documents the model follows (research/21, "Following and pinning").
-  const model = createModel(props.handle, params.shown, { writeLocks: true });
+  // Building up to the marker (research/23): the line of the first timeline entry past it.
+  const [stopAt, setStopAt] = createSignal<number>();
+  const model = createModel(props.handle, params.shown, { writeLocks: true, stopAt });
   const editor = createEditor(props.handle, model, ui);
+  createEffect(() => {
+    const entry = ui.buildToMarker() ? editor.timeline().entries[editor.marker()] : undefined;
+    setStopAt(entry ? editor.source().slice(0, entry.span.start).split("\n").length : undefined);
+  });
   const documentInfo = createDocumentInfo();
   // Documents shown at places on the model (research/21, "Annotation"); where they show is placed with the view, below.
   const annotationStore = createAnnotationStore(props.handle);
@@ -964,6 +970,12 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
       <Timeline
         editor={editor}
         onOpenCode={openCode}
+        buildToMarker={{
+          get on() {
+            return ui.buildToMarker();
+          },
+          set: (on) => ui.setBuildToMarker(on),
+        }}
         peers={timelinePeers()}
         documentsOf={documentsOf}
         comments={comments}

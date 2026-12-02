@@ -193,6 +193,8 @@ export function Timeline(props: {
   parameters?: ParametersEntry;
   /** The documents entry `index` uses, with their titles, for "Edit ‹document›" (research/21, "The documents list"). */
   documentsOf?: (index: number) => { id: string; title: string }[];
+  /** Whether the model builds only up to the marker (research/23, "Building up to the marker"). */
+  buildToMarker?: { on: boolean; set(on: boolean): void };
 }) {
   let nav!: HTMLElement;
   let wrap!: HTMLDivElement;
@@ -769,6 +771,20 @@ export function Timeline(props: {
           <button class="cad-editor__to-end" style={{ order: ORDER.marker(count() + 1) + 1 }} aria-label="Move the timeline marker to the end" title="Move the timeline marker to the end" onClick={() => editor.setMarker(count() + 1)}>
             ⏭{"\uFE0E"}
           </button>
+        </Show>
+        <Show when={props.buildToMarker}>
+          {(setting) => (
+            <button
+              class="cad-editor__to-end cad-editor__build-to-marker"
+              style={{ order: ORDER.marker(count() + 1) + 2 }}
+              aria-pressed={setting().on}
+              aria-label="Build only up to the marker"
+              title="Build only up to the marker"
+              onClick={() => setting().set(!setting().on)}
+            >
+              ⏸{"\uFE0E"}
+            </button>
+          )}
         </Show>
       </nav>
       <Show when={anchor()}>

@@ -3,7 +3,8 @@ import type { BuildParams, BuildTimings, Failure, ParamValues, FeatureTrace, Ini
 
 /** A build's outcome; `imports` are the documents it was given, the same object, e.g. to tell which version of them it built with. */
 export type BuildResult =
-  | { ok: true; source: string; params: BuildParams | undefined; imports: Imports; paramValues: ParamValues; shapes: MeshedShape[]; sketches: ShownSketch[]; dropped: number; trace: FeatureTrace[]; timings: BuildTimings }
+  /** `stoppedAt`: the line it stopped before, as asked (`build`), with nothing returned. */
+  | { ok: true; source: string; params: BuildParams | undefined; imports: Imports; paramValues: ParamValues; shapes: MeshedShape[]; sketches: ShownSketch[]; dropped: number; trace: FeatureTrace[]; timings: BuildTimings; stoppedAt?: number }
   /** `aborted`: stopped with `abort()`; its trace holds the features that were done. */
   | { ok: false; source: string; params: BuildParams | undefined; imports: Imports; error: ModelError; trace: FeatureTrace[]; timings: BuildTimings; aborted?: true };
 
@@ -82,7 +83,7 @@ export class Engine {
   #loaded = false;
   #watchdog: ReturnType<typeof setTimeout> | undefined;
   #running: Running | undefined;
-  #waiting: { source: string; params: BuildParams | undefined; imports: Imports } | undefined;
+  #waiting: { source: string; params: BuildParams | undefined; imports: Imports; stopAt: number | undefined } | undefined;
   #nextId = 1;
   readonly #pending = new Map<number, { resolve: (answer: Answer) => void; reject: (error: Error) => void }>();
 
@@ -93,11 +94,14 @@ export class Engine {
     this.#worker = this.#spawn();
   }
 
-  /** Builds `source`, with `params` over its `defaultParams` (research/17-parameters.md) and the documents it imports. */
-  build(source: string, params?: BuildParams, imports: Imports = {}): void {
+  /**
+   * Builds `source`, with `params` over its `defaultParams` (research/17-parameters.md) and the
+   * documents it imports, up to line `stopAt` if given (research/23, "Building up to the marker").
+   */
+  build(source: string, params?: BuildParams, imports: Imports = {}, stopAt?: number): void {
     this.stats.requested++;
-    if (this.#running) this.#waiting = { source, params, imports };
-    else this.#start(source, params, imports);
+    if (this.#running) this.#waiting = { source, params, imports, stopAt };
+    else this.#start(source, params, imports, stopAt);
   }
 
   /** The bodies visible before `feature` (or after it) in the last build, meshed for picking, and the sketches no feature used yet. */
@@ -228,7 +232,7 @@ export class Engine {
     if (this.#waiting !== undefined) {
       const next = this.#waiting;
       this.#waiting = undefined;
-      this.#start(next.source, next.params, next.imports);
+      this.#start(next.source, next.params, next.imports, next.stopAt);
     }
     if (!running) return;
     this.#fail(running, `${running.feature ?? "the build"} didn't finish within ${this.#timeoutMs / 1000} s, so the kernel was restarted`);
@@ -255,7 +259,7 @@ export class Engine {
     }
   }
 
-  #start(source: string, params: BuildParams | undefined, imports: Imports): void {
+  #start(source: string, params: BuildParams | undefined, imports: Imports, stopAt: number | undefined): void {
     // Restarting before a build, not after one, keeps the worker that holds the
     // shown shapes alive until a new build replaces them.
     if (this.#heapBytes > this.#heapLimit) this.#restart();
@@ -263,7 +267,7 @@ export class Engine {
     this.#running = { id: this.#nextId++, source, params, imports, started: performance.now(), done: [], feature: undefined };
     this.#callbacks.onProgress?.({ kind: "build" });
     // A new worker runs it as soon as OCCT has loaded.
-    this.#worker.postMessage({ type: "build", id: this.#running.id, source, imports, ...(params ? { params } : {}) });
+    this.#worker.postMessage({ type: "build", id: this.#running.id, source, imports, ...(params ? { params } : {}), ...(stopAt !== undefined ? { stopAt } : {}) });
     this.#watch();
   }
 
@@ -276,10 +280,10 @@ export class Engine {
     if (this.#waiting !== undefined) {
       const next = this.#waiting;
       this.#waiting = undefined;
-      this.#start(next.source, next.params, next.imports);
+      this.#start(next.source, next.params, next.imports, next.stopAt);
     }
     const { onResult } = this.#callbacks;
-    if (message.type === "built") onResult({ ok: true, source: running.source, params: running.params, imports: running.imports, paramValues: message.paramValues, shapes: message.shapes, sketches: message.sketches, dropped: message.dropped, trace: message.trace, timings: message.timings });
+    if (message.type === "built") onResult({ ok: true, source: running.source, params: running.params, imports: running.imports, paramValues: message.paramValues, shapes: message.shapes, sketches: message.sketches, dropped: message.dropped, trace: message.trace, timings: message.timings, ...(message.stoppedAt !== undefined ? { stoppedAt: message.stoppedAt } : {}) });
     else onResult({ ok: false, source: running.source, params: running.params, imports: running.imports, error: message.error, trace: message.trace, timings: message.timings });
   }
 }

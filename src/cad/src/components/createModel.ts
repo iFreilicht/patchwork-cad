@@ -110,6 +110,7 @@ interface Plan {
   locked: ReadImports | undefined;
   followed: Followed[];
   writable: boolean;
+  stopAt: number | undefined;
   /** What was decided, once it needed another build to show, and the latest build's errors' messages. */
   decision?: Decision;
   texts?: Record<string, string>;
@@ -121,6 +122,11 @@ export interface ModelOptions {
    * document shown read-only, e.g. at an old version. The viewer and embeds read them.
    */
   writeLocks?: boolean;
+  /**
+   * A line to build up to: the build stops before the first feature called on it or after it, e.g.
+   * the first entry past the editor's timeline marker (research/23, "Building up to the marker").
+   */
+  stopAt?: Accessor<number | undefined>;
 }
 
 /**
@@ -199,7 +205,8 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   };
   /** A successful build's feature times predict the next build's progress. */
   const learn = (result: BuildResult) => {
-    if (!result.ok) return;
+    // A build that stopped at the marker didn't run the rest.
+    if (!result.ok || result.stoppedAt !== undefined) return;
     times = timesOf(result.trace, result.timings.total);
     if (result.timings.total >= SLOW_BUILD_MS) storeTimes(handle.url, times);
   };
@@ -208,6 +215,7 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   let latest = handle.doc()?.content ?? "";
   let latestParams = paramsKey(params?.());
   let latestImports = "";
+  let latestStop: number | undefined;
   /** Counts rebuilds, so that only the newest one builds once its imports are read. */
   let requests = 0;
   /** The newest plan, and the plans of builds that may still answer, by the imports they were given. */
@@ -267,6 +275,12 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
       setBuilding(false);
       return;
     }
+    // Stopped at the marker: main returned nothing, so there is nothing to compare for locks either.
+    if (result.ok && result.stoppedAt !== undefined) {
+      show(result);
+      setBuilding(result.source !== latest || paramsKey(result.params) !== latestParams);
+      return;
+    }
     const plan = plans.get(result.imports);
     // A build for an older plan: shown while the newest builds, as before locks, unless it may be one to hold back.
     if (!plan || plan !== current) {
@@ -293,7 +307,7 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
     if ((decision.show === "latest") === isLatest) return finish(plan, result, decision, texts);
     plan.decision = decision;
     plan.texts = texts;
-    engine.build(plan.source, plan.params, other.imports);
+    engine.build(plan.source, plan.params, other.imports, plan.stopAt);
   };
 
   const engine = new Engine({
@@ -321,6 +335,7 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
     const request = ++requests;
     const source = handle.doc()?.content ?? "";
     const values = params?.();
+    const stopAt = options.stopAt?.();
     const read = await imports.read(source);
     if (request !== requests) return;
     const followed = followedIn(read);
@@ -330,18 +345,19 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
     const locked = movedDocs.length ? await imports.read(source, lockedAt(movedDocs)) : undefined;
     if (request !== requests) return;
     const importsKey = `${read.key}\n--\n${locked?.key ?? ""}`;
-    if (source === latest && paramsKey(values) === latestParams && importsKey === latestImports && last()) return;
+    if (source === latest && paramsKey(values) === latestParams && importsKey === latestImports && stopAt === latestStop && last()) return;
     latest = source;
+    latestStop = stopAt;
     latestParams = paramsKey(values);
     latestImports = importsKey;
-    const plan: Plan = { source, params: values, latest: readOnly && locked ? locked : read, locked: readOnly ? undefined : locked, followed: readOnly ? [] : followed, writable: !!options.writeLocks && !readOnly };
+    const plan: Plan = { source, params: values, latest: readOnly && locked ? locked : read, locked: readOnly ? undefined : locked, followed: readOnly ? [] : followed, writable: !!options.writeLocks && !readOnly, stopAt };
     current = plan;
     plans.set(plan.latest.imports, plan);
     if (plan.locked) plans.set(plan.locked.imports, plan);
     setBuilding(true);
     // While held back, the locked build is the likely one to show: it goes first.
     const stillHeld = plan.locked && held().length > 0 && movedDocs.every((d) => held().some((h) => h.doc === d.doc && h.latest.join("|") === d.latest.join("|")));
-    engine.build(source, values, stillHeld ? plan.locked!.imports : plan.latest.imports);
+    engine.build(source, values, stillHeld ? plan.locked!.imports : plan.latest.imports, stopAt);
   };
   let pause: ReturnType<typeof setTimeout> | undefined;
   const buildNow = () => {
@@ -371,6 +387,21 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   handle.on("change", onChange);
   // Showing another configuration is one action: it builds at once.
   if (params) createEffect(on(params, buildNow, { defer: true }));
+  // Building up to the marker: it builds on once the marker moves past where the last build stopped; moved back, it shows what was built.
+  if (options.stopAt)
+    createEffect(
+      on(
+        options.stopAt,
+        (stop) => {
+          const result = last();
+          const reached = result?.ok ? result.stoppedAt : undefined;
+          // After an edit, e.g. one that moved the lines, the edit's build stops at the marker.
+          if (result?.source !== (handle.doc()?.content ?? "")) return;
+          if (reached !== undefined && (stop === undefined || stop > reached)) buildNow();
+        },
+        { defer: true },
+      ),
+    );
   onCleanup(() => {
     clearTimeout(pause);
     handle.off("change", onChange);

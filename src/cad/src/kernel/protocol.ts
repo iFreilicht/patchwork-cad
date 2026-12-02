@@ -134,8 +134,8 @@ export interface ParamValues {
 }
 
 export type WorkerRequest =
-  /** `params`: values of parameters that replace the model's defaults (research/17-parameters.md); `imports`: the documents it imports. */
-  | { type: "build"; id: number; source: string; params?: BuildParams; imports?: Imports }
+  /** `params`: values of parameters that replace the model's defaults (research/17-parameters.md); `imports`: the documents it imports; `stopAt`: the line to stop before (research/23, "Building up to the marker"). */
+  | { type: "build"; id: number; source: string; params?: BuildParams; imports?: Imports; stopAt?: number }
   /** The bodies visible before feature `feature` of the last build (or after it), for picking while it is edited and for the timeline marker. */
   | { type: "rollback"; id: number; feature: string; after?: boolean }
   /** The reference code for entity `index` of body `body` of the last build. */
@@ -167,7 +167,8 @@ export type WorkerResponse =
    * showed there, which has key `key`.
    */
   | { type: "bodyDone"; id: number; output: string; key: string; shape: MeshedShape | undefined }
-  | { type: "built"; id: number; shapes: MeshedShape[]; sketches: ShownSketch[]; dropped: number; trace: FeatureTrace[]; timings: BuildTimings; heapBytes: number; paramValues: ParamValues }
+  /** `stoppedAt`: the line it stopped before (`stopAt`), so that main returned nothing and there are no shapes. */
+  | { type: "built"; id: number; shapes: MeshedShape[]; sketches: ShownSketch[]; dropped: number; trace: FeatureTrace[]; timings: BuildTimings; heapBytes: number; paramValues: ParamValues; stoppedAt?: number }
   | { type: "failed"; id: number; error: ModelError; trace: FeatureTrace[]; timings: BuildTimings; heapBytes: number }
   | { type: "rolledBack"; id: number; shapes: MeshedShape[]; sketches: ShownSketch[] }
   | { type: "picked"; id: number; code: string; ref: RefData }

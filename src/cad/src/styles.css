@@ -1304,6 +1304,11 @@
   cursor: pointer;
 }
 
+.cad-editor__build-to-marker[aria-pressed="true"] {
+  border-color: var(--cad-model-accent-text);
+  color: var(--cad-model-accent-text);
+}
+
 /*
  * The selected entry's buttons: its comments and the ⋯ button of its context menu (research/11);
  * visible, not only on hover, and floating above the entry, right-aligned with it, so that they

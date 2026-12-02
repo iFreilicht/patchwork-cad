@@ -41,6 +41,8 @@ export class FeatureCache {
   #build = 0;
   #readOnly = false;
   readonly #records = new Map<string, CacheRecord[]>();
+  /** The slots the current build has called. */
+  readonly #reached = new Set<string>();
   /** How many calls of the current build were reused and how many ran. */
   readonly stats = { reused: 0, ran: 0 };
 
@@ -55,6 +57,7 @@ export class FeatureCache {
     this.stats.reused = 0;
     this.stats.ran = 0;
     if (readOnly) return;
+    this.#reached.clear();
     this.#build++;
     for (const [slot, records] of this.#records) {
       const kept = records.filter((r) => r.used > this.#build - 1 - this.#generations);
@@ -65,6 +68,7 @@ export class FeatureCache {
 
   /** The record of an earlier call at `slot` that this one may reuse; `print` prints a feature name as the build does now. */
   find(slot: string, definition: object, key: string, print: (feature: string) => string): CacheRecord | undefined {
+    if (!this.#readOnly) this.#reached.add(slot);
     const record = this.#records.get(slot)?.find((r) => r.definition === definition && r.key === key && r.printed.every(([feature, printed]) => print(feature) === printed) && !madeExposed(r.outcome));
     if (record && !this.#readOnly) record.used = this.#build;
     return record;
@@ -74,6 +78,15 @@ export class FeatureCache {
     if (this.#readOnly) return;
     const records = this.#records.get(slot) ?? [];
     this.#records.set(slot, [{ ...record, used: this.#build }, ...records.filter((r) => r.key !== record.key || r.definition !== record.definition)]);
+  }
+
+  /**
+   * The current build stopped early (`BuildOptions.stopAt`): the results of the calls it didn't reach
+   * count as used by it, so that building up to a marker keeps what lies past it for when the marker moves on.
+   */
+  stopped(): void {
+    if (this.#readOnly) return;
+    for (const [slot, records] of this.#records) if (!this.#reached.has(slot)) for (const r of records) r.used = this.#build;
   }
 
   /** A sketch an earlier call at `slot` made that is the same as `sketch`, to be used instead of it, so that its users can be reused too ("early cutoff"). */

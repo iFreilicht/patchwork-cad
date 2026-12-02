@@ -5,7 +5,7 @@
  * is done with and the sketches it changed, and Abort stops it.
  */
 import type { Page } from "@playwright/test";
-import { CAD_MODULES, cadView, createModel, openCode, setModelSource, timelineEntry, vertices } from "../cad.ts";
+import { CAD_MODULES, cadView, createModel, editorView, openCode, setModelSource, timelineEntry, vertices } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
 import { bootToFrame } from "../ui.ts";
 
@@ -203,4 +203,56 @@ test("delay() waits, and again only when its arguments change", async ({ users }
   await expect(status(page)).toContainText(/build 1\.\d s, slowest b 1\.0 s/, { timeout: 30_000 });
   await setModelSource(page, delayed(6, 1.2));
   await expect(status(page)).toContainText(/build 1\.\d s, slowest delay on line 7 1\.2 s/, { timeout: 30_000 });
+});
+
+/** A base and a slow step on it, past which the marker stands. */
+const pastMarker = (h: number) => `import { delay, extrude, plane, rect, sketch } from "@patchwork-cad/features";
+
+export default function main() {
+  const sketch1 = sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [20, 10] }) });
+  const base = extrude({ sketch: sketch1, distance: ${h} });
+  const slow = delay({ seconds: 2, body: base });
+  return { base: slow };
+}
+`;
+
+test("building up to the marker leaves the features past it until the marker moves on", async ({ users }) => {
+  test.setTimeout(120_000);
+  const [user] = await users(1);
+  const { page } = user!;
+  await openModel(page);
+  await setModelSource(page, pastMarker(4));
+  await expect(cadView(page)).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
+  const total = async () => (JSON.parse((await cadView(page).getAttribute("data-build"))!) as { total: number }).total;
+  const marker = page.getByRole("slider", { name: "Timeline marker" });
+  await marker.focus();
+  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(editorView(page)).toHaveAttribute("data-marker", "2");
+  const setting = page.getByRole("button", { name: "Build only up to the marker" });
+  await setting.click();
+  await expect(setting).toHaveAttribute("aria-pressed", "true");
+
+  // An edit builds up to the marker: the slow step doesn't run, and the view shows the base at the marker.
+  await setModelSource(page, pastMarker(6));
+  await expect(timelineEntry(page, "base")).toHaveAttribute("data-status", "ok", { timeout: 30_000 });
+  await expect(cadView(page)).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
+  await expect(timelineEntry(page, "slow")).toHaveAttribute("data-status", "not-run");
+  expect(await total()).toBeLessThan(1000);
+  await expect(page.locator(".cad-model__viewer").first()).toHaveAttribute("data-shapes", /^base:\d+$/);
+  if (process.env["CAD_SHOTS"]) await page.locator(".cad-editor__timeline-wrap").screenshot({ path: `${process.env["CAD_SHOTS"]}/marker.png` });
+
+  // Moved back further, nothing builds; moved to the end, it builds on.
+  const builds = await executed(page);
+  await marker.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(editorView(page)).toHaveAttribute("data-marker", "1");
+  await page.waitForTimeout(500);
+  expect(await executed(page)).toBe(builds);
+  await page.getByRole("button", { name: "Move the timeline marker to the end" }).click();
+  await expect(timelineEntry(page, "slow")).toHaveAttribute("data-status", "ok", { timeout: 30_000 });
+  await expect(cadView(page)).toHaveAttribute("data-state", "ready");
+  expect(await total()).toBeGreaterThan(2000);
+  expect(await executed(page)).toBe(builds + 1);
 });

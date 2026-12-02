@@ -5,7 +5,7 @@
  */
 import { beforeAll, expect, test } from "vitest";
 import { Body, body, circle, defineFeature, delay, edge, extrude, fillet, plane, rect, ref, sketch, Sketch, type Profile } from "../src/index.ts";
-import { beginBuild, currentTrace, FeatureCache, keyed, type TraceEntry } from "../src/runtime.ts";
+import { beginBuild, BuildStopped, currentTrace, FeatureCache, keyed, type TraceEntry } from "../src/runtime.ts";
 import { drawCircle, drawRoundedRectangle } from "replicad";
 import { brep, buildPrint, diff } from "./fingerprint.ts";
 import { loadOC } from "./oc.ts";
@@ -291,4 +291,22 @@ test("delay waits, and is reused until its seconds or its body change", () => {
   expect(reused(build(model(5, 0.05), cache).trace)).toEqual(["sketch1", "extrude1", "delay@L3#1", "late"]);
   expect(waited(build(model(6, 0.05), cache).trace)).toEqual(["late"]);
   expect(waited(build(model(6, 0.06), cache).trace)).toEqual(["delay@L3#1"]);
+});
+
+test("a build stops before the first feature on its stop line, and the results past it stay for a later build", () => {
+  const model = () => {
+    const sketch1 = sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [10, 10] }) }, { name: "sketch1", variable: true, line: 1 });
+    const extrude1 = extrude({ sketch: sketch1, distance: 5 }, { name: "extrude1", variable: true, line: 2 });
+    const late = delay({ seconds: 0.05, body: extrude1 }, { name: "late", variable: true, line: 3 });
+    return { late };
+  };
+  const cache = new FeatureCache();
+  build(model, cache);
+  // More builds that stop before it than the cache keeps unused results for.
+  for (let i = 0; i < 3; i++) {
+    beginBuild({ lenient: true, cache, stopAt: 3 });
+    expect(model).toThrow(BuildStopped);
+    expect(currentTrace().map((t) => t.name)).toEqual(["sketch1", "extrude1"]);
+  }
+  expect(reused(build(model, cache).trace)).toEqual(["sketch1", "extrude1", "late"]);
 });

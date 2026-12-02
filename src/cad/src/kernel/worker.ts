@@ -5,7 +5,7 @@ import * as replicad from "replicad";
 import { createBuilder } from "replicad-evaluator/builder";
 import { createBrowserCodeEvaluator } from "replicad-evaluator/evaluate/browser";
 import * as features from "@patchwork-cad/features";
-import { beginBuild, changedVolume, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { beginBuild, stoppedAt, changedVolume, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
 import { loadFonts, mayDrawText } from "./fonts.ts";
 import { moduleKey, type Imports } from "./imports.ts";
 import { dataNamespace, evaluate, fileNamespace, lineFromStack, type Namespace } from "./modules.ts";
@@ -390,7 +390,7 @@ function outputsOf(source: string): Map<string, string[]> {
   return out;
 }
 
-async function build(id: number, source: string, buildParams: BuildParams | undefined, imports: Imports): Promise<void> {
+async function build(id: number, source: string, buildParams: BuildParams | undefined, imports: Imports, stopAt: number | undefined): Promise<void> {
   params = buildParams;
   resolveInto = resolver(imports);
   paramValues = { params: {}, derived: {} };
@@ -415,6 +415,7 @@ async function build(id: number, source: string, buildParams: BuildParams | unde
   beginBuild({
     lenient: true,
     cache,
+    ...(stopAt !== undefined ? { stopAt } : {}),
     onFeature: (t, done) => {
       post(done ? { type: "featureDone", id, feature: brief(t) } : { type: "featureStarted", id, name: t.name, featureType: t.type, line: t.line, variable: t.variable });
       if (!done || t.status !== "ok") return;
@@ -426,6 +427,14 @@ async function build(id: number, source: string, buildParams: BuildParams | unde
     | BuiltShape[]
     | { error: true; message: string; stack?: unknown };
   const t2 = performance.now();
+  const stopped = stoppedAt();
+  if (stopped !== undefined) {
+    // Stopped at the marker: the features before it are the last build, for rollback and picking; main returned nothing.
+    lastTrace = [...currentTrace()];
+    shown = new Map();
+    post({ type: "built", id, shapes: [], sketches: [], dropped: 0, trace: serialize(lastTrace), timings: { build: t2 - t1, total: performance.now() - t0 }, heapBytes: heapBytes(), paramValues, stoppedAt: stopped });
+    return;
+  }
   if (!Array.isArray(result)) {
     const line = lineFromStack(result.stack);
     return fail({ message: result.message, line, kind: line === undefined ? "kernel" : "runtime" });
@@ -568,7 +577,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     }
     return;
   }
-  enqueue(() => build(request.id, request.source, request.params, request.imports ?? {}).catch((error: unknown) =>
+  enqueue(() => build(request.id, request.source, request.params, request.imports ?? {}, request.stopAt).catch((error: unknown) =>
     post({
       type: "failed",
       id: request.id,

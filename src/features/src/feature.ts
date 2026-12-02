@@ -234,6 +234,19 @@ export interface BuildOptions {
   cache?: FeatureCache;
   /** Reuses the cache's results without keeping this build's, e.g. for a trial build. */
   cacheReadOnly?: boolean;
+  /**
+   * A line of the model: the build stops before the first feature called on it or after it, e.g. the
+   * first one past an editor's timeline marker (research/23, "Building up to the marker"); it throws
+   * `BuildStopped`. Only calls that know their line count, as an editor's preparation gives them.
+   */
+  stopAt?: number;
+}
+
+/** What a build throws where it stops (`BuildOptions.stopAt`). */
+export class BuildStopped extends Error {
+  constructor(readonly line: number) {
+    super(`the build stopped before line ${line}`);
+  }
 }
 
 interface BuildContext extends BuildOptions {
@@ -245,6 +258,8 @@ interface BuildContext extends BuildOptions {
   places: Map<string, number>;
   /** The feature names printed by each running call, innermost last, for the cache. */
   printing: [string, string][][];
+  /** The line it stopped before (`stopAt`). */
+  stoppedAt?: number;
 }
 
 const newContext = (options: BuildOptions): BuildContext => ({ ...options, trace: [], live: [], counts: new Map(), places: new Map(), printing: [] });
@@ -272,6 +287,11 @@ const reusable = new WeakSet<object>();
 export function markReusable<F extends { readonly definition: object }>(feature: F): F {
   reusable.add(feature.definition);
   return feature;
+}
+
+/** The line the current build stopped before, if it stopped (`BuildOptions.stopAt`). */
+export function stoppedAt(): number | undefined {
+  return context.stoppedAt;
 }
 
 export function currentTrace(): readonly TraceEntry[] {
@@ -385,6 +405,12 @@ export type Feature<P extends Record<string, unknown>, R> = ((params: P, meta?: 
 
 export function defineFeature<P extends Record<string, unknown>, R extends Body | Sketch | Record<string, Body>>(def: FeatureDefinition<P, R>): Feature<P, R> {
   const call = (params: P, meta: FeatureMeta = {}): R => {
+    if (context.stopAt !== undefined && meta.line !== undefined && meta.line >= context.stopAt) {
+      // The features it doesn't reach keep their results for a later build that does.
+      if (!context.cacheReadOnly) context.cache?.stopped();
+      context.stoppedAt = meta.line;
+      throw new BuildStopped(meta.line);
+    }
     const count = (context.counts.get(def.type) ?? 0) + 1;
     context.counts.set(def.type, count);
     const name = meta.name ?? `${def.type}${meta.line !== undefined ? `@L${meta.line}` : ""}#${count}`;

@@ -44,6 +44,8 @@ export interface UiState {
   setMarker(marker: TimelineMarker | undefined): void;
   browserOpen: Accessor<boolean>;
   setBrowserOpen(open: boolean): void;
+  buildToMarker: Accessor<boolean>;
+  setBuildToMarker(on: boolean): void;
   /** What this user shows or hides against the default, by key (`DocUiState.visibility`). */
   visibility: Accessor<Record<string, boolean>>;
   /** The configuration this user shows the model with (research/17, "Configurations"). */
@@ -127,6 +129,11 @@ export function createUiState(element: HTMLElement, docUrl: AutomergeUrl): UiSta
     setBrowserOpen(open) {
       setState((s) => ({ ...s, browserOpen: open }));
       write((entry) => (entry.browserOpen = open));
+    },
+    buildToMarker: () => state().buildToMarker ?? false,
+    setBuildToMarker(on) {
+      setState((s) => ({ ...s, buildToMarker: on }));
+      write((entry) => (entry.buildToMarker = on));
     },
     params,
     setParams(next) {
