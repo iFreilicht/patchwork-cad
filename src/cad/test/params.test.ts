@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { analyze } from "../src/model/analyze.ts";
-import { addDerived, addParam, parameters, quantities, removeDerived, removeParam, renameDerived, renameParam, setDefault, type ParamEdit } from "../src/model/params.ts";
+import { addDerived, addParam, limits, parameters, quantities, unitOf, removeDerived, removeParam, renameDerived, renameParam, setDefault, type ParamEdit } from "../src/model/params.ts";
 import { applyToText } from "../src/model/splice.ts";
 import { timeline } from "../src/model/timeline.ts";
 
@@ -161,4 +161,31 @@ test("code between the derived values and the features is a Custom Script, with 
   const prepended = applied(first, addDerived(first, analyze(first), read(first), "r", "w / 4"));
   expect(prepended).toContain("main({ w, d, h }) {\n  const r = w / 4;\n  let scale = 1;");
   expect(timeline(prepended, analyze(prepended), []).entries[0]?.kind).toBe("script");
+});
+
+const joints = `import { body, revolute, slider, decal } from "@patchwork-cad/features";
+
+export const defaultParams = { lid: 30, travel: 5, tilt: 10 };
+
+export default function main({ lid, travel, tilt }) {
+  const half = lid / 2;
+  const base = body(() => null);
+  const hinge = revolute({ base, at: base.faceAt([0, 0, 0]), part: base, to: base.faceAt([0, 0, 0]), angle: lid, range: [0, 120] });
+  const flap = revolute({ base, at: base.faceAt([0, 0, 0]), part: hinge, to: base.faceAt([0, 0, 0]), angle: lid, range: [-10, 90] });
+  const s = slider({ base, at: base.faceAt([0, 0, 0]), part: flap, to: base.faceAt([0, 0, 0]), angle: tilt, offset: travel, range: [0, travel_max] });
+  const turned = revolute({ base, at: base.faceAt([0, 0, 0]), part: s, to: base.faceAt([0, 0, 0]), angle: half });
+  return { turned };
+}
+`;
+
+test("a joint's angle is an angle, in degrees; a joint's range limits the parameter that is its value (research/27)", () => {
+  const a = analyze(joints);
+  const p = read(joints);
+  const q = quantities(a, p);
+  expect([q.get("lid"), q.get("tilt"), q.get("half"), q.get("travel")]).toEqual(["angle", "angle", "angle", "length"]);
+  expect(unitOf("angle")).toBe("°");
+  const l = limits(a, p);
+  // Two joints' ranges, both kept; a range with a parameter in it, a joint without a range, and a derived value of a limited one give none.
+  expect(l.get("lid")).toEqual({ minimum: 0, maximum: 90, joints: ["hinge", "flap"] });
+  expect([l.has("travel"), l.has("tilt"), l.has("half")]).toEqual([false, false, false]);
 });

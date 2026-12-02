@@ -5,7 +5,7 @@
  * another model placed as a part by a drop on a face.
  */
 import type { Page } from "@playwright/test";
-import { CAD_MODULES, cameraDirection, createModel, dialog, editorView, entities, modelSource, openWithTool, pickNear, setModelSource, timelineEntry, toolbarButton, type Entity } from "../cad.ts";
+import { CAD_MODULES, cameraDirection, createModel, dialog, docUrl, editorView, entities, modelSource, openWithTool, pickNear, setModelSource, timelineEntry, toolbarButton, type Entity } from "../cad.ts";
 import { drag, sidebarDocuments } from "../documents.ts";
 import { expect, test } from "../fixtures.ts";
 import { bootToFrame, pressMod } from "../ui.ts";
@@ -179,6 +179,62 @@ test("a joint whose value is an expression isn't dragged: the status bar says wh
   await timelineEntry(page, "hinge").click();
   await expect(dialog(page)).toHaveAttribute("data-feature", "hinge");
   expect(await dialog(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test("a joint's angle as a parameter: dragged into its default, then into the shown configuration's value; in degrees, limited by the joint's range", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  const source = model("lid_angle").replace("export default function main() {", "export const defaultParams = { lid_angle: 45 };\nexport default function main({ lid_angle }) {");
+  await open(page, source, "hinge");
+  const defaultOf = async () => /lid_angle: (-?[\d.]+)/.exec(await modelSource(page))?.[1];
+  await dragBlock(page, "hinge", 120);
+  await page.mouse.up();
+  // The default changes, the call doesn't.
+  await expect.poll(defaultOf).not.toBe("45");
+  expect(await modelSource(page)).toContain("angle: lid_angle, range: [0, 90]");
+  await expect(viewer(page)).toHaveAttribute("data-pose", "", { timeout: 30_000 });
+
+  // A position as a configuration, "Open": shown, a drag changes its value, and not the default.
+  const doc = docUrl(page);
+  await page.evaluate(async (url) => {
+    const repo = (window as unknown as { repo: { find(u: string): Promise<{ change(fn: (d: { cad?: { configurations?: unknown[] } }) => void): void }> } }).repo;
+    (await repo.find(url)).change((d) => {
+      d.cad ??= {};
+      d.cad.configurations = [{ id: "open", name: "Open", params: { lid_angle: 80 } }];
+    });
+  }, doc);
+  const configurationRow = page.locator(".cad-editor__browser").getByRole("list", { name: "Configurations" }).locator('.cad-editor__named-row[data-name="Open"]');
+  await configurationRow.getByRole("button", { name: "Open" }).click();
+  await expect(status(page)).toContainText('Shown with configuration "Open"', { timeout: 30_000 });
+  await expect(timelineEntry(page, "hinge")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+  const before = await defaultOf();
+  const openValue = () => page.evaluate(async (url) => ((await (window as unknown as { repo: { find(u: string): Promise<{ doc(): { cad: { configurations: { params: Record<string, unknown> }[] } } }> } }).repo.find(url)).doc().cad.configurations[0]!.params["lid_angle"]), doc);
+  // Choosing it opens the parameters' dialog, which is closed to reach the block.
+  await page.keyboard.press("Escape");
+  await expect(page.locator('section[aria-label="Parameters"]')).toHaveCount(0);
+  await page.waitForTimeout(600);
+  await dragBlock(page, "hinge", -120);
+  await page.mouse.up();
+  await expect.poll(openValue).not.toBe(80);
+  expect(await defaultOf()).toBe(before);
+
+  // In the parameters' dialog: degrees, and a value past the end of the joint's range marked as that.
+  await page.locator(".cad-editor__params-entry").click();
+  const row = page.locator('section[aria-label="Parameters"] tr[data-param="lid_angle"]');
+  await expect(row.locator(".cad-editor__param-unit")).toHaveText("°");
+  const override = row.getByLabel("lid_angle in Open", { exact: true });
+  await override.fill("120");
+  await override.press("Enter");
+  await expect(row.locator(".cad-editor__param-final")).toHaveAttribute("data-problem", "true", { timeout: 60_000 });
+  await expect(row.locator(".cad-editor__param-final")).toHaveAttribute("title", "120 is more than 90, where the range of hinge ends");
+
+  // The range's end as a parameter, with the defaults shown.
+  await page.locator(".cad-editor__browser").getByRole("list", { name: "Configurations" }).locator('.cad-editor__named-row[data-name="Defaults"]').getByRole("button", { name: "Defaults" }).click();
+  await timelineEntry(page, "hinge").click();
+  await dialog(page).getByRole("button", { name: "Make a parameter of Range to" }).click();
+  await expect.poll(() => modelSource(page)).toContain("angle: lid_angle, range: [0, angle_max]");
+  expect(await modelSource(page)).toMatch(/export const defaultParams = \{ lid_angle: -?[\d.]+, angle_max: 90 \};/);
 });
 
 test("the viewer's drags move the part and write nothing", async ({ users }) => {

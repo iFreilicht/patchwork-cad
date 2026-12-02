@@ -4,7 +4,8 @@
  */
 
 export type ParamSpec =
-  | { kind: "length" | "number"; label: string; optional?: boolean; default?: number }
+  /** A number: a length in millimetres, an angle in degrees, or a plain number (research/17, "Kinds, units, ranges"). */
+  | { kind: "length" | "angle" | "number"; label: string; optional?: boolean; default?: number }
   | { kind: "choice"; options: readonly string[]; label: string; optional?: boolean; default?: string }
   | { kind: "sketch" | "profile"; label: string; optional?: boolean }
   /** Regions of the sketch in parameter `from`, e.g. `[sketch2.region("a")]`: all of a sketch that has one if left out. */
@@ -127,7 +128,7 @@ export const schemas = {
       image: { kind: "file", label: "Image", accepts: "image" },
       width: { kind: "length", label: "Width" },
       center: { kind: "point", label: "Center", optional: true, default: [0, 0] },
-      angle: { kind: "number", label: "Angle", optional: true, default: 0 },
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
     },
   },
   step: {
@@ -150,7 +151,7 @@ export const schemas = {
       to: { kind: "connector", label: "Attached" },
       base: { kind: "body", label: "Base", from: "at" },
       at: { kind: "connector", label: "Fixed" },
-      angle: { kind: "number", label: "Angle", optional: true, default: 0 },
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
       offset: { kind: "length", label: "Offset", optional: true, default: 0 },
       flip: { kind: "boolean", label: "Flip", optional: true, default: false },
     },
@@ -166,7 +167,7 @@ export const schemas = {
       to: { kind: "connector", label: "Attached" },
       base: { kind: "body", label: "Base", from: "at" },
       at: { kind: "connector", label: "Fixed" },
-      angle: { kind: "number", label: "Angle", optional: true, default: 0 },
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
       offset: { kind: "length", label: "Offset", optional: true, default: 0 },
       range: { kind: "range", label: "Range", optional: true },
       flip: { kind: "boolean", label: "Flip", optional: true, default: false },
@@ -183,7 +184,7 @@ export const schemas = {
       to: { kind: "connector", label: "Attached" },
       base: { kind: "body", label: "Base", from: "at" },
       at: { kind: "connector", label: "Fixed" },
-      angle: { kind: "number", label: "Angle", optional: true, default: 0 },
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
       offset: { kind: "length", label: "Offset", optional: true, default: 0 },
       range: { kind: "range", label: "Range", optional: true },
       flip: { kind: "boolean", label: "Flip", optional: true, default: false },

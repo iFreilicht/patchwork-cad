@@ -93,7 +93,7 @@ interface FieldProps {
   source: string;
   disabled: boolean;
   /** Makes a parameter of argument `key` (research/17-parameters.md); says why not, if not. */
-  promote?: ((call: FeatureCall, key: string) => string | undefined) | undefined;
+  promote?: ((call: FeatureCall, key: string, element?: { index: number; name: string }) => string | undefined) | undefined;
 }
 
 function propNode(call: FeatureCall, key: string): Expression | undefined {
@@ -125,7 +125,7 @@ const NUMBER = /^-?(\d+\.?\d*|\.\d+)$/;
 /** A number argument; a document dropped on it gives it a value (research/21, "Dropping, pasting, inserting"). */
 function ScalarField(props: FieldProps) {
   const value = () => textOf(props.source, propNode(props.entry.call, props.name));
-  const def = props.spec.kind === "length" || props.spec.kind === "number" ? props.spec.default : undefined;
+  const def = props.spec.kind === "length" || props.spec.kind === "angle" || props.spec.kind === "number" ? props.spec.default : undefined;
   const target = (): ValueTarget => ({ kind: "argument", feature: props.entry.name, param: props.name, label: props.spec.label });
   return (
     <div class="cad-editor__scalar" data-drop="value" data-drop-value={JSON.stringify(target())}>
@@ -196,7 +196,25 @@ function RangeField(props: FieldProps) {
           {(end, i) => (
             <label class="cad-editor__subfield">
               <span>{end}</span>
-              <ExpressionInput label={`${props.spec.label} ${end}`} value={part(i() as 0 | 1)} placeholder="none" allowEmpty disabled={props.disabled} onCommit={(t) => set(i() as 0 | 1, t)} />
+              <span class="cad-editor__scalar">
+                <ExpressionInput label={`${props.spec.label} ${end}`} value={part(i() as 0 | 1)} placeholder="none" allowEmpty disabled={props.disabled} onCommit={(t) => set(i() as 0 | 1, t)} />
+                {/* A limit as a parameter, as Fusion gives every limit one (research/27). */}
+                <Show when={props.promote && NUMBER.test(part(i() as 0 | 1))}>
+                  <button
+                    class="cad-editor__link"
+                    title="Make a parameter of this value, with it as the default"
+                    aria-label={`Make a parameter of ${props.spec.label} ${end}`}
+                    disabled={props.disabled}
+                    onClick={(e) => {
+                      // Not the label's input, which a click on its button would focus.
+                      e.preventDefault();
+                      props.editor.setNotice(props.promote?.(props.entry.call, props.name, { index: i(), name: `${props.entry.type === "slider" ? "offset" : "angle"}_${i() === 0 ? "min" : "max"}` }));
+                    }}
+                  >
+                    ƒ
+                  </button>
+                </Show>
+              </span>
             </label>
           )}
         </For>
@@ -759,6 +777,7 @@ function Field(props: FieldProps): JSX.Element {
   const spec = props.spec;
   switch (spec.kind) {
     case "length":
+    case "angle":
     case "number":
       return <ScalarField {...props} />;
     case "choice":
