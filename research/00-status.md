@@ -27,6 +27,7 @@
 | [24-piece-names.md](24-piece-names.md) | Names of split pieces that stay stable without coordinates in the code: what changes piece numbers, prior art (FreeCAD, SolidCraft, Onshape), five options | Done ([Implementation](24-piece-names.md#implementation)): pieces named by the faces they touch (`beside`), picks write the shortest unique name, numbers only as a fallback, normalized loops, points kept in the document that check numbers and suggest replacements, old `.piece(…)` references rewritten on load. Open: see [Limits](24-piece-names.md#limits) |
 | [25-feature-caching.md](25-feature-caching.md) | Reusing features' results across builds: incremental computation, build systems and CAD prior art; what a result depends on in the library and OCCT (non-destructive booleans, meshing copies, prisms of copies, frozen bodies and sketches); a cache keyed by place, arguments and printed names, with early cutoff for sketches and two generations; `body()` closures keyed by their code and the values they read, found in the code; correctness against builds from scratch; speedups | Done ([Implementation](25-feature-caching.md#implementation)): the library's `FeatureCache`, used by the worker, also for `body()` closures; each build says which features it ran. Open: marking where an edit lands in the view, aborting without losing the cache, names of unnamed features, persisting across reloads, see [Open](25-feature-caching.md#open) |
 | [26-feature-completeness.md](26-feature-completeness.md) | Part-modelling features of Fusion, Onshape, SolidWorks, FreeCAD, Shapr3D and build123d; their overlaps; which the library has; an order for the missing ones | Done; [suggested order](26-feature-completeness.md#suggested-order) not started |
+| [27-assemblies.md](27-assemblies.md) | Parts placed by joints and geometry shaped by their motion: prior art in Fusion, Onshape, FreeCAD, build123d and CadQuery; joints as features of the library, placed once without a solver; the volume a part sweeps through a joint's range, exact and by copies, for a clearance | Prototypes done ([joints](27-assemblies.md#prototype-a-joints), [swept volumes](27-assemblies.md#prototype-b-swept-volumes)); [suggested order](27-assemblies.md#suggested-order) not started |
 
 ## Not started
 
@@ -36,7 +37,7 @@
 - Embedding ([21](21-embedding.md#suggested-order)): STL meshes and other models placed as components; decals on curved faces
 - Manipulators in the view: handles that drag a feature's arguments, as Fusion's ("Use the manipulators or enter values in the Decal dialog", [Decal](https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-INS-DECAL.htm)); a research document of its own, then for all features together
 - Sketches: constraints, e.g. with PlaneGCS (stable segment ids: [07](07-poc-modelling-ui.md#the-feature-library))
-- Assemblies and joints
+- Assemblies and joints ([27](27-assemblies.md#suggested-order))
 - Code editor niceties, e.g. renaming a variable with F2 ([17](17-parameters.md#kinds-units-ranges))
 
 ## Known bugs

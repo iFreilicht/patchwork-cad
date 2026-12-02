@@ -4,6 +4,7 @@ packages:
   - research/23-build-progress/experiment
   - research/24-piece-names/experiment
   - research/25-feature-caching/experiment
+  - research/27-assemblies/experiment
   - research/22-document-canvases/tldraw-view
   - src/cad
   - src/drawio

@@ -1,0 +1,19 @@
+{
+  "name": "assemblies-experiment",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sweep": "node --experimental-transform-types --no-warnings src/sweep.ts",
+    "joints": "node --experimental-transform-types --no-warnings src/joints.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@patchwork-cad/features": "workspace:*",
+    "replicad": "1.1.0",
+    "replicad-opencascadejs": "1.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "7.0.2"
+  }
+}

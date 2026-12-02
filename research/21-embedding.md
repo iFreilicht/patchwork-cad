@@ -250,7 +250,7 @@ A model with `automerge:` imports is "Portable only within the Automerge network
 6. **Decals:** appearance on bodies, on planar faces. Done ([Implementation](#implementation)).
 7. **Text:** text of its own in a sketch, in the fonts `svg()` already draws its texts in ([Sketch from a drawing](#sketch-from-a-drawing)). Done ([Implementation](#implementation)).
 8. **STEP bodies:** a STEP file as a body, joined or cut as any other ([Files as modules](#files-as-modules)); no assemblies needed. Done ([Implementation](#implementation)).
-9. **STL meshes and other models,** with assemblies. An STL file is a mesh: replicad's `importSTL` "converts through OpenCascade's BRep representation", which "can be relatively long depending on how much tesselation has been done to your STL" and "can fail in bad ways", while `importSTLAsMesh` "directly creates a MeshShape from the triangle data" ([replicad.d.ts](../node_modules/.pnpm/replicad@1.1.0/node_modules/replicad/dist/replicad.d.ts)). Another model imports as JS already ([Files as modules](#files-as-modules)); placed as a component, it needs assemblies.
+9. **STL meshes and other models,** with assemblies. An STL file is a mesh: replicad's `importSTL` "converts through OpenCascade's BRep representation", which "can be relatively long depending on how much tesselation has been done to your STL" and "can fail in bad ways", while `importSTLAsMesh` "directly creates a MeshShape from the triangle data" ([replicad.d.ts](../node_modules/.pnpm/replicad@1.1.0/node_modules/replicad/dist/replicad.d.ts)). Another model imports as JS already ([Files as modules](#files-as-modules)); placed by joints, it is an assembly, researched in [27](27-assemblies.md).
 
 ## Implementation
 
