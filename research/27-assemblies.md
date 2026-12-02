@@ -137,7 +137,24 @@ Results ([`results-sweep.json`](27-assemblies/experiment/results-sweep.json), No
 3. **Dragging:** the worker's joint tree with each placed body, meshes moved while dragging, the value written when it ends; the viewer's drags that write nothing. Done ([Implementation](#implementation)).
 4. **Positions as configurations:** "Make a parameter" for a joint's value, and configurations named for positions. Done ([Implementation](#positions-as-configurations)).
 5. **Joints with more freedom:** cylindrical, pin-slot, planar, ball, with drags on two or three values. Done ([Implementation](#joints-with-more-freedom)).
-6. **Driven joints:** an opt-in solver, OndselSolver in wasm or another.
+6. **Driven joints:** an opt-in solver and a way to write a loop of joints; the candidates are in [Solvers for driven joints](#solvers-for-driven-joints).
+
+## Solvers for driven joints
+
+Not started; collected for [step 6](#suggested-order). Joints are the source of truth ([Design questions](#design-questions)), so a solver only finds the values of joints marked driven, such that a loop of joints closes.
+
+| Solver | 3D | In the browser | Licence | Notes |
+|---|---|---|---|---|
+| PlaneGCS, FreeCAD's sketch solver, as [@salusoft89/planegcs](https://github.com/Salusoft89/planegcs) | no | wasm, on npm | LGPL-2.1 | the candidate for sketch constraints ([01](01-basic-idea-and-literature.md)); solves only mechanisms in one plane, e.g. a flat four-bar |
+| SolveSpace's libslvs ([`slvs.h`](https://github.com/solvespace/solvespace/blob/master/include/slvs.h)) | yes, entities and constraints free in 3D (`SLVS_FREE_IN_3D`) | [SolverWasm](https://github.com/Box-of-Dragons/SolverWasm) builds it to wasm, as files and not on npm; its JS API's example uses 2D workplanes | GPL-3.0, its compiled module too | SolveSpace's own solver, which it uses for mechanisms |
+| [OndselSolver](https://github.com/FreeCAD/OndselSolver), FreeCAD's assembly solver | yes | no build, about 42,000 lines of C++17 without dependencies ([Prior art](#cad-programs)) | LGPL-2.1 | its joints are FreeCAD's assembly joints, close to the library's |
+| Our own on [`motion.ts`](../src/features/src/motion.ts) | yes | TS | ours | the loop's transformations from the joints' values, which are its unknowns; a few hundred lines, e.g. damped least squares, which takes the redundant equations of a planar loop in 3D |
+
+- **Mapping:** PlaneGCS and libslvs solve points, lines and normals, so each joint becomes constraints on them, e.g. a revolute a coincident point and parallel normals, and the solved positions go back to the joints' values; OndselSolver and our own solve the joints as they are.
+- **Licence:** a GPL solver in the feature library makes every portable model depend on GPL code; in the editor only, the editor's bundle.
+- **In the view:** wasm runs synchronously on the page as TS does, so either can solve at every step of a drag.
+- **None of them decides how a loop is written in plain JS,** where features run in order and a loop is known only at its last joint. Candidates: a joint marked `driven: true`, its value the starting guess, which also keeps the branch, e.g. a four-bar's elbow up or down, and a joint that closes the loop, solves for the driven ones and outputs the bodies they placed moved where the solution puts them (features between that depend on where those lie are built with the guess); one feature that places a group of joints at once; or a `solve()` that returns values for ordinary joints, which describes the loop twice.
+- **Next:** a prototype C, a four-bar and a slider-crank written in these forms and solved by libslvs in wasm and by our own, or by PlaneGCS where GPL is ruled out: convergence from the written guesses, keeping the branch while dragging, a loop that can't close, size and licence.
 
 ## Implementation
 
@@ -199,7 +216,7 @@ Most of it is the parameters' and configurations' own ([17](17-parameters.md)): 
 
 ## Open
 
-- Loops of joints and a solver: whether OndselSolver builds to wasm, its size, how its joints map to the library's, and how a drag moves the joints that drive a driven one.
+- Loops of joints and a solver ([Solvers for driven joints](#solvers-for-driven-joints)): which solver, how a loop is written, and how a drag moves the joints that drive a driven one.
 - A ball's gimbal locks at a pitch of ±90°, where yaw and roll turn about one axis: a drag through it may jump in yaw.
 - Contact and interference between placed parts, as a check rather than geometry.
 - Clearances and other geometry shaped by motion, from prototype B, and projecting a body into a sketch as the simpler means.
