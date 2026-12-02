@@ -3,12 +3,19 @@ import type { BuildParams, BuildTimings, Failure, ParamValues, FeatureTrace, Ini
 
 /** A build's outcome; `imports` are the documents it was given, the same object, e.g. to tell which version of them it built with. */
 export type BuildResult =
-  | { ok: true; source: string; params: BuildParams | undefined; imports: Imports; paramValues: ParamValues; shapes: MeshedShape[]; sketches: ShownSketch[]; dropped: number; trace: FeatureTrace[]; timings: BuildTimings }
+  /** `stoppedAt`: the line it stopped before, as asked (`build`), with nothing returned. */
+  | { ok: true; source: string; params: BuildParams | undefined; imports: Imports; paramValues: ParamValues; shapes: MeshedShape[]; sketches: ShownSketch[]; dropped: number; trace: FeatureTrace[]; timings: BuildTimings; stoppedAt?: number }
   /** `aborted`: stopped with `abort()`; its trace holds the features that were done. */
   | { ok: false; source: string; params: BuildParams | undefined; imports: Imports; error: ModelError; trace: FeatureTrace[]; timings: BuildTimings; aborted?: true };
 
 /** What the running build is doing (research/23): it started, one of its features started or is done, or it ended, before the next one starts. */
-export type BuildEvent = { kind: "build" } | { kind: "ended" } | { kind: "started"; name: string; type: string; line: number | undefined; variable: boolean } | { kind: "done"; feature: FeatureTrace };
+export type BuildEvent =
+  | { kind: "build" }
+  | { kind: "ended" }
+  | { kind: "started"; name: string; type: string; line: number | undefined; variable: boolean }
+  | { kind: "done"; feature: FeatureTrace }
+  /** A returned body is final: its mesh, or none when the shown one with `key` is still right. */
+  | { kind: "body"; output: string; key: string; shape: MeshedShape | undefined };
 
 /** The build the worker runs: what it was asked, the features that are done and the one that runs. */
 interface Running {
@@ -78,7 +85,7 @@ export class Engine {
   #loaded = false;
   #watchdog: ReturnType<typeof setTimeout> | undefined;
   #running: Running | undefined;
-  #waiting: { source: string; params: BuildParams | undefined; imports: Imports } | undefined;
+  #waiting: { source: string; params: BuildParams | undefined; imports: Imports; stopAt: number | undefined } | undefined;
   #nextId = 1;
   readonly #pending = new Map<number, { resolve: (answer: Answer) => void; reject: (error: Error) => void }>();
 
@@ -89,11 +96,14 @@ export class Engine {
     this.#worker = this.#spawn();
   }
 
-  /** Builds `source`, with `params` over its `defaultParams` (research/17-parameters.md) and the documents it imports. */
-  build(source: string, params?: BuildParams, imports: Imports = {}): void {
+  /**
+   * Builds `source`, with `params` over its `defaultParams` (research/17-parameters.md) and the
+   * documents it imports, up to line `stopAt` if given (research/23, "Building up to the marker").
+   */
+  build(source: string, params?: BuildParams, imports: Imports = {}, stopAt?: number): void {
     this.stats.requested++;
-    if (this.#running) this.#waiting = { source, params, imports };
-    else this.#start(source, params, imports);
+    if (this.#running) this.#waiting = { source, params, imports, stopAt };
+    else this.#start(source, params, imports, stopAt);
   }
 
   /** The bodies visible before `feature` (or after it) in the last build, meshed for picking, and the sketches no feature used yet. */
@@ -195,7 +205,7 @@ export class Engine {
         this.#pending.delete(message.id);
         if (message.type === "requestFailed") pending?.reject(new Error(message.message));
         else pending?.resolve(message);
-      } else if (message.type === "featureStarted" || message.type === "featureDone") this.#progress(message);
+      } else if (message.type === "featureStarted" || message.type === "featureDone" || message.type === "bodyDone") this.#progress(message);
       else this.#finished(message);
       this.#watch();
     });
@@ -231,7 +241,7 @@ export class Engine {
     if (this.#waiting !== undefined) {
       const next = this.#waiting;
       this.#waiting = undefined;
-      this.#start(next.source, next.params, next.imports);
+      this.#start(next.source, next.params, next.imports, next.stopAt);
     }
     if (!running) return;
     this.#fail(running, `${running.feature ?? "the build"} didn't finish within ${this.#timeoutMs / 1000} s, so the kernel was restarted`);
@@ -244,10 +254,11 @@ export class Engine {
     this.#callbacks.onResult({ ok: false, source: running.source, params: running.params, imports: running.imports, error, trace: running.done, timings: { build: ms, total: ms }, ...(aborted ? { aborted } : {}) });
   }
 
-  #progress(message: Extract<WorkerResponse, { type: "featureStarted" | "featureDone" }>): void {
+  #progress(message: Extract<WorkerResponse, { type: "featureStarted" | "featureDone" | "bodyDone" }>): void {
     const running = this.#running;
     if (!running || running.id !== message.id) return;
-    if (message.type === "featureStarted") {
+    if (message.type === "bodyDone") this.#callbacks.onProgress?.({ kind: "body", output: message.output, key: message.key, shape: message.shape });
+    else if (message.type === "featureStarted") {
       running.feature = message.name;
       this.#callbacks.onProgress?.({ kind: "started", name: message.name, type: message.featureType, line: message.line, variable: message.variable });
     } else {
@@ -257,7 +268,7 @@ export class Engine {
     }
   }
 
-  #start(source: string, params: BuildParams | undefined, imports: Imports): void {
+  #start(source: string, params: BuildParams | undefined, imports: Imports, stopAt: number | undefined): void {
     // Restarting before a build, not after one, keeps the worker that holds the
     // shown shapes alive until a new build replaces them.
     if (this.#heapBytes > this.#heapLimit) this.#restart();
@@ -266,7 +277,7 @@ export class Engine {
     this.#callbacks.onProgress?.({ kind: "build" });
     // A new worker runs it as soon as OCCT has loaded.
     const points = this.#callbacks.points?.();
-    this.#worker.postMessage({ type: "build", id: this.#running.id, source, imports, ...(params ? { params } : {}), ...(points ? { points } : {}) });
+    this.#worker.postMessage({ type: "build", id: this.#running.id, source, imports, ...(params ? { params } : {}), ...(points ? { points } : {}), ...(stopAt !== undefined ? { stopAt } : {}) });
     this.#watch();
   }
 
@@ -279,10 +290,10 @@ export class Engine {
     if (this.#waiting !== undefined) {
       const next = this.#waiting;
       this.#waiting = undefined;
-      this.#start(next.source, next.params, next.imports);
+      this.#start(next.source, next.params, next.imports, next.stopAt);
     }
     const { onResult } = this.#callbacks;
-    if (message.type === "built") onResult({ ok: true, source: running.source, params: running.params, imports: running.imports, paramValues: message.paramValues, shapes: message.shapes, sketches: message.sketches, dropped: message.dropped, trace: message.trace, timings: message.timings });
+    if (message.type === "built") onResult({ ok: true, source: running.source, params: running.params, imports: running.imports, paramValues: message.paramValues, shapes: message.shapes, sketches: message.sketches, dropped: message.dropped, trace: message.trace, timings: message.timings, ...(message.stoppedAt !== undefined ? { stoppedAt: message.stoppedAt } : {}) });
     else onResult({ ok: false, source: running.source, params: running.params, imports: running.imports, error: message.error, trace: message.trace, timings: message.timings });
   }
 }

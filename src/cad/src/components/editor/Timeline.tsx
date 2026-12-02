@@ -3,7 +3,7 @@ import { schemas } from "@patchwork-cad/features/schema";
 import type { FeatureTrace } from "../../kernel/protocol.ts";
 import type { Span } from "../../model/analyze.ts";
 import type { Entry, FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
-import type { Editor } from "./state.ts";
+import { hasForm, type Editor } from "./state.ts";
 import type { BuildStates } from "../createModel.ts";
 import { duration } from "../progress.ts";
 import { ContactToken } from "../presence.ts";
@@ -193,6 +193,8 @@ export function Timeline(props: {
   parameters?: ParametersEntry;
   /** The documents entry `index` uses, with their titles, for "Edit ‹document›" (research/21, "The documents list"). */
   documentsOf?: (index: number) => { id: string; title: string }[];
+  /** Whether the model builds only up to the marker (research/23, "Building up to the marker"). */
+  buildToMarker?: { on: boolean; set(on: boolean): void };
 }) {
   let nav!: HTMLElement;
   let wrap!: HTMLDivElement;
@@ -355,7 +357,7 @@ export function Timeline(props: {
     const e = entryAt(index);
     if (!e) return [];
     const items: MenuItem[] = [];
-    if (e.kind === "feature" && e.type !== "body") items.push({ label: "Edit", run: () => editor.select({ kind: "entry", index }, "timeline") });
+    if (e.kind === "feature" && hasForm(e.type)) items.push({ label: "Edit", run: () => editor.select({ kind: "entry", index }, "timeline") });
     items.push({ label: "Edit code", run: () => props.onOpenCode(e.span) });
     for (const d of props.documentsOf?.(index) ?? []) items.push({ label: `Edit ${d.title}`, run: () => editor.select({ kind: "document", id: d.id }, "timeline") });
     items.push({ label: "Roll back to here", run: () => editor.setMarker(index + 1) });
@@ -769,6 +771,20 @@ export function Timeline(props: {
           <button class="cad-editor__to-end" style={{ order: ORDER.marker(count() + 1) + 1 }} aria-label="Move the timeline marker to the end" title="Move the timeline marker to the end" onClick={() => editor.setMarker(count() + 1)}>
             ⏭{"\uFE0E"}
           </button>
+        </Show>
+        <Show when={props.buildToMarker}>
+          {(setting) => (
+            <button
+              class="cad-editor__to-end cad-editor__build-to-marker"
+              style={{ order: ORDER.marker(count() + 1) + 2 }}
+              aria-pressed={setting().on}
+              aria-label="Build only up to the marker"
+              title="Build only up to the marker"
+              onClick={() => setting().set(!setting().on)}
+            >
+              ⏸{"\uFE0E"}
+            </button>
+          )}
         </Show>
       </nav>
       <Show when={anchor()}>

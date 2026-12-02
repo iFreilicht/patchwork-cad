@@ -34,7 +34,7 @@ export default function main({ w, d, h, a, r }) {
 }
 ```
 
-- **Features** are `sketch`, `extrude` (operation `new`, `join` or `cut`; extent `distance` or `through`), `fillet`, `chamfer`, `combine` ([15](15-bodies.md#combine)) and `move`. `move({ body, x, y, z })` makes a translated copy: it doesn't consume its body, which stays in the result next to the copy; the copy names its faces and edges through itself ([The reference syntax](#the-reference-syntax)); hovering it shows the copy. Their parameter schemas live in a kernel-free module ([`schema.ts`](../src/features/src/schema.ts)), so the editor renders forms without loading replicad. Profiles are `rect`, `circle` and `polygon`, whose segment ids (`front`, `c`, or the keys of a polygon) are the origin names of the swept faces, as 03 requires.
+- **Features** are `sketch`, `extrude` (operation `new`, `join` or `cut`; extent `distance` or `through`), `fillet`, `chamfer`, `combine` ([15](15-bodies.md#combine)) and `move`. `move({ body, x, y, z })` makes a translated copy: it doesn't consume its body, which stays in the result next to the copy; the copy names its faces and edges through itself ([The reference syntax](#the-reference-syntax)); hovering it shows the copy. `delay(seconds)` only waits, to try out build progress ([23](23-build-progress.md#implementation)); like `body()`, it has no form and isn't in the toolbar. Their parameter schemas live in a kernel-free module ([`schema.ts`](../src/features/src/schema.ts)), so the editor renders forms without loading replicad. Profiles are `rect`, `circle` and `polygon`, whose segment ids (`front`, `c`, or the keys of a polygon) are the origin names of the swept faces, as 03 requires.
 - **Naming** is ported from the benchmark prototype ([`topo.ts`](../src/features/src/topo.ts), [`refs.ts`](../src/features/src/refs.ts)). The operations call OCCT's builders directly, because replicad doesn't expose their history. A history name is a structured value whose canonical print is the reference expression, so picking an entity prints its names as code.
 - **A body is returned as is,** under its name: `return { block: extrude2 }` ([15](15-bodies.md#output)). replicad-evaluator treats any returned object with a `shape` as a `{ shape, name }` entry (`if (!inputShape.shape) return { shape: inputShape }`), so a body, or a list of them, shows without the tool, too; an object of them needs `Object.entries` there.
 - **Failures pass through:** in the tool's lenient builds, a feature with a broken reference or a kernel failure returns its input body, and the build goes on, as a failed feature does in a CAD timeline. Run directly, a failing feature throws.
@@ -148,7 +148,7 @@ edge(lid.plate.end, lid.plate.side.front)
 | M3, library | 22.5 (5.9) | 79 (10) | 34 (9) |
 | M3, library, 3 ribs | 41.2 (14.5) | 145 (26) | 57 (22) |
 
-Naming grows fastest with the part's size, from 22 % (M1) to 40 % (M3 with 3 ribs) of the features' time in Chromium, because it matches entities pairwise with `IsSame`. That is the first thing to make faster, by matching through hash maps; per-feature caching isn't needed yet.
+Naming grows fastest with the part's size, from 22 % (M1) to 40 % (M3 with 3 ribs) of the features' time in Chromium, because it matches entities pairwise with `IsSame`. That is the first thing to make faster, by matching through hash maps; these parts don't need per-feature caching, which slower models do ([25](25-feature-caching.md)).
 
 ## Open
 

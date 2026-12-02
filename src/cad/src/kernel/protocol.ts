@@ -33,6 +33,12 @@ export interface MeshedShape {
   edgeIndex: number[] | undefined;
   /** The body's faces and edges by the feature that created or split them (research/12). */
   features: Owned | undefined;
+  /**
+   * The body's identity in its worker: the same key, the same body, so the same geometry. Bodies don't
+   * change (research/25), so a running build that is done with a returned body tells the view whether
+   * the shown one is still right by its key (research/23, "The view").
+   */
+  key: string | undefined;
 }
 
 /** A polyline in world coordinates, e.g. a path of a sketch's profile. */
@@ -82,6 +88,12 @@ export interface FeatureTrace {
   /** Milliseconds the feature took, and the part spent naming faces and edges. */
   ms: number;
   namingMs: number;
+  /** Whether its result is an earlier build's, so that it didn't run (research/25); the features that did are where an edit lands. */
+  cached: boolean;
+  /** Milliseconds it took when it last ran, also for a cached one. */
+  cost: number;
+  /** The names of the bodies and sketches among its arguments. */
+  uses: string[];
 }
 
 /** A sketch the view shows: one that main returned, or at a rollback one that no feature used yet. */
@@ -128,8 +140,8 @@ export interface ParamValues {
 }
 
 export type WorkerRequest =
-  /** `params`: values of parameters that replace the model's defaults (research/17-parameters.md); `imports`: the documents it imports. */
-  | { type: "build"; id: number; source: string; params?: BuildParams; imports?: Imports; points?: RefPoints }
+  /** `params`: values of parameters that replace the model's defaults (research/17-parameters.md); `imports`: the documents it imports; `stopAt`: the line to stop before (research/23, "Building up to the marker"). */
+  | { type: "build"; id: number; source: string; params?: BuildParams; imports?: Imports; points?: RefPoints; stopAt?: number }
   /** The bodies visible before feature `feature` of the last build (or after it), for picking while it is edited and for the timeline marker. */
   | { type: "rollback"; id: number; feature: string; after?: boolean }
   /** The reference code for entity `index` of body `body` of the last build, picked at `point`. */
@@ -155,9 +167,16 @@ export type WorkerResponse =
   /** `dropped`: how many of the values main returned can't be shown, e.g. a string. */
   /** Feature `name` of build `id` started (research/23); `variable`: whether its name is a variable. */
   | { type: "featureStarted"; id: number; name: string; featureType: string; line: number | undefined; variable: boolean }
-  /** A feature of build `id` is done: its trace without what only the whole build tells, i.e. sketch geometry and `unused`. */
+  /** A feature of build `id` is done: its trace without a sketch's regions and size, and without `unused`, which only the whole build tells. */
   | { type: "featureDone"; id: number; feature: FeatureTrace }
-  | { type: "built"; id: number; shapes: MeshedShape[]; sketches: ShownSketch[]; dropped: number; trace: FeatureTrace[]; timings: BuildTimings; heapBytes: number; paramValues: ParamValues }
+  /**
+   * A body that build `id` returns as output `output` is done, as no later feature changes it
+   * (research/23, "The view"): `shape` is its mesh, or undefined when it is the body the last build
+   * showed there, which has key `key`.
+   */
+  | { type: "bodyDone"; id: number; output: string; key: string; shape: MeshedShape | undefined }
+  /** `stoppedAt`: the line it stopped before (`stopAt`), so that main returned nothing and there are no shapes. */
+  | { type: "built"; id: number; shapes: MeshedShape[]; sketches: ShownSketch[]; dropped: number; trace: FeatureTrace[]; timings: BuildTimings; heapBytes: number; paramValues: ParamValues; stoppedAt?: number }
   | { type: "failed"; id: number; error: ModelError; trace: FeatureTrace[]; timings: BuildTimings; heapBytes: number }
   | { type: "rolledBack"; id: number; shapes: MeshedShape[]; sketches: ShownSketch[] }
   | { type: "picked"; id: number; code: string; ref: RefData }

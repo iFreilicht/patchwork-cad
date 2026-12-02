@@ -1,0 +1,835 @@
+{
+  "node": "v24.16.0",
+  "repeat": 3,
+  "results": {
+    "M1": [
+      {
+        "label": "first build",
+        "features": 8,
+        "ran": 8,
+        "fresh": {
+          "build": 188.79008399999998,
+          "mesh": 8.133332999999993,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 189.78704199999999,
+          "mesh": 8.290374999999983,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "late: chamfer distance 1 → 1.5",
+        "features": 8,
+        "ran": 3,
+        "fresh": {
+          "build": 49.69120799999996,
+          "mesh": 4.765625,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 30.923833000000002,
+          "mesh": 5.201792000000012,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "late: boss radius 2 → 2.5",
+        "features": 8,
+        "ran": 2,
+        "fresh": {
+          "build": 42.13116700000006,
+          "mesh": 4.226083000000017,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 15.128665999999953,
+          "mesh": 4.002625000000023,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "middle: fillet radius 1.5 → 2",
+        "features": 8,
+        "ran": 4,
+        "fresh": {
+          "build": 39.665291000000025,
+          "mesh": 4.07691699999998,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 25.578374999999937,
+          "mesh": 4.09475000000009,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "comment above main",
+        "features": 8,
+        "ran": 0,
+        "fresh": {
+          "build": 38.41341699999998,
+          "mesh": 3.623124999999959,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 0.46858399999996436,
+          "mesh": 0.08704199999999673,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "early: h 20 → 25",
+        "features": 8,
+        "ran": 6,
+        "fresh": {
+          "build": 36.530791999999906,
+          "mesh": 3.699124999999981,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 31.892499999999927,
+          "mesh": 4.008458000000019,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: w 70",
+        "features": 8,
+        "ran": 7,
+        "fresh": {
+          "build": 38.786834,
+          "mesh": 3.8242500000000064,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 31.857500000000073,
+          "mesh": 3.8053750000000264,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: defaults",
+        "features": 8,
+        "ran": 6,
+        "fresh": {
+          "build": 36.111834000000044,
+          "mesh": 3.483165999999983,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 30.044666000000007,
+          "mesh": 3.798999999999978,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: w 70",
+        "features": 8,
+        "ran": 0,
+        "fresh": {
+          "build": 35.63458400000002,
+          "mesh": 3.5079169999999067,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 0.4278749999999718,
+          "mesh": 0.5114159999999401,
+          "heap": 104857600
+        },
+        "differences": 0
+      }
+    ],
+    "M3": [
+      {
+        "label": "first build",
+        "features": 10,
+        "ran": 10,
+        "fresh": {
+          "build": 179.50374999999997,
+          "mesh": 6.091958000000034,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 179.75929200000002,
+          "mesh": 5.952832999999998,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "late: hole radius 4 → 5",
+        "features": 10,
+        "ran": 2,
+        "fresh": {
+          "build": 48.57962500000002,
+          "mesh": 3.8135409999999865,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 16.196167000000003,
+          "mesh": 3.7830410000000256,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "late: chamfer distance 1 → 1.5",
+        "features": 10,
+        "ran": 3,
+        "fresh": {
+          "build": 44.49724999999995,
+          "mesh": 3.714749999999981,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 21.397541999999987,
+          "mesh": 3.473165999999992,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "middle: rib thickness 6 → 8",
+        "features": 10,
+        "ran": 6,
+        "fresh": {
+          "build": 45.14108399999998,
+          "mesh": 3.3055420000000595,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 36.22512500000005,
+          "mesh": 3.4839159999999083,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: ribs [15, 45]",
+        "features": 12,
+        "ran": 8,
+        "fresh": {
+          "build": 60.41895899999997,
+          "mesh": 4.10779100000002,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 54.403332999999975,
+          "mesh": 4.263916999999992,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: defaults",
+        "features": 10,
+        "ran": 6,
+        "fresh": {
+          "build": 41.41975000000002,
+          "mesh": 3.360917000000086,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 34.44591600000001,
+          "mesh": 3.3427920000000313,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: ribs [15, 45]",
+        "features": 12,
+        "ran": 0,
+        "fresh": {
+          "build": 58.17541600000004,
+          "mesh": 4.1860000000000355,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 0.5115410000000793,
+          "mesh": 0.06866700000000492,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "early: t 8 → 10",
+        "features": 10,
+        "ran": 9,
+        "fresh": {
+          "build": 41.62587499999995,
+          "mesh": 3.1825830000000224,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 40.86891700000001,
+          "mesh": 3.196666999999934,
+          "heap": 104857600
+        },
+        "differences": 0
+      }
+    ],
+    "M4": [
+      {
+        "label": "first build",
+        "features": 10,
+        "ran": 10,
+        "fresh": {
+          "build": 153.268959,
+          "mesh": 8.11062499999997,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 152.317792,
+          "mesh": 8.181208000000026,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "late: lid z 30 → 40",
+        "features": 10,
+        "ran": 1,
+        "fresh": {
+          "build": 32.557124999999985,
+          "mesh": 5.817791999999997,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 1.07566700000001,
+          "mesh": 1.2600419999999986,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "branch: rounded radius 3 → 4",
+        "features": 10,
+        "ran": 1,
+        "fresh": {
+          "build": 32.02920899999998,
+          "mesh": 5.4418340000000285,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 4.397958000000017,
+          "mesh": 0.12720899999999347,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "middle: boss fillet radius 2 → 3",
+        "features": 10,
+        "ran": 3,
+        "fresh": {
+          "build": 29.430124999999975,
+          "mesh": 7.223917000000029,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 15.823458999999957,
+          "mesh": 5.769040999999959,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "early: h 8 → 10",
+        "features": 10,
+        "ran": 9,
+        "fresh": {
+          "build": 29.55479099999991,
+          "mesh": 6.997000000000071,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 30.30204199999997,
+          "mesh": 9.21025000000003,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: w 80",
+        "features": 10,
+        "ran": 10,
+        "fresh": {
+          "build": 26.797957999999994,
+          "mesh": 5.965874999999983,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 29.510790999999983,
+          "mesh": 6.498542000000043,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: defaults",
+        "features": 10,
+        "ran": 9,
+        "fresh": {
+          "build": 26.940791999999988,
+          "mesh": 6.007874999999899,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 29.243541999999934,
+          "mesh": 6.19658400000003,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: w 80",
+        "features": 10,
+        "ran": 0,
+        "fresh": {
+          "build": 26.389249999999947,
+          "mesh": 5.797666000000049,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 0.40316699999993943,
+          "mesh": 0.1265840000000935,
+          "heap": 104857600
+        },
+        "differences": 0
+      }
+    ],
+    "CLOSURES": [
+      {
+        "label": "first build",
+        "features": 5,
+        "ran": 5,
+        "fresh": {
+          "build": 144.270917,
+          "mesh": 11.103084000000024,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 144.272625,
+          "mesh": 11.302458000000001,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "late: boss distance 6 → 8",
+        "features": 5,
+        "ran": 1,
+        "fresh": {
+          "build": 32.53670800000003,
+          "mesh": 8.902625,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 7.037916999999993,
+          "mesh": 5.123291999999992,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "comment above main",
+        "features": 5,
+        "ran": 0,
+        "fresh": {
+          "build": 33.01800000000003,
+          "mesh": 13.449500000000057,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 0.36112500000001546,
+          "mesh": 0.10366699999997309,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "parameter a closure reads: hole 16 → 20",
+        "features": 5,
+        "ran": 2,
+        "fresh": {
+          "build": 31.159417000000076,
+          "mesh": 8.351916999999958,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 21.53316699999999,
+          "mesh": 5.252334000000019,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "a closure's code: corner radius 6 → 4",
+        "features": 5,
+        "ran": 2,
+        "fresh": {
+          "build": 28.809833000000026,
+          "mesh": 8.67779100000007,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 21.68716599999999,
+          "mesh": 5.6751670000000445,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "a helper's code: the bore 1 deeper",
+        "features": 5,
+        "ran": 2,
+        "fresh": {
+          "build": 36.521499999999946,
+          "mesh": 7.421542000000045,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 29.64445799999993,
+          "mesh": 7.392999999999915,
+          "heap": 104857600
+        },
+        "differences": 0
+      },
+      {
+        "label": "parameter both closures read: width 80 → 90",
+        "features": 5,
+        "ran": 4,
+        "fresh": {
+          "build": 28.897499999999923,
+          "mesh": 7.258916999999997,
+          "heap": 104857600
+        },
+        "cached": {
+          "build": 30.756083999999987,
+          "mesh": 7.428667000000019,
+          "heap": 104857600
+        },
+        "differences": 0
+      }
+    ],
+    "plate, cuts (12 × 10)": [
+      {
+        "label": "first build",
+        "features": 244,
+        "ran": 244,
+        "fresh": {
+          "build": 3697.6625000000004,
+          "mesh": 199.70274999999947,
+          "heap": 170983424
+        },
+        "cached": {
+          "build": 3732.464083,
+          "mesh": 205.55937500000027,
+          "heap": 170983424
+        },
+        "differences": 0
+      },
+      {
+        "label": "late: chamfer 0.5 → 0.6",
+        "features": 244,
+        "ran": 1,
+        "fresh": {
+          "build": 3438.231417,
+          "mesh": 199.44816600000013,
+          "heap": 300613632
+        },
+        "cached": {
+          "build": 43.4560419999998,
+          "mesh": 197.74775000000045,
+          "heap": 208732160
+        },
+        "differences": 0
+      },
+      {
+        "label": "late: fillet 0.8 → 1",
+        "features": 244,
+        "ran": 2,
+        "fresh": {
+          "build": 3406.3224169999994,
+          "mesh": 193.6850000000013,
+          "heap": 432930816
+        },
+        "cached": {
+          "build": 276.3820420000002,
+          "mesh": 187.01500000000033,
+          "heap": 208732160
+        },
+        "differences": 0
+      },
+      {
+        "label": "comment above main",
+        "features": 244,
+        "ran": 0,
+        "fresh": {
+          "build": 3384.515875000001,
+          "mesh": 190.22445799999878,
+          "heap": 519569408
+        },
+        "cached": {
+          "build": 2.6265829999993002,
+          "mesh": 6.181666999999834,
+          "heap": 208732160
+        },
+        "differences": 0
+      },
+      {
+        "label": "early: hole radius 3 → 3.5",
+        "features": 244,
+        "ran": 242,
+        "fresh": {
+          "build": 3440.4770000000008,
+          "mesh": 208.82070800000292,
+          "heap": 623509504
+        },
+        "cached": {
+          "build": 3400.869667,
+          "mesh": 212.39175000000068,
+          "heap": 300613632
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: r 3",
+        "features": 244,
+        "ran": 0,
+        "fresh": {
+          "build": 3375.620834000001,
+          "mesh": 193.82579199999964,
+          "heap": 748224512
+        },
+        "cached": {
+          "build": 3.7484999999996944,
+          "mesh": 4.292874999999185,
+          "heap": 300613632
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: r 3.5",
+        "features": 244,
+        "ran": 0,
+        "fresh": {
+          "build": 3441.4634589999987,
+          "mesh": 207.83616699999766,
+          "heap": 850460672
+        },
+        "cached": {
+          "build": 3.277416999999332,
+          "mesh": 6.039084000000003,
+          "heap": 300613632
+        },
+        "differences": 0
+      },
+      {
+        "label": "early: thickness 6 → 7",
+        "features": 244,
+        "ran": 123,
+        "fresh": {
+          "build": 3409.630416,
+          "mesh": 209.47270899999785,
+          "heap": 993067008
+        },
+        "cached": {
+          "build": 2619.794167,
+          "mesh": 211.95258399999875,
+          "heap": 432930816
+        },
+        "differences": 0
+      }
+    ],
+    "plate, one combine (16 × 12)": [
+      {
+        "label": "first build",
+        "features": 389,
+        "ran": 389,
+        "fresh": {
+          "build": 7705.337542,
+          "mesh": 330.10370799999964,
+          "heap": 432930816
+        },
+        "cached": {
+          "build": 7828.641792,
+          "mesh": 333.8825420000012,
+          "heap": 432930816
+        },
+        "differences": 0
+      },
+      {
+        "label": "late: chamfer 0.5 → 0.6",
+        "features": 389,
+        "ran": 1,
+        "fresh": {
+          "build": 7480.666375000001,
+          "mesh": 333.5022919999992,
+          "heap": 623509504
+        },
+        "cached": {
+          "build": 66.45216600000094,
+          "mesh": 311.3564589999987,
+          "heap": 432930816
+        },
+        "differences": 0
+      },
+      {
+        "label": "late: fillet 0.8 → 1",
+        "features": 389,
+        "ran": 2,
+        "fresh": {
+          "build": 7402.7394589999985,
+          "mesh": 331.6537500000013,
+          "heap": 850460672
+        },
+        "cached": {
+          "build": 618.7709589999995,
+          "mesh": 325.98604200000045,
+          "heap": 432930816
+        },
+        "differences": 0
+      },
+      {
+        "label": "comment above main",
+        "features": 389,
+        "ran": 3,
+        "fresh": {
+          "build": 7393.614083,
+          "mesh": 329.4046249999992,
+          "heap": 1131479040
+        },
+        "cached": {
+          "build": 6097.872875000001,
+          "mesh": 329.1142499999987,
+          "heap": 623509504
+        },
+        "differences": 0
+      },
+      {
+        "label": "early: hole radius 3 → 3.5",
+        "features": 389,
+        "ran": 387,
+        "fresh": {
+          "build": 7475.997749999999,
+          "mesh": 388.35354099999677,
+          "heap": 1269891072
+        },
+        "cached": {
+          "build": 7361.623250000001,
+          "mesh": 376.70320899999933,
+          "heap": 850460672
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: r 3",
+        "features": 389,
+        "ran": 0,
+        "fresh": {
+          "build": 7427.178500000002,
+          "mesh": 323.9571670000005,
+          "heap": 1546715136
+        },
+        "cached": {
+          "build": 5.1091250000026776,
+          "mesh": 9.662415999999212,
+          "heap": 850460672
+        },
+        "differences": 0
+      },
+      {
+        "label": "configuration: r 3.5",
+        "features": 389,
+        "ran": 0,
+        "fresh": {
+          "build": 7357.695916999997,
+          "mesh": 374.47183300000324,
+          "heap": 1685127168
+        },
+        "cached": {
+          "build": 4.395082999999431,
+          "mesh": 7.2161659999983385,
+          "heap": 850460672
+        },
+        "differences": 0
+      },
+      {
+        "label": "early: thickness 6 → 7",
+        "features": 389,
+        "ran": 196,
+        "fresh": {
+          "build": 7432.844082999996,
+          "mesh": 375.75541599999997,
+          "heap": 1961951232
+        },
+        "cached": {
+          "build": 6093.423500000001,
+          "mesh": 360.83795800000007,
+          "heap": 1131479040
+        },
+        "differences": 0
+      }
+    ]
+  },
+  "persisted": {
+    "plate, cuts (12 × 10)": {
+      "build": 3625.97425,
+      "bodies": 123,
+      "writeAll": 326.33679200000006,
+      "readAll": 207.1815829999996,
+      "bytesAll": 6293494,
+      "bytesLast": 205884,
+      "readLast": 5.836750000000393
+    }
+  },
+  "meshing": {
+    "M1": {
+      "inPlace": 3.3161249999999427,
+      "copy": 0.4465420000000222,
+      "copiedAndMeshed": 3.5041250000000446,
+      "meshedAgain": 0.07554099999993014
+    },
+    "M3": {
+      "inPlace": 2.8149589999999307,
+      "copy": 0.47491600000000744,
+      "copiedAndMeshed": 3.057292000000075,
+      "meshedAgain": 0.039833000000044194
+    },
+    "M4": {
+      "inPlace": 4.863624999999956,
+      "copy": 0.6013750000000755,
+      "copiedAndMeshed": 4.914499999999975,
+      "meshedAgain": 0.10687500000000227
+    },
+    "CLOSURES": {
+      "inPlace": 7.433042,
+      "copy": 0.9711249999999154,
+      "copiedAndMeshed": 7.018165999999951,
+      "meshedAgain": 0.12066700000002584
+    },
+    "plate, cuts (12 × 10)": {
+      "inPlace": 175.9429170000003,
+      "copy": 6.68908300000021,
+      "copiedAndMeshed": 193.91041699999914,
+      "meshedAgain": 5.004291000001103
+    },
+    "plate, one combine (16 × 12)": {
+      "inPlace": 310.005167000003,
+      "copy": 10.179667000000336,
+      "copiedAndMeshed": 320.1275000000023,
+      "meshedAgain": 8.182000000000698
+    }
+  }
+}

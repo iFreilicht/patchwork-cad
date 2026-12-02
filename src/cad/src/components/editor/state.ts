@@ -256,8 +256,11 @@ function tryAnalyze(source: string): { analysis?: Analysis; error?: string } {
 }
 
 /** Default code of a new feature; `body` is the body it works on, `sketch` the last sketch. */
-/** The features the toolbar adds; body() adopts code, so it is written, not added. */
-export type InsertableType = Exclude<FeatureType, "body">;
+/** Features without a form: body() adopts code, so it is written, not added; delay() is for trying out build progress (research/23). */
+export type FormlessType = "body" | "delay";
+export const hasForm = (type: string): boolean => type !== "body" && type !== "delay";
+/** The features the toolbar adds. */
+export type InsertableType = Exclude<FeatureType, FormlessType>;
 
 const DEFAULTS: Record<InsertableType, (d: { sketch: string; body: string }) => string> = {
   combine: ({ body }) => `combine({ target: ${body}, tools: [] })`,
@@ -374,7 +377,7 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
   const open = createMemo(() => {
     const index = selectedIndex();
     const entry = index === undefined ? undefined : tl().entries[index];
-    return entry?.kind === "feature" && entry.type !== "body" ? entry : undefined;
+    return entry?.kind === "feature" && hasForm(entry.type) ? entry : undefined;
   });
 
   const select = (item: Selectable | undefined, from: SelectionFrom) =>

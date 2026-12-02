@@ -143,6 +143,8 @@ export interface ViewerProps {
   /** A right click, not a drag, which pans: the face or edge of a feature-library body under the pointer, if any, and where it was. */
   onContextMenu?: (entity: Entity | undefined, at: { x: number; y: number }) => void;
   highlight?: Highlight[] | undefined;
+  /** While a build's progress shows, the shapes that may still change (research/23, "The view"): they are drawn see-through. */
+  stale?: ReadonlySet<MeshedShape> | undefined;
   /** Outlines drawn over the model, e.g. of the open sketch, as a hovered edge is. */
   overlays?: Overlay[] | undefined;
   /** The sketches the model shows, drawn as lines on it. */
@@ -471,6 +473,8 @@ export function Viewer(props: ViewerProps) {
     const lineMaterial = new THREE.LineBasicMaterial({ visible: false });
     const accent = themeColor(container, "--cad-model-accent");
     const background = themeColor(container, "--cad-model-bg");
+    // Faces of the last result that a running build hasn't reached (research/23, "The view"): see-through as unpickable bodies are, which reads as "not there yet" in both themes, whatever the shading.
+    const staleMaterial = fadedFaceMaterial;
     // Lines need the contrast of the text variant, e.g. a sketch outline against a light background.
     const accentLine = themeColor(container, "--cad-model-accent-text");
     const hover = themeColor(container, "--cad-model-hover");
@@ -1097,6 +1101,7 @@ export function Viewer(props: ViewerProps) {
         return { shape, id: shape.body ?? `#${i}`, mesh, lines, wide };
       });
       container.dataset["vertices"] = String(vertices);
+      container.dataset["shapes"] = shapes.map((s) => `${s.name}:${s.faces.vertices.length / 3}`).join(" ");
       // Indices may name other entities in the new shapes.
       setHovered(undefined);
       setSelected(undefined);
@@ -1115,10 +1120,22 @@ export function Viewer(props: ViewerProps) {
       renders();
       for (const r of rendered) {
         const faded = !pickableShape(r);
-        r.mesh.material = faded ? fadedFaceMaterial : faceMaterial;
+        // A stale shape's groups take the second material (see below).
+        r.mesh.material = [faded ? fadedFaceMaterial : faceMaterial, staleMaterial];
         if (r.wide) r.wide.material = faded ? fadedEdgeMaterial : edgeMaterial;
       }
       container.dataset["faded"] = rendered.filter((r) => !pickableShape(r)).map((r) => r.id).join(" ");
+    });
+
+    // A running build's stale shapes (research/23, "The view"): those it isn't done with, which may still change.
+    createEffect(() => {
+      renders();
+      const stale = props.stale;
+      for (const r of rendered) {
+        const index = stale?.has(r.shape) ? 1 : 0;
+        for (const g of r.mesh.geometry.groups) g.materialIndex = index;
+      }
+      container.dataset["stale"] = rendered.filter((r) => stale?.has(r.shape)).map((r) => r.shape.name).join(" ");
     });
 
     /** The highlighted entities by style, for tests. */
@@ -1182,6 +1199,7 @@ export function Viewer(props: ViewerProps) {
       dispose([...sketchGroup.children]);
       sketchGroup.clear();
       for (const sketch of props.sketches ?? []) for (const line of sketch.outline) sketchGroup.add(new LineSegments2(segments(line), sketchMaterial));
+      container.dataset["sketches"] = (props.sketches ?? []).map((sketch) => sketch.name).join(" ");
     });
     createEffect(() => {
       dispose([...overlayGroup.children]);

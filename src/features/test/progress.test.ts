@@ -1,4 +1,4 @@
-/** The build hook an editor shows progress with (research/23): each feature as it starts and when it is done. */
+/** What an editor shows a build's progress with (research/23): each feature as it starts and when it is done. */
 import { beforeAll, expect, test } from "vitest";
 import { extrude, plane, rect, sketch } from "../src/index.ts";
 import { beginBuild, type TraceEntry } from "../src/runtime.ts";

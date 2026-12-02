@@ -55,6 +55,17 @@ export function setFeaturePrinter(printer: (feature: string) => string): void {
   printFeature = printer;
 }
 
+/** Runs `f` with feature names printed by `printer`, and then as before. */
+export function withFeaturePrinter<T>(printer: (feature: string) => string, f: () => T): T {
+  const saved = printFeature;
+  printFeature = printer;
+  try {
+    return f();
+  } finally {
+    printFeature = saved;
+  }
+}
+
 /** A feature's name as the current printer prints it: its variable, or through `ref`. */
 export const printFeatureName = (feature: string) => printFeature(feature);
 
@@ -139,15 +150,9 @@ const keys = new WeakMap<Name, string>();
 export function key(n: Name): string {
   const known = keys.get(n);
   if (known !== undefined) return known;
-  const saved = printFeature;
-  printFeature = refForm;
-  try {
-    const k = print(n);
-    keys.set(n, k);
-    return k;
-  } finally {
-    printFeature = saved;
-  }
+  const k = withFeaturePrinter(refForm, () => print(n));
+  keys.set(n, k);
+  return k;
 }
 
 /** Prints several names as one expression, factoring out a common last split: `any(a, b).piece(op, 1)`. */
