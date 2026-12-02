@@ -142,9 +142,13 @@ const load = (key: string): Namespace => {
   return module;
 };
 
-/** Evaluates a prepared module once the documents it imports (`keys`) are. */
+/**
+ * Evaluates a prepared module once the documents it imports (`keys`) are, and once the globals that
+ * its imports of replicad read are there (`provided`): a build resolves the documents a model
+ * imports before it waits for the kernel, which in a new worker is still loading.
+ */
 async function run(code: string, name: "cad-model" | "cad-document", keys: readonly string[]): Promise<Namespace> {
-  await Promise.all(keys.map((key) => documentModules.get(key)));
+  await Promise.all([provided, ...keys.map((key) => documentModules.get(key))]);
   return evaluate(code, name, load);
 }
 
@@ -185,7 +189,18 @@ function resolver(imports: Imports): (keys: string[]) => Resolve {
       key = `bytes\n${imported.id}`;
       make = async () => fileNamespace(imported.bytes);
     }
-    if (!documentModules.has(key)) documentModules.set(key, make().then((module) => (evaluated.set(key, module), module)));
+    // One that fails isn't kept, so that the next build evaluates it again rather than failing as this one did.
+    if (!documentModules.has(key))
+      documentModules.set(
+        key,
+        make().then(
+          (module) => (evaluated.set(key, module), module),
+          (error: unknown) => {
+            documentModules.delete(key);
+            throw error;
+          },
+        ),
+      );
     keys.push(key);
     return key;
   };
@@ -194,6 +209,11 @@ function resolver(imports: Imports): (keys: string[]) => Resolve {
 /** The running build's or check's documents. */
 let resolveInto = resolver({});
 const kernel = loadKernel();
+/**
+ * The globals that replicad-evaluator's builder gives a model (`evaluateModule` in its builder), and
+ * that its imports of `replicad` and `replicad/shape-functions` read (`PROVIDED`), there once the kernel is.
+ */
+const provided = kernel.then(({ oc }) => void Object.assign(globalThis, { replicad, replicadShapeFns: undefined, oc }));
 const builder = createBuilder({
   runtime: async () => ({ replicad, oc: (await kernel).oc }),
   codeEvaluator: {
