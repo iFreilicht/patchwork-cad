@@ -6,6 +6,7 @@
 import type { AnyNode, Pattern, Property, Statement } from "acorn";
 import { propertyKey, type Analysis, type Span } from "./analyze.ts";
 import type { Timeline } from "./timeline.ts";
+import { JOINT_KINDS } from "@patchwork-cad/features/motion";
 
 /**
  * How an entry uses a name:
@@ -48,9 +49,8 @@ const VERSION_PARAMS: Record<string, Record<string, "consume" | "read" | "tool">
   sketch: { body: "read" },
   move: { body: "read" },
   delay: { body: "consume" },
-  rigid: { base: "read", part: "consume" },
-  revolute: { base: "read", part: "consume" },
-  slider: { base: "read", part: "consume" },
+  // A joint consumes the part it places and reads its base (research/27).
+  ...Object.fromEntries(JOINT_KINDS.map((kind) => [kind, { base: "read", part: "consume" } as const])),
 };
 
 /** How a feature uses the body or bodies in parameter `key`, if it is a version parameter. */

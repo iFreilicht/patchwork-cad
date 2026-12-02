@@ -5,6 +5,7 @@
  */
 import type { AnyNode, AssignmentProperty, Expression, ObjectExpression, ObjectPattern, Pattern, Property, Statement } from "acorn";
 import { schemas, type ParamSpec } from "@patchwork-cad/features/schema";
+import { isJointKind, JOINT_MOTIONS } from "@patchwork-cad/features/motion";
 import { derivedStatements, propertyKey, type Analysis, type Span } from "./analyze.ts";
 import { usesIn } from "./deps.ts";
 import { clashes, declarable, renameProperty } from "./refactor.ts";
@@ -402,8 +403,17 @@ function numberOf(node: AnyNode | null | undefined): number | undefined {
   return undefined;
 }
 
-/** The value a joint of type `type` moves by, and limits by its range. */
-const JOINT_VALUES: Record<string, string> = { revolute: "angle", slider: "offset" };
+/** Each value a joint's range limits, and the range: `[from, to]` of a joint's one value, or one by value name. */
+function jointRanges(call: Analysis["calls"][number]): [string, AnyNode][] {
+  const moving: readonly string[] = isJointKind(call.type) ? JOINT_MOTIONS[call.type] : [];
+  const range = call.props?.find((x) => x.key === "range")?.node;
+  if (range?.type === "ArrayExpression") return moving.length === 1 ? [[moving[0]!, range]] : [];
+  if (range?.type !== "ObjectExpression") return [];
+  return range.properties.flatMap((p) => {
+    const key = p.type === "Property" ? propertyKey(p) : undefined;
+    return key !== undefined && moving.includes(key) && p.type === "Property" ? [[key, p.value as AnyNode] as [string, AnyNode]] : [];
+  });
+}
 
 /**
  * Infers the limits of each parameter and derived parameter that is a joint's value from the joint's
@@ -413,17 +423,16 @@ const JOINT_VALUES: Record<string, string> = { revolute: "angle", slider: "offse
 export function limits(analysis: Analysis, p: Parameters): Map<string, Limit> {
   const names = new Set([...p.params.map((x) => x.local), ...p.derived.map((d) => d.name)]);
   const out = new Map<string, Limit>();
-  for (const call of analysis.calls) {
-    const key = JOINT_VALUES[call.type];
-    const value = call.props?.find((x) => x.key === key)?.node;
-    const range = call.props?.find((x) => x.key === "range")?.node;
-    if (value?.type !== "Identifier" || !names.has(value.name) || range?.type !== "ArrayExpression" || range.elements.length !== 2) continue;
-    const [minimum, maximum] = range.elements.map((e) => numberOf(e as AnyNode | null));
-    if (minimum === undefined || maximum === undefined) continue;
-    const joint = call.variable ?? call.type;
-    const known = out.get(value.name);
-    out.set(value.name, known ? { minimum: Math.max(known.minimum, minimum), maximum: Math.min(known.maximum, maximum), joints: [...known.joints, joint] } : { minimum, maximum, joints: [joint] });
-  }
+  for (const call of analysis.calls)
+    for (const [key, range] of jointRanges(call)) {
+      const value = call.props?.find((x) => x.key === key)?.node;
+      if (value?.type !== "Identifier" || !names.has(value.name) || range.type !== "ArrayExpression" || range.elements.length !== 2) continue;
+      const [minimum, maximum] = range.elements.map((e) => numberOf(e as AnyNode | null));
+      if (minimum === undefined || maximum === undefined) continue;
+      const joint = call.variable ?? call.type;
+      const known = out.get(value.name);
+      out.set(value.name, known ? { minimum: Math.max(known.minimum, minimum), maximum: Math.min(known.maximum, maximum), joints: [...known.joints, joint] } : { minimum, maximum, joints: [joint] });
+    }
   return out;
 }
 

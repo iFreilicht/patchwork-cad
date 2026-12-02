@@ -359,7 +359,7 @@ function indices(body: features.Body, faces: MeshedShape["faces"], edges: Meshed
 /** A joint as data for the view (research/27). */
 function shownJoint(j: Joint): ShownJoint {
   const v = (x: readonly number[]) => [x[0]!, x[1]!, x[2]!] as [number, number, number];
-  return { name: j.name, kind: j.kind, origin: v(j.origin), axis: v(j.axis), x: v(j.x), value: j.value, ...(j.range ? { range: [j.range[0], j.range[1]] as [number, number] } : {}) };
+  return { name: j.name, kind: j.kind, origin: v(j.origin), axis: v(j.axis), x: v(j.x), values: { ...j.values }, ...(j.ranges ? { ranges: Object.fromEntries(Object.entries(j.ranges).map(([k, r]) => [k, [r[0], r[1]] as [number, number]])) } : {}) };
 }
 
 /** Keys of decals' images (`ShownDecal.key`): bytes by identity, as an import's are the same while its file's version is; an SVG's text by itself. */

@@ -27,8 +27,8 @@ export type ParamSpec =
   | { kind: "file"; label: string; optional?: boolean; accepts: "image" | "step" }
   /** A face or an edge whose frame a joint places by, its connector (research/27). */
   | { kind: "connector"; label: string; optional?: boolean }
-  /** A range of a joint's value, `[from, to]`. */
-  | { kind: "range"; label: string; optional?: boolean }
+  /** A range of a joint's value, `[from, to]`, or one per value it moves by, by name, `{ angle: [from, to], … }` (research/27). */
+  | { kind: "range"; label: string; optional?: boolean; values?: readonly string[] }
   /** `true` or `false`. */
   | { kind: "boolean"; label: string; optional?: boolean; default?: boolean }
   /** Code that makes shapes, e.g. a function with replicad calls; edited as code, not in a form. */
@@ -47,6 +47,17 @@ export interface FeatureSchema {
    */
   hover: "faces" | "difference";
 }
+
+/**
+ * A joint's bodies and connectors (research/27): the part that is mounted first, then what it is
+ * mounted on, as a joint is picked and read, "this part, attached there, to that one, fixed there".
+ */
+const CONNECTORS = {
+  part: { kind: "body", label: "Part", from: "to" },
+  to: { kind: "connector", label: "Attached" },
+  base: { kind: "body", label: "Base", from: "at" },
+  at: { kind: "connector", label: "Fixed" },
+} as const;
 
 export const schemas = {
   sketch: {
@@ -146,11 +157,7 @@ export const schemas = {
     // A placed copy: its faces are all it made.
     hover: "faces",
     params: {
-      // The part that is mounted first, then what it is mounted on, as a joint is picked and read: "this part, attached there, to that one, fixed there".
-      part: { kind: "body", label: "Part", from: "to" },
-      to: { kind: "connector", label: "Attached" },
-      base: { kind: "body", label: "Base", from: "at" },
-      at: { kind: "connector", label: "Fixed" },
+      ...CONNECTORS,
       angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
       offset: { kind: "length", label: "Offset", optional: true, default: 0 },
       flip: { kind: "boolean", label: "Flip", optional: true, default: false },
@@ -162,11 +169,7 @@ export const schemas = {
     // A placed copy: its faces are all it made.
     hover: "faces",
     params: {
-      // The part that is mounted first, then what it is mounted on, as a joint is picked and read: "this part, attached there, to that one, fixed there".
-      part: { kind: "body", label: "Part", from: "to" },
-      to: { kind: "connector", label: "Attached" },
-      base: { kind: "body", label: "Base", from: "at" },
-      at: { kind: "connector", label: "Fixed" },
+      ...CONNECTORS,
       angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
       offset: { kind: "length", label: "Offset", optional: true, default: 0 },
       range: { kind: "range", label: "Range", optional: true },
@@ -179,14 +182,67 @@ export const schemas = {
     // A placed copy: its faces are all it made.
     hover: "faces",
     params: {
-      // The part that is mounted first, then what it is mounted on, as a joint is picked and read: "this part, attached there, to that one, fixed there".
-      part: { kind: "body", label: "Part", from: "to" },
-      to: { kind: "connector", label: "Attached" },
-      base: { kind: "body", label: "Base", from: "at" },
-      at: { kind: "connector", label: "Fixed" },
+      ...CONNECTORS,
       angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
       offset: { kind: "length", label: "Offset", optional: true, default: 0 },
       range: { kind: "range", label: "Range", optional: true },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  cylindrical: {
+    label: "Cylindrical",
+    icon: "Cylinder",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      ...CONNECTORS,
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      range: { kind: "range", label: "Range", optional: true, values: ["angle", "offset"] },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  pinSlot: {
+    label: "Pin-slot",
+    icon: "Pin",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      ...CONNECTORS,
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
+      slide: { kind: "length", label: "Slide", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      range: { kind: "range", label: "Range", optional: true, values: ["angle", "slide"] },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  planar: {
+    label: "Planar",
+    icon: "Square",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      ...CONNECTORS,
+      x: { kind: "length", label: "X", optional: true, default: 0 },
+      y: { kind: "length", label: "Y", optional: true, default: 0 },
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      range: { kind: "range", label: "Range", optional: true, values: ["x", "y", "angle"] },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  ball: {
+    label: "Ball",
+    icon: "Globe",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      ...CONNECTORS,
+      pitch: { kind: "angle", label: "Pitch", optional: true, default: 0 },
+      yaw: { kind: "angle", label: "Yaw", optional: true, default: 0 },
+      roll: { kind: "angle", label: "Roll", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      range: { kind: "range", label: "Range", optional: true, values: ["pitch", "yaw", "roll"] },
       flip: { kind: "boolean", label: "Flip", optional: true, default: false },
     },
   },

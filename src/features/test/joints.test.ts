@@ -4,10 +4,17 @@
  */
 import { drawCircle, drawRectangle, drawRoundedRectangle, makeSphere, measureVolume, type Shape3D } from "replicad";
 import { beforeAll, expect, test } from "vitest";
-import { any, body, Body, circle, decal, edge, extrude, fillet, move, plane, rect, revolute, sketch, rigid, slider } from "../src/index.ts";
-import { beginBuild, compose, currentTrace, keyed, draggedJoint, FeatureCache, motion, pick, placementOf, decalsOf, transformPoint, type Matrix } from "../src/runtime.ts";
+import { any, ball, body, Body, circle, cylindrical, decal, edge, extrude, fillet, move, pinSlot, planar, plane, rect, revolute, sketch, rigid, slider } from "../src/index.ts";
+import { beginBuild, compose, currentTrace, keyed, draggedJoint, FeatureCache, jointMotion, pick, placementOf, decalsOf, transformPoint, type Joint, type Matrix } from "../src/runtime.ts";
+import { JOINT_MOTIONS } from "../src/motion.ts";
+
+/** A one-value joint's motion by `delta` of its value. */
+const motion = (j: Joint, delta: number) => {
+  const name = JOINT_MOTIONS[j.kind][0]!;
+  return jointMotion(j, { [name]: j.values[name]! + delta });
+};
 import { Ref } from "../src/refs.ts";
-import { describeEdge, describeFace, type Vec } from "../src/geom.ts";
+import { describeEdge, describeFace, sub, type Vec } from "../src/geom.ts";
 import { oc } from "../src/oc.ts";
 import { loadOC } from "./oc.ts";
 
@@ -153,12 +160,12 @@ test("a slider moves the part along the connector by its offset; a rigid joint f
   // The block's bottom on the plate's top, then 15 along its normal: up.
   const s = slider({ base, at: top(base), part: block, to: bottom(block), offset: 15, range: [0, 20] }, { name: "s", variable: true });
   expect(round(centroid(s))).toEqual([0, 0, 6 + 15 + 5]);
-  expect(placementOf(s)!.joints[0]).toMatchObject({ kind: "slider", value: 15, range: [0, 20], axis: [0, 0, 1] });
+  expect(placementOf(s)!.joints[0]).toMatchObject({ kind: "slider", values: { angle: 0, offset: 15 }, ranges: { offset: [0, 20] }, axis: [0, 0, 1] });
   // Flipped, the block stands into the plate.
   const block2 = body(() => drawRectangle(10, 10).sketchOnPlane().extrude(10) as Shape3D, { name: "block2", variable: true });
   const r = rigid({ base, at: top(base), part: block2, to: bottom(block2), angle: 90, flip: true }, { name: "r", variable: true });
   expect(round(centroid(r))).toEqual([0, 0, 6 - 5]);
-  expect(placementOf(r)!.joints[0]).toMatchObject({ kind: "rigid", value: 90 });
+  expect(placementOf(r)!.joints[0]).toMatchObject({ kind: "rigid", values: { angle: 90, offset: 0 } });
 });
 
 test("edges are connectors too, and a face that is neither planar nor cylindrical isn't", () => {
@@ -262,7 +269,7 @@ test("a joint is reused from the cache while its arguments are the same, and pla
   expect(placementOf(build(30))).toEqual(placementOf(first));
   expect(build(60)).not.toBe(first);
   expect(currentTrace().at(-1)).toMatchObject({ cached: false });
-  expect(placementOf(build(60))!.joints[0]!.value).toBe(60);
+  expect(placementOf(build(60))!.joints[0]!.values["angle"]).toBe(60);
 });
 
 /** A 40 × 40 × 10 plate with a bore of radius 4 at (20, 20), and a pin of radius 4 and 10 tall at (100, 0). */
@@ -316,4 +323,58 @@ test("pieces of a face on one surface are one connector, taken from all of them;
   revolute({ base: halves.cut, at: any(halves.plate.end, halves.plate.start), part: halves.pin, to: halves.pin.side["c"]!, angle: 0 }, { name: "j3", variable: true });
   expect(currentTrace().at(-1)).toMatchObject({ status: "broken" });
   expect(currentTrace().at(-1)!.refs.find((d) => d.param === "at")).toMatchObject({ status: "ambiguous" });
+});
+
+/** Where a body's vertices are, in the order its shape lists them. */
+const vertices = (b: Body): Vec[] => {
+  const o = oc();
+  const out: Vec[] = [];
+  const explorer = new o.TopExp_Explorer(b.topo.shape, o.TopAbs_ShapeEnum.TopAbs_VERTEX, o.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  for (; explorer.More(); explorer.Next()) {
+    const p = o.BRep_Tool.Pnt(o.TopoDS.Vertex(explorer.Current()));
+    out.push([p.X(), p.Y(), p.Z()]);
+  }
+  return out;
+};
+
+test("cylindrical, pin-slot, planar and ball joints place their part by their values; their motion moves it where a build with other values puts it", () => {
+  const cases: [string, typeof cylindrical, Record<string, number>, Record<string, number>][] = [
+    ["cylindrical", cylindrical, { angle: 30, offset: 5 }, { angle: -50, offset: 12 }],
+    ["pinSlot", pinSlot, { angle: 30, slide: 5, offset: 2 }, { angle: 100, slide: -8 }],
+    ["planar", planar, { x: 5, y: -3, angle: 20 }, { x: -12, y: 7, angle: 135 }],
+    ["ball", ball, { pitch: 20, yaw: 30, roll: 10 }, { pitch: -35, yaw: 75, roll: 50 }],
+  ];
+  for (const [kind, feature, first, second] of cases) {
+    const build = (values: Record<string, number>) => {
+      beginBuild({ lenient: false });
+      const base = body(() => drawRectangle(60, 40).sketchOnPlane().extrude(6) as Shape3D, { name: "base", variable: true });
+      // An L, so that every turn shows.
+      const part = body(() => (drawRectangle(20, 6).sketchOnPlane().extrude(4) as Shape3D).fuse(drawRectangle(6, 14).translate(7, 10).sketchOnPlane().extrude(4) as Shape3D), { name: "part", variable: true });
+      const top = (b: Body, sign: number) => refTo(b, b.topo.faces.findIndex((_, i) => info(b, i).type === "plane" && info(b, i).dir![2] * sign > 0.5 && info(b, i).area > 100));
+      return feature({ base, at: top(base, 1), part, to: top(part, -1), ...values }, { name: "j", variable: true });
+    };
+    const a = build(first);
+    const j = placementOf(a)!.joints[0]!;
+    expect(j).toMatchObject({ kind, values: first });
+    const b = build({ ...first, ...second });
+    const moved = jointMotion(j, second);
+    const apart = vertices(a).map((p, i) => Math.hypot(...sub(transformPoint(moved, p), vertices(b)[i]!)));
+    expect(Math.max(...apart), kind).toBeLessThan(1e-9);
+  }
+});
+
+test("a joint's ranges are by value; one value's also as [from, to]; a value outside its range or a range of a value it doesn't move by fails it", () => {
+  beginBuild({ lenient: true });
+  const base = body(() => drawRectangle(60, 40).sketchOnPlane().extrude(6) as Shape3D, { name: "base", variable: true });
+  const block = body(() => drawRectangle(10, 10).sketchOnPlane().extrude(10) as Shape3D, { name: "block", variable: true });
+  const top = (b: Body, sign: number) => refTo(b, b.topo.faces.findIndex((_, i) => info(b, i).type === "plane" && info(b, i).dir![2] * sign > 0.5));
+  const joint = (made: () => unknown) => (made(), currentTrace().at(-1)!);
+  const args = { base, at: top(base, 1), part: block, to: top(block, -1) };
+  expect(joint(() => cylindrical({ ...args, angle: 10, offset: 3, range: { angle: [0, 90], offset: [0, 5] } }, { name: "c1" }))).toMatchObject({ status: "ok" });
+  expect(placementOf(currentTrace().at(-1)!.result!)!.joints[0]!.ranges).toEqual({ angle: [0, 90], offset: [0, 5] });
+  expect(joint(() => cylindrical({ ...args, offset: 8, range: { offset: [0, 5] } }, { name: "c2" }))).toMatchObject({ status: "failed", message: "offset: 8 is outside its range, 0 to 5" });
+  expect(joint(() => cylindrical({ ...args, range: [0, 5] }, { name: "c3" }))).toMatchObject({ status: "failed", message: "range: a cylindrical joint's ranges are by value, e.g. { angle: [from, to], offset: [from, to] }" });
+  expect(joint(() => planar({ ...args, range: { pitch: [0, 5] } }, { name: "p1" }))).toMatchObject({ status: "failed", message: "range: a planar joint moves by x, y, angle, not by pitch" });
+  expect(joint(() => revolute({ ...args, angle: 30, range: { angle: [0, 20] } }, { name: "r1" }))).toMatchObject({ status: "failed", message: "angle: 30 is outside its range, 0 to 20" });
+  expect(joint(() => ball({ ...args, yaw: Number.NaN }, { name: "b1" }))).toMatchObject({ status: "failed", message: "yaw: expected a number of degrees, got NaN" });
 });

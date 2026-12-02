@@ -18,6 +18,10 @@ const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
   rigid: "Assemble",
   revolute: "Assemble",
   slider: "Assemble",
+  cylindrical: "Assemble",
+  pinSlot: "Assemble",
+  planar: "Assemble",
+  ball: "Assemble",
 };
 
 const GROUPS: readonly Group[] = ["Create", "Modify", "Insert", "Assemble"];

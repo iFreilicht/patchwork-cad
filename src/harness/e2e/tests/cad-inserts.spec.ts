@@ -257,7 +257,7 @@ test("the toolbar groups the features; Insert lists the roles, and one chosen th
   const groups: [string, string[]][] = [
     ["Create", ["Sketch", "Extrude"]],
     ["Modify", ["Fillet", "Chamfer", "Combine", "Move"]],
-    ["Assemble", ["Rigid", "Revolute", "Slider"]],
+    ["Assemble", ["Rigid", "Revolute", "Slider", "Cylindrical", "Pin-slot", "Planar", "Ball"]],
     ["Insert", ["Any document…", "Part…a CAD model", "Sketch…an SVG drawing", "Body…a STEP file", "Decal…an image", "Canvas…an image or a document", "Import…data, code or a file", "Annotation…any document"]],
   ];
   for (const [group, items] of groups) {

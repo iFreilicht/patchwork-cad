@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, onCleanup, Show, type JSX } from "soli
 import { schemas, type ParamSpec } from "@patchwork-cad/features/schema";
 import { parseExpressionAt, type Expression } from "acorn";
 import type { RefDiagnostic } from "@patchwork-cad/features/runtime";
-import type { FeatureCall } from "../../model/analyze.ts";
+import { propertyKey, type FeatureCall } from "../../model/analyze.ts";
 import { at, calleeName, keys, span, stringValue, type Step } from "../../model/nodes.ts";
 import { addToReturn, elements, ensureImports, removeElement, removeProp, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions } from "../../model/splice.ts";
 import { sketchVariable } from "./regions.ts";
@@ -10,6 +10,7 @@ import { operationEdits } from "./operation.ts";
 import type { FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
 import type { ValueTarget } from "./inserts.ts";
 import { isJoint, JOINTS, schemaOf, type Editor } from "./state.ts";
+import { JOINT_MOTIONS, JOINT_VALUES } from "@patchwork-cad/features/motion";
 
 /** Whether `text` is one expression that can replace a parameter's value, e.g. not `1,` or `1 // x`, which would break the code around it. */
 function isExpression(text: string): boolean {
@@ -93,7 +94,7 @@ interface FieldProps {
   source: string;
   disabled: boolean;
   /** Makes a parameter of argument `key` (research/17-parameters.md); says why not, if not. */
-  promote?: ((call: FeatureCall, key: string, element?: { index: number; name: string }) => string | undefined) | undefined;
+  promote?: ((call: FeatureCall, key: string, element?: { path: readonly (string | number)[]; name: string }) => string | undefined) | undefined;
 }
 
 function propNode(call: FeatureCall, key: string): Expression | undefined {
@@ -171,51 +172,83 @@ function PointField(props: FieldProps) {
   );
 }
 
-/** A range of a joint's value, `[from, to]`, each an expression; any other expression as it is. Left out, there is none (research/27). */
-function RangeField(props: FieldProps) {
+/**
+ * The ranges of a joint's values (research/27): `[from, to]` of a joint's one moving value, or one per
+ * value by name, `{ angle: [from, to], offset: [from, to] }`, each end an expression, a row per value.
+ * Left out, there is none; any other expression as it is.
+ */
+function RangeField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "range" }> }) {
   const node = () => propNode(props.entry.call, props.name);
-  const part = (i: 0 | 1) => {
+  /** The values it ranges, and whether it is by name. */
+  const values = (): readonly string[] => props.spec.values ?? (isJoint(props.entry.type) ? JOINT_MOTIONS[props.entry.type] : []);
+  const byName = () => props.spec.values !== undefined;
+  /** The range of value `v`, as code, if it is written out. */
+  const rangeOf = (v: string): Expression | undefined => {
     const n = node();
-    return n?.type === "ArrayExpression" ? textOf(props.source, n.elements[i] as Expression | undefined) : "";
+    if (!byName()) return n;
+    if (n?.type !== "ObjectExpression") return undefined;
+    const p = n.properties.find((x) => x.type === "Property" && propertyKey(x) === v);
+    return p?.type === "Property" ? (p.value as Expression) : undefined;
   };
-  const set = (i: 0 | 1, t: string) => {
-    const ends = [part(0), part(1)];
-    ends[i] = t;
-    if (ends.every((e) => e === "")) return setParam(props.editor, props.name, "", true);
-    // An end left out is the value itself, so that the range holds it.
-    const value = textOf(props.source, propNode(props.entry.call, props.entry.type === "slider" ? "offset" : "angle")) || "0";
-    return setParam(props.editor, props.name, `[${ends.map((e) => e || value).join(", ")}]`, true);
+  const part = (v: string, i: 0 | 1) => {
+    const r = rangeOf(v);
+    return r?.type === "ArrayExpression" ? textOf(props.source, r.elements[i] as Expression | undefined) : "";
+  };
+  /** Written out as the form writes it: an array, or an object of arrays. */
+  const editable = () => {
+    const n = node();
+    if (!n) return true;
+    if (!byName()) return n.type === "ArrayExpression";
+    return n.type === "ObjectExpression" && n.properties.every((p) => p.type === "Property" && values().includes(propertyKey(p) ?? "") && p.value.type === "ArrayExpression");
+  };
+  const set = (v: string, i: 0 | 1, t: string) => {
+    const ends = (w: string) => {
+      const e = [part(w, 0), part(w, 1)];
+      if (w === v) e[i] = t;
+      // An end left out is the value itself, so that the range holds it.
+      const value = textOf(props.source, propNode(props.entry.call, w)) || "0";
+      return e.every((x) => x === "") ? undefined : `[${e.map((x) => x || value).join(", ")}]`;
+    };
+    if (!byName()) return setParam(props.editor, props.name, ends(v) ?? "", true);
+    const written = values().flatMap((w) => (ends(w) ? [`${w}: ${ends(w)}`] : []));
+    return setParam(props.editor, props.name, written.length ? `{ ${written.join(", ")} }` : "", true);
   };
   return (
-    <Show
-      when={!node() || node()!.type === "ArrayExpression"}
-      fallback={<ExpressionInput label={props.spec.label} value={textOf(props.source, node())} disabled={props.disabled} allowEmpty onCommit={(t) => setParam(props.editor, props.name, t, true)} />}
-    >
-      <div class="cad-editor__grid">
-        <For each={["from", "to"] as const}>
-          {(end, i) => (
-            <label class="cad-editor__subfield">
-              <span>{end}</span>
-              <span class="cad-editor__scalar">
-                <ExpressionInput label={`${props.spec.label} ${end}`} value={part(i() as 0 | 1)} placeholder="none" allowEmpty disabled={props.disabled} onCommit={(t) => set(i() as 0 | 1, t)} />
-                {/* A limit as a parameter, as Fusion gives every limit one (research/27). */}
-                <Show when={props.promote && NUMBER.test(part(i() as 0 | 1))}>
-                  <button
-                    class="cad-editor__link"
-                    title="Make a parameter of this value, with it as the default"
-                    aria-label={`Make a parameter of ${props.spec.label} ${end}`}
-                    disabled={props.disabled}
-                    onClick={(e) => {
-                      // Not the label's input, which a click on its button would focus.
-                      e.preventDefault();
-                      props.editor.setNotice(props.promote?.(props.entry.call, props.name, { index: i(), name: `${props.entry.type === "slider" ? "offset" : "angle"}_${i() === 0 ? "min" : "max"}` }));
-                    }}
-                  >
-                    ƒ
-                  </button>
-                </Show>
-              </span>
-            </label>
+    <Show when={editable()} fallback={<ExpressionInput label={props.spec.label} value={textOf(props.source, node())} disabled={props.disabled} allowEmpty onCommit={(t) => setParam(props.editor, props.name, t, true)} />}>
+      <div class="cad-editor__ranges">
+        <For each={values()}>
+          {(v) => (
+            <div class="cad-editor__grid" data-value={v}>
+              <For each={["from", "to"] as const}>
+                {(end, i) => {
+                  const label = () => `${props.spec.label}${byName() ? ` of ${v}` : ""} ${end}`;
+                  return (
+                    <label class="cad-editor__subfield">
+                      <span>{byName() ? `${v} ${end}` : end}</span>
+                      <span class="cad-editor__scalar">
+                        <ExpressionInput label={label()} value={part(v, i() as 0 | 1)} placeholder="none" allowEmpty disabled={props.disabled} onCommit={(t) => set(v, i() as 0 | 1, t)} />
+                        {/* A limit as a parameter, as Fusion gives every limit one (research/27). */}
+                        <Show when={props.promote && NUMBER.test(part(v, i() as 0 | 1))}>
+                          <button
+                            class="cad-editor__link"
+                            title="Make a parameter of this value, with it as the default"
+                            aria-label={`Make a parameter of ${label()}`}
+                            disabled={props.disabled}
+                            onClick={(e) => {
+                              // Not the label's input, which a click on its button would focus.
+                              e.preventDefault();
+                              props.editor.setNotice(props.promote?.(props.entry.call, props.name, { path: byName() ? [v, i()] : [i()], name: `${v}_${i() === 0 ? "min" : "max"}` }));
+                            }}
+                          >
+                            ƒ
+                          </button>
+                        </Show>
+                      </span>
+                    </label>
+                  );
+                }}
+              </For>
+            </div>
           )}
         </For>
       </div>
@@ -253,13 +286,39 @@ function ConnectorField(props: FieldProps) {
   );
 }
 
-/** A joint's type (research/27): a choice that renames the call, keeping its arguments; a rigid joint has no range. */
+/**
+ * A joint's type (research/27): a choice that renames the call, keeping the arguments the other type
+ * has: values it doesn't place its part by go, and so do ranges of values it doesn't move by; a range
+ * of the one value it moves by becomes `[from, to]`, or one by name, as the type takes it.
+ */
 function JointType(props: { editor: Editor; entry: FeatureEntry; disabled: boolean }) {
   const choose = (type: string) =>
     props.editor.editOpen((call, analysis, source) => {
       const open = source.indexOf("(", call.span.start);
-      if (open < 0 || source.slice(call.span.start, open).trim() !== call.type || type === call.type) return [];
-      return [{ start: call.span.start, end: open, text: type }, ...(type === "rigid" ? removeProp(call, "range") : []), ...ensureImports(analysis, [type])];
+      if (open < 0 || source.slice(call.span.start, open).trim() !== call.type || type === call.type || !isJoint(type) || !isJoint(call.type)) return [];
+      const kept = JOINT_VALUES[type];
+      const values: readonly string[] = JOINT_VALUES[call.type];
+      // The ranges as the new type takes them, by value name; one of a single value as [from, to].
+      const range = call.props?.find((p) => p.key === "range");
+      const moving: readonly string[] = JOINT_MOTIONS[type];
+      const was: readonly string[] = JOINT_MOTIONS[call.type];
+      const node = range?.node;
+      const ranges: [string, string][] =
+        node?.type === "ArrayExpression" && was.length === 1
+          ? [[was[0]!, textOf(source, node)]]
+          : node?.type === "ObjectExpression"
+            ? node.properties.flatMap((p) => (p.type === "Property" && propertyKey(p) !== undefined ? [[propertyKey(p)!, textOf(source, p.value)] as [string, string]] : []))
+            : [];
+      const keptRanges = ranges.filter(([k]) => moving.includes(k));
+      const rangeText = !keptRanges.length ? undefined : moving.length === 1 ? keptRanges[0]![1] : `{ ${keptRanges.map(([k, t]) => `${k}: ${t}`).join(", ")} }`;
+      // The arguments written anew, in their order: none of the edits can overlap another.
+      const args = (call.props ?? []).flatMap((p) => {
+        if (values.includes(p.key) && !kept.includes(p.key)) return [];
+        if (p.key === "range") return rangeText ? [`range: ${rangeText}`] : [];
+        return [source.slice(p.span.start, p.span.end)];
+      });
+      const object = call.object ? [{ start: call.object.start, end: call.object.end, text: args.length ? `{ ${args.join(", ")} }` : "{}" }] : [];
+      return [{ start: call.span.start, end: open, text: type }, ...object, ...ensureImports(analysis, [type])];
     });
   return (
     <div class="cad-editor__field" data-param="type">
@@ -800,7 +859,7 @@ function Field(props: FieldProps): JSX.Element {
     case "connector":
       return <ConnectorField {...props} />;
     case "range":
-      return <RangeField {...props} />;
+      return <RangeField {...props} spec={spec} />;
     case "boolean":
       return <BooleanField {...props} />;
     case "profile":

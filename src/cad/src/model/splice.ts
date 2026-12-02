@@ -127,7 +127,7 @@ export function ensureImports(analysis: Analysis, names: readonly string[]): Edi
 export const usedFunctions = (code: string): string[] => [
   ...["sketch", "extrude", "fillet", "chamfer", "combine", "move", "decal", "plane", "rect", "circle", "polygon", "svg", "edge", "any", "ref"].filter((f) => new RegExp(`(^|[^.\\w$])${f}\\b`).test(code)),
   // Only as calls: `text` is also a word in strings, e.g. an import's `type: "text"`, and `step`, `body` and the joints usual variables.
-  ...(["text", "step", "body", "rigid", "revolute", "slider"] as const).filter((f) => new RegExp(`(^|[^.\\w$])${f}\\s*\\(`).test(code)),
+  ...(["text", "step", "body", "rigid", "revolute", "slider", "cylindrical", "pinSlot", "planar", "ball"] as const).filter((f) => new RegExp(`(^|[^.\\w$])${f}\\s*\\(`).test(code)),
 ];
 
 export function indentOf(source: string, offset: number): string {

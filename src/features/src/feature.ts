@@ -4,6 +4,7 @@
  */
 import { cast, type AnyShape } from "replicad";
 import { refForm, setFeaturePrinter, type Vec } from "./names.ts";
+import type { Joint, Matrix } from "./motion.ts";
 import type { Kind, Shape } from "./oc.ts";
 import { argsKey, type FeatureCache, type Outcome } from "./cache.ts";
 import { capture, Named, Ref, resolveAll, weighted } from "./refs.ts";
@@ -96,29 +97,7 @@ export function setDecals(b: Body, decals: readonly Decal[]): void {
   decalMap.set(b, Object.freeze([...new Set(decals)]));
 }
 
-/**
- * A rigid transformation as a row-major 3 × 4 matrix: the rotation's rows, each followed by the
- * translation's coordinate.
- */
-export type Matrix = readonly number[];
-
-/**
- * A joint (research/27): how it placed its part on its base, in world coordinates, so that an editor
- * can move the part by its value without building, and which value that is.
- */
-export interface Joint {
-  /** The joint feature's name. */
-  name: string;
-  kind: "rigid" | "revolute" | "slider";
-  /** The base's connector, about whose z a revolute turns and along which a slider moves, and its x, from which the angle is measured. */
-  origin: Vec;
-  axis: Vec;
-  x: Vec;
-  /** The angle in degrees for a revolute or a rigid joint, the offset for a slider. */
-  value: number;
-  range?: readonly [number, number];
-}
-
+export type { Joint, Matrix } from "./motion.ts";
 /**
  * Where a body lies (research/27): the transformation from its part's own coordinates, the joints'
  * placements composed, and the joints that placed it, from the one nearest the ground to its own.

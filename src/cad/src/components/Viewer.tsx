@@ -8,7 +8,8 @@ import { CSS3DObject, CSS3DRenderer } from "three/examples/jsm/renderers/CSS3DRe
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { getEdgeIndex, getFaceIndex, syncFaces, syncLines } from "replicad-threejs-helper";
 import type { MeshedShape, RefData, ShownJoint, ShownSketch } from "../kernel/protocol.ts";
-import { angleAbout, draggedJoint, onMotion, posed, posedJoint, settle, type Pose } from "./joints.ts";
+import { draggedJoint, dragValues, inFrame, movedPoint, posed, posedFrame, settle, toThree, type DragAnchor, type Pose } from "./joints.ts";
+import { invert, isAngle, transformPoint, type Matrix, type Vec } from "@patchwork-cad/features/motion";
 import type { CameraState, Margins, StoredCamera } from "../types.ts";
 import { cameraOf, corners, DEFAULT_MARGINS, expand, fitLens, fitted, inside, marginsOf, meet, overlaps, TAN, tanToShow, trimmed, visibleAt, type Lens, type Rect, type Shot } from "./framing.ts";
 import { contactToken } from "./presence.ts";
@@ -128,16 +129,17 @@ export interface ShownRegion {
 
 /**
  * Moving joints by dragging the bodies they placed (research/27, "What a drag does"): a drag that
- * starts on such a body moves the nearest joint above it that can move, unless Alt is held, which
- * orbits; a click still selects. Shift snaps to whole degrees or millimetres.
+ * starts on such a body moves the nearest joint above it that can move, keeping the point pressed
+ * under the pointer, unless Alt is held, which orbits; a click still selects. Shift snaps to whole
+ * degrees or millimetres; Ctrl or ⌘ turns a planar joint about its normal and rolls a ball joint.
  */
 export interface JointDrag {
   /** Whether a drag may change joint `joint`'s value, or why not, e.g. it is an expression. */
   can(joint: ShownJoint): true | string;
   /** The joint a drag at the pointer would move, and why it can't, as the pointer moves; undefined over nothing a joint moves. */
   onHover?(hover: { joint: ShownJoint; why: string | undefined } | undefined): void;
-  /** A drag of joint `joint` reached `value`, in its range; `done` when the pointer is released. */
-  onDrag(joint: ShownJoint, value: number, done: boolean): void;
+  /** A drag of joint `joint` reached `values`, those it moves its part by, in their ranges; `done` when the pointer is released. */
+  onDrag(joint: ShownJoint, values: Record<string, number>, done: boolean): void;
 }
 
 export interface ViewerProps {
@@ -598,7 +600,7 @@ export function Viewer(props: ViewerProps) {
     /** Moves each shown body, its decals and highlights where the pose puts it. */
     const applyPose = () => {
       const pose = props.pose ?? {};
-      const matrices = new Map(rendered.map((r) => [r.id, posed(r.shape.joints, pose)]));
+      const matrices = new Map(rendered.map((r) => [r.id, ((m) => m && toThree(m))(posed(r.shape.joints, pose))]));
       for (const g of [group, decalGroup, highlightGroup])
         for (const o of g.children) {
           const body = o.userData["body"] as string | undefined;
@@ -1799,13 +1801,13 @@ export function Viewer(props: ViewerProps) {
       aim(pointer);
       return raycaster.ray.clone();
     };
-    /** The joint a drag at a position would move, and the joints of the body there. */
-    const movableAt = (clientX: number, clientY: number): { joint: ShownJoint; joints: ShownJoint[] } | undefined => {
+    /** The joint a drag at a position would move, the joints of the body there, and the point of it there. */
+    const movableAt = (clientX: number, clientY: number): { joint: ShownJoint; joints: ShownJoint[]; point: Vec } | undefined => {
       if (!props.drag || props.pick || props.regions?.length || props.canvasPick) return undefined;
       const face = entityAt(clientX, clientY, "face");
       const joints = face && rendered.find((r) => r.id === face.body)?.shape.joints;
       const joint = draggedJoint(joints);
-      return joint && joints ? { joint, joints } : undefined;
+      return joint && joints && face?.point ? { joint, joints, point: face.point } : undefined;
     };
     let hoveredJoint: string | undefined;
     const hoverMovable = (m: { joint: ShownJoint } | undefined) => {
@@ -1817,24 +1819,36 @@ export function Viewer(props: ViewerProps) {
       else delete container.dataset["movable"];
       props.drag?.onHover?.(m ? { joint: m.joint, why: can === true ? undefined : can } : undefined);
     };
-    /** Degrees per CSS pixel where a revolute is seen edge-on. */
-    const EDGE_ON_DEGREES = 0.5;
     let jointDrag:
-      | { joint: ShownJoint; frame: { kind: ShownJoint["kind"]; origin: THREE.Vector3; axis: THREE.Vector3 }; pointer: number; start: { x: number; y: number }; last: { x: number; y: number }; at: THREE.Vector3 | number | undefined; from: number; moved: number; value: number; active: boolean }
+      | {
+          joint: ShownJoint;
+          /** The joint's frame where the pose put it when the drag started, in world coordinates. */
+          frame: Matrix;
+          /** Where it starts from: at the press, and again whenever the turning modifier changes. */
+          anchor: DragAnchor;
+          turn: boolean;
+          pointer: number;
+          start: { x: number; y: number };
+          from: { x: number; y: number };
+          values: Record<string, number>;
+          active: boolean;
+        }
       | undefined;
+    /** A ray as the joints' math takes it. */
+    const rayOf = (r: THREE.Ray) => ({ origin: r.origin.toArray() as unknown as Vec, dir: r.direction.toArray() as unknown as Vec });
     /** Before the orbit controls see it: a press on a body a joint moves starts a drag of the joint, unless Alt is held. */
     const onDragDown = (event: PointerEvent) => {
       if (event.button !== 0 || event.altKey || jointDrag || event.target !== canvas) return;
       const m = movableAt(event.clientX, event.clientY);
       if (!m || props.drag?.can(m.joint) !== true) return;
       const pose = props.pose ?? {};
-      const { origin, axis } = posedJoint(m.joints, m.joint, pose);
-      const frame = { kind: m.joint.kind, origin, axis };
-      const from = pose[m.joint.name] ?? m.joint.value;
+      const frame = posedFrame(m.joints, m.joint, pose);
+      const values = { ...m.joint.values, ...pose[m.joint.name] };
       controls.enabled = false;
       canvas.setPointerCapture(event.pointerId);
       const at = { x: event.clientX, y: event.clientY };
-      jointDrag = { joint: m.joint, frame, pointer: event.pointerId, start: at, last: at, at: onMotion(frame, rayAt(at.x, at.y)), from, moved: 0, value: from, active: false };
+      const point = transformPoint(invert(frame), m.point);
+      jointDrag = { joint: m.joint, frame, anchor: { kind: m.joint.kind, values, point }, turn: event.ctrlKey || event.metaKey, pointer: event.pointerId, start: at, from: at, values, active: false };
     };
     const onDragMove = (event: PointerEvent) => {
       const d = jointDrag;
@@ -1844,22 +1858,22 @@ export function Viewer(props: ViewerProps) {
         d.active = true;
         container.dataset["dragging"] = d.joint.name;
       }
-      const at = onMotion(d.frame, rayAt(event.clientX, event.clientY));
-      const [dx, dy] = [event.clientX - d.last.x, event.clientY - d.last.y];
-      let delta: number;
-      if (d.frame.kind === "revolute") delta = at instanceof THREE.Vector3 && d.at instanceof THREE.Vector3 ? angleAbout(d.frame.axis, d.at, at) : (dx - dy) * EDGE_ON_DEGREES;
-      else if (typeof at === "number" && typeof d.at === "number") delta = at - d.at;
-      else {
-        // Seen edge-on, a slider moves by the pointer's height on the screen, a pixel's size at its origin.
-        const rect = canvas.getBoundingClientRect();
-        const depth = camera.position.distanceTo(d.frame.origin);
-        delta = (-dy * (camera === orthographic ? (orthographic.top - orthographic.bottom) / orthographic.zoom : 2 * depth * Math.tan(THREE.MathUtils.degToRad(perspective.fov / 2)))) / rect.height;
+      // Ctrl or ⌘ turns a planar about its normal and rolls a ball: from where the drag is now.
+      const turn = event.ctrlKey || event.metaKey;
+      if (turn !== d.turn) {
+        d.anchor = { kind: d.anchor.kind, values: d.values, point: movedPoint(d.anchor, d.values) };
+        d.turn = turn;
+        d.from = { x: event.clientX, y: event.clientY };
       }
-      d.at = at;
-      d.last = { x: event.clientX, y: event.clientY };
-      d.moved += delta;
-      d.value = settle(d.from + d.moved, d.joint.range, event.shiftKey, d.joint.kind === "revolute");
-      props.drag?.onDrag(d.joint, d.value, false);
+      // A pixel's length at the joint, for a slider seen edge-on.
+      const rect = canvas.getBoundingClientRect();
+      const origin = new THREE.Vector3(d.frame[3], d.frame[7], d.frame[11]);
+      const pixel = (camera === orthographic ? (orthographic.top - orthographic.bottom) / orthographic.zoom : 2 * camera.position.distanceTo(origin) * Math.tan(THREE.MathUtils.degToRad(perspective.fov / 2))) / rect.height;
+      const moved = { x: event.clientX - d.from.x, y: event.clientY - d.from.y };
+      const found = dragValues(d.anchor, inFrame(d.frame, rayOf(rayAt(event.clientX, event.clientY))), turn, moved, pixel, d.values);
+      if (!found) return;
+      d.values = { ...d.values, ...Object.fromEntries(Object.entries(found).map(([k, v]) => [k, settle(v, d.joint.ranges?.[k], event.shiftKey, isAngle(k))])) };
+      props.drag?.onDrag(d.joint, d.values, false);
     };
     const onDragUp = (event: PointerEvent) => {
       const d = jointDrag;
@@ -1868,7 +1882,7 @@ export function Viewer(props: ViewerProps) {
       controls.enabled = true;
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
       delete container.dataset["dragging"];
-      if (d.active) props.drag?.onDrag(d.joint, d.value, true);
+      if (d.active) props.drag?.onDrag(d.joint, d.values, true);
     };
     container.addEventListener("pointerdown", onDragDown, true);
     canvas.addEventListener("pointermove", onDragMove);

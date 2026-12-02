@@ -9,6 +9,7 @@ import { getCursor, getCursorPosition } from "@automerge/automerge";
 import type { DocHandle } from "@automerge/automerge-repo";
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import { schemas, type FeatureType, type ParamSpec } from "@patchwork-cad/features/schema";
+import { isJointKind, JOINT_KINDS } from "@patchwork-cad/features/motion";
 import { analyze, returnedOutputs, type Analysis, type FeatureCall } from "../../model/analyze.ts";
 import { allowedRange, canMove, graph, inputOf, paramRole, relations, type Graph, type Relation } from "../../model/deps.ts";
 import {
@@ -141,8 +142,8 @@ export interface Editor {
    * of the code as it is, e.g. an import, in one change; nothing is selected (research/27, "Part").
    */
   insertStatement(make: (source: string, analysis: Analysis) => { statement: string; edits: Edit[]; shows: string[] } | undefined): void;
-  /** Sets argument `param` of feature `feature`, which has a variable, to the expression `text`, in one change; says whether it did. */
-  setArgument(feature: string, param: string, text: string): boolean;
+  /** Sets arguments of feature `feature`, which has a variable, to expressions, by name, in one change; says whether it did. */
+  setArguments(feature: string, args: Readonly<Record<string, string>>): boolean;
   deleteOpen(): void;
   /** Fills the pick target with the picked entity's reference, or with its body's variable. */
   pick(entity: Entity): Promise<void>;
@@ -288,11 +289,15 @@ const DEFAULTS: Record<ToolbarType, (d: { sketch: string; body: string }) => str
   rigid: () => `rigid({ angle: 0 })`,
   revolute: () => `revolute({ angle: 0 })`,
   slider: () => `slider({ offset: 0 })`,
+  cylindrical: () => `cylindrical({ angle: 0, offset: 0 })`,
+  pinSlot: () => `pinSlot({ angle: 0, slide: 0 })`,
+  planar: () => `planar({ x: 0, y: 0, angle: 0 })`,
+  ball: () => `ball({ pitch: 0, yaw: 0, roll: 0 })`,
 };
 
 /** The joint features (research/27). */
-export const JOINTS = ["rigid", "revolute", "slider"] as const;
-export const isJoint = (type: string): type is (typeof JOINTS)[number] => (JOINTS as readonly string[]).includes(type);
+export const JOINTS = JOINT_KINDS;
+export const isJoint = isJointKind;
 
 /** A marker's `next` when it is before the return, for when its cursor is lost. */
 const RETURN = "return";
@@ -523,13 +528,13 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     });
   };
 
-  const setArgument = (feature: string, param: string, text: string): boolean => {
+  const setArguments = (feature: string, args: Readonly<Record<string, string>>): boolean => {
     const source = doc().content;
     const { analysis: a } = tryAnalyze(source);
     if (!a) return false;
     const entry = timeline(source, a, []).entries.find((e): e is FeatureEntry => e.kind === "feature" && e.name === feature);
     if (!entry) return false;
-    const edits = setProp(entry.call, param, text);
+    const edits = Object.entries(args).flatMap(([param, text]) => setProp(entry.call, param, text));
     if (!edits.length || tryAnalyze(applyToText(source, edits)).error !== undefined) return false;
     apply(handle, edits);
     return true;
@@ -1010,7 +1015,7 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     editOpen,
     insert: (type: InsertableType) => insert(type),
     insertCall: insert,
-    setArgument,
+    setArguments,
     insertStatement,
     deleteOpen,
     pick,

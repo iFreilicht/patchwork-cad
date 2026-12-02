@@ -6,9 +6,10 @@
  */
 import type { Graph, Use } from "./deps.ts";
 import type { Timeline } from "./timeline.ts";
+import { JOINT_KINDS } from "@patchwork-cad/features/motion";
 
 /** The parameters by which a feature lies on another body without changing it: a sketch on its face, a joint's part on its base (research/27). */
-const MOUNTS: Record<string, string> = { sketch: "body", rigid: "base", revolute: "base", slider: "base" };
+const MOUNTS: Record<string, string> = { sketch: "body", ...Object.fromEntries(JOINT_KINDS.map((kind) => [kind, "base"])) };
 
 export interface Version {
   name: string;

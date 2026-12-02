@@ -1,6 +1,7 @@
 import type { Owned, PieceRewrite, RefDiagnostic } from "@patchwork-cad/features/runtime";
 import type { ReplicadMeshedEdges, ReplicadMeshedFaces } from "replicad-threejs-helper";
 import type { Imports } from "./imports.ts";
+import type { JointKind } from "@patchwork-cad/features/motion";
 
 /** Milliseconds per phase, measured inside the worker with performance.now(). */
 export interface InitTimings {
@@ -45,18 +46,19 @@ export interface MeshedShape {
   joints?: ShownJoint[] | undefined;
 }
 
-/** A joint that placed a body (`Joint` of the feature library), in world coordinates as the build placed it. */
+/** A joint that placed a body (`Joint` of the feature library's `motion.ts`), in world coordinates as the build placed it. */
 export interface ShownJoint {
   /** The joint feature's name. */
   name: string;
-  kind: "rigid" | "revolute" | "slider";
-  /** About this line a revolute turns, along it a slider moves; `x` is where its angle 0 points. */
+  kind: JointKind;
+  /** Its base's connector, the frame its values are in: about its z a revolute turns, along it a slider moves; `x` is where angle 0 points. */
   origin: [number, number, number];
   axis: [number, number, number];
   x: [number, number, number];
-  /** The angle in degrees, or a slider's offset, it was built with. */
-  value: number;
-  range?: [number, number] | undefined;
+  /** The values it was built with, by name, angles in degrees. */
+  values: Record<string, number>;
+  /** The ranges of the values it moves its part by, those it has. */
+  ranges?: Record<string, [number, number]> | undefined;
 }
 
 /**

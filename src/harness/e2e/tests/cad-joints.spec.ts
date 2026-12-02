@@ -237,6 +237,77 @@ test("a joint's angle as a parameter: dragged into its default, then into the sh
   expect(await modelSource(page)).toMatch(/export const defaultParams = \{ lid_angle: -?[\d.]+, angle_max: 90 \};/);
 });
 
+/** The plate and the block, the block mounted on the plate's top by a joint of `kind` with `args`, as `hinge`. */
+const mounted = (kind: string, args: string) => model().replace("extrude }", `extrude, ${kind} }`).replace("  return { plate, block };", `  const hinge = ${kind}({ part: block, to: block.start, base: plate, at: plate.end, ${args} });\n  return { plate, block: hinge };`);
+/** The numbers of the hinge's call, by argument. */
+const argsOf = async (page: Page) => Object.fromEntries([...(/const hinge = \w+\(\{([^\n]*)\}\);/.exec(await modelSource(page))?.[1] ?? "").matchAll(/(\w+): (-?[\d.]+)/g)].map((m) => [m[1]!, +m[2]!]));
+
+test("joints with more freedom: a planar moves in its plane and turns with Ctrl, a cylindrical turns and slides, a ball turns", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(page, mounted("planar", "x: 0, y: 0, angle: 0"), "hinge");
+  const drag = async (dx: number, dy: number, ctrl = false) => {
+    const at = await pointNear(page, "hinge", [30, 15, 11]);
+    await page.mouse.move(at.x, at.y);
+    if (ctrl) await page.keyboard.down("Control");
+    await page.mouse.down();
+    await page.mouse.move(at.x + dx, at.y + dy, { steps: 12 });
+    await page.mouse.up();
+    if (ctrl) await page.keyboard.up("Control");
+    await expect(viewer(page)).toHaveAttribute("data-pose", "", { timeout: 30_000 });
+    await page.waitForTimeout(600);
+  };
+  // A planar's drag moves it in the plane, in x and y, keeping its turn.
+  await drag(80, 40);
+  const moved = await argsOf(page);
+  expect(Math.hypot(moved["x"]!, moved["y"]!)).toBeGreaterThan(1);
+  expect(moved["angle"]).toBe(0);
+  // With Ctrl, it turns about its normal and stays where it is.
+  await drag(60, -60, true);
+  const turned = await argsOf(page);
+  expect(turned["angle"]).not.toBe(0);
+  expect([turned["x"], turned["y"]]).toEqual([moved["x"], moved["y"]]);
+
+  // A cylindrical turns about the plate's normal and slides along it.
+  await setModelSource(page, mounted("cylindrical", "angle: 0, offset: 0"), "replace");
+  await expect(timelineEntry(page, "hinge")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+  await page.waitForTimeout(600);
+  await drag(80, -60);
+  const cylinder = await argsOf(page);
+  expect(cylinder["angle"]).not.toBe(0);
+  expect(cylinder["offset"]).not.toBe(0);
+
+  // A ball turns about the point on the plate's top.
+  await setModelSource(page, mounted("ball", "pitch: 0, yaw: 0, roll: 0"), "replace");
+  await expect(timelineEntry(page, "hinge")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+  await page.waitForTimeout(600);
+  await drag(60, 40);
+  const ball = await argsOf(page);
+  expect(Math.hypot(ball["pitch"]!, ball["yaw"]!, ball["roll"]!)).toBeGreaterThan(1);
+});
+
+test("a joint's ranges by value in its dialog; a new type keeps what it takes of the arguments", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(page, mounted("planar", "x: 5, y: 0, angle: 30, range: { x: [-20, 20], angle: [0, 90] }"), "hinge");
+  await timelineEntry(page, "hinge").click();
+  await expect(dialog(page).getByLabel("Range of x from", { exact: true })).toHaveValue("-20");
+  await expect(dialog(page).getByLabel("Range of y to", { exact: true })).toHaveValue("");
+  // A range of y, the other end the value itself.
+  await dialog(page).getByLabel("Range of y to", { exact: true }).fill("15");
+  await dialog(page).getByLabel("Range of y to", { exact: true }).press("Enter");
+  await expect.poll(() => modelSource(page)).toContain("range: { x: [-20, 20], y: [0, 15], angle: [0, 90] }");
+  // A revolute turns by the angle alone: x and y go, and the angle's range is its range.
+  await dialog(page).getByLabel("Type", { exact: true }).selectOption("revolute");
+  await expect.poll(() => modelSource(page)).toContain("const hinge = revolute({ part: block, to: block.start, base: plate, at: plate.end, angle: 30, range: [0, 90] });");
+  await expect(timelineEntry(page, "hinge")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+  // A cylindrical by name again.
+  await dialog(page).getByLabel("Type", { exact: true }).selectOption("cylindrical");
+  await expect.poll(() => modelSource(page)).toContain("const hinge = cylindrical({ part: block, to: block.start, base: plate, at: plate.end, angle: 30, range: { angle: [0, 90] } });");
+});
+
 test("the viewer's drags move the part and write nothing", async ({ users }) => {
   const [a] = await users(1);
   if (!a) throw new Error("users(1) returned no user");

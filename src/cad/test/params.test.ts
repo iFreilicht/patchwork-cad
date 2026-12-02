@@ -163,18 +163,19 @@ test("code between the derived values and the features is a Custom Script, with 
   expect(timeline(prepended, analyze(prepended), []).entries[0]?.kind).toBe("script");
 });
 
-const joints = `import { body, revolute, slider, decal } from "@patchwork-cad/features";
+const joints = `import { body, revolute, slider, decal, cylindrical } from "@patchwork-cad/features";
 
-export const defaultParams = { lid: 30, travel: 5, tilt: 10 };
+export const defaultParams = { lid: 30, travel: 5, tilt: 10, spin: 0, lift: 1 };
 
-export default function main({ lid, travel, tilt }) {
+export default function main({ lid, travel, tilt, spin, lift }) {
   const half = lid / 2;
   const base = body(() => null);
   const hinge = revolute({ base, at: base.faceAt([0, 0, 0]), part: base, to: base.faceAt([0, 0, 0]), angle: lid, range: [0, 120] });
   const flap = revolute({ base, at: base.faceAt([0, 0, 0]), part: hinge, to: base.faceAt([0, 0, 0]), angle: lid, range: [-10, 90] });
   const s = slider({ base, at: base.faceAt([0, 0, 0]), part: flap, to: base.faceAt([0, 0, 0]), angle: tilt, offset: travel, range: [0, travel_max] });
   const turned = revolute({ base, at: base.faceAt([0, 0, 0]), part: s, to: base.faceAt([0, 0, 0]), angle: half });
-  return { turned };
+  const shaft = cylindrical({ base, at: base.faceAt([0, 0, 0]), part: turned, to: base.faceAt([0, 0, 0]), angle: spin, offset: lift, range: { offset: [0, 4] } });
+  return { shaft };
 }
 `;
 
@@ -188,4 +189,7 @@ test("a joint's angle is an angle, in degrees; a joint's range limits the parame
   // Two joints' ranges, both kept; a range with a parameter in it, a joint without a range, and a derived value of a limited one give none.
   expect(l.get("lid")).toEqual({ minimum: 0, maximum: 90, joints: ["hinge", "flap"] });
   expect([l.has("travel"), l.has("tilt"), l.has("half")]).toEqual([false, false, false]);
+  // A range by value name limits that value's parameter alone.
+  expect(l.get("lift")).toEqual({ minimum: 0, maximum: 4, joints: ["shaft"] });
+  expect(l.has("spin")).toBe(false);
 });

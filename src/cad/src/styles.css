@@ -610,6 +610,13 @@
   width: 100%;
 }
 
+/* A joint's ranges, a row of from and to per value it moves by. */
+.cad-editor__ranges {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-space-2xs, 4px);
+}
+
 .cad-editor__grid--segments {
   grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
