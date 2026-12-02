@@ -27,8 +27,13 @@ export interface Columns {
 
 export const y = (row: number) => LANES.top + row * LANES.row;
 
-/** A link from one row to another: forks, copies and outputs bend at their start, merges at their end. */
-export function linkPath(l: Lanes, link: Link, c: Columns): string {
+/**
+ * A link from one row to another: forks, copies and outputs bend at their start, merges and mounts
+ * at their end. A mount runs along the lane it leaves, which goes on; `along` false leaves that run
+ * out, for where the lane is drawn over it: two lines on the same pixels blend their antialiased
+ * edges, and a dashed one shows through a solid one.
+ */
+export function linkPath(l: Lanes, link: Link, c: Columns, along = true): string {
   const n = c.xs.length;
   const x = (entry: number) => (entry >= n ? c.returnX : c.xs[entry]!);
   const x1 = x(link.from.entry);
@@ -36,6 +41,7 @@ export function linkPath(l: Lanes, link: Link, c: Columns): string {
   const y1 = y(l.lanes[link.from.lane]!.row);
   const y2 = y(l.lanes[link.to.lane]!.row);
   const r = Math.max(0, Math.min(LANES.bend, (x2 - x1) / 2));
+  if (link.kind === "mount" && !along) return `M ${x2 - 2 * r} ${y1} C ${x2 - r} ${y1}, ${x2 - r} ${y2}, ${x2} ${y2}`;
   if (link.kind === "merge" || link.kind === "mount") return `M ${x1} ${y1} H ${x2 - 2 * r} C ${x2 - r} ${y1}, ${x2 - r} ${y2}, ${x2} ${y2}`;
   return `M ${x1} ${y1} C ${x1 + r} ${y1}, ${x1 + r} ${y2}, ${x1 + 2 * r} ${y2} H ${x2}`;
 }
