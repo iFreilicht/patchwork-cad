@@ -103,7 +103,7 @@ test("a revolute from the toolbar picks the part's connector, then the base's, a
   await pickNear(page, "face", [60, 20, 3], "plate");
   await expect(field("at").getByRole("button", { name: "Select face or edge" })).toBeVisible();
   // The header names the part, then what it is mounted on.
-  await expect(dialog(page).locator(".cad-editor__dialog-header .cad-editor__on")).toHaveText(["block", "on plate"]);
+  await expect(dialog(page).locator(".cad-editor__dialog-header .cad-editor__on")).toHaveText(["mounts block", "on plate"]);
   const source = await modelSource(page);
   const call = /const revolute1 = revolute\(\{ (.*) \}\);/.exec(source)?.[1]?.split(", ").sort();
   expect(call).toEqual(["angle: 0", "at: plate.side.right", "base: plate", "part: block", "to: block.end"]);

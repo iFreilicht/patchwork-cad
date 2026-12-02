@@ -196,3 +196,14 @@ test("a joint continues its part's lane; its base goes into it by a mount link a
   expect(summary(l)).toEqual(["base: base rounded [0-4] row 0 returned", "lid: lid hinge [1-4] row 1 returned"]);
   expect(l.links).toEqual([{ kind: "mount", from: { lane: 0, entry: 0 }, to: { lane: 1, entry: 2 } }]);
 });
+
+test("a sketch on a body's face gets a mount link from that body, whose lane carries on (research/27)", () => {
+  const l = lanesOf(`
+    const plate = extrude({ sketch: ${SKETCH}, distance: 5 });
+    const sketch2 = sketch({ plane: plate.end, body: plate, profile: circle({ center: [5, 5], radius: 2 }) });
+    const boss = extrude({ sketch: sketch2, distance: 3, operation: "join", target: plate });
+    return { boss };
+  `);
+  expect(summary(l)).toEqual(["boss: plate boss [0-3] row 0 returned", "sketch2: sketch2 [1-2] row 1 merged@2"]);
+  expect(l.links.filter((k) => k.kind === "mount")).toEqual([{ kind: "mount", from: { lane: 0, entry: 0 }, to: { lane: 1, entry: 1 } }]);
+});

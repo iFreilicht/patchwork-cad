@@ -821,13 +821,13 @@ function BodyName(props: { editor: Editor; entry: FeatureEntry; param: string; t
 /**
  * The body the open feature works on, where its faces or edges decide it (research/15,
  * "Availability"): "on plate". A joint names both of its bodies, the part it moves and what it
- * mounts it on, "lid on base" (research/27).
+ * mounts it on, "mounts lid on base" (research/27).
  */
 function OnBody(props: { editor: Editor; entry: FeatureEntry }) {
   const param = () => Object.entries(schemaOf(props.entry.type).params as Record<string, ParamSpec>).find(([, spec]) => spec.kind === "body" && spec.from)?.[0];
   return (
     <Show when={isJoint(props.entry.type)} fallback={<Show when={param()}>{(p) => <BodyName editor={props.editor} entry={props.entry} param={p()} prefix="on" title={(n) => `Works on ${n}`} />}</Show>}>
-      <BodyName editor={props.editor} entry={props.entry} param="part" title={(n) => `Moves ${n}`} />
+      <BodyName editor={props.editor} entry={props.entry} param="part" prefix="mounts" title={(n) => `Moves ${n}`} />
       <BodyName editor={props.editor} entry={props.entry} param="base" prefix="on" title={(n) => `Mounted on ${n}`} />
     </Show>
   );

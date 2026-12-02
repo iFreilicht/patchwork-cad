@@ -827,7 +827,7 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
       const entries = new Set([...(index === undefined ? [] : [index]), ...(pickingVersion() ? [] : crossHovered())]);
       for (const v of l.versions.values()) if (entries.has(v.entry)) out.add(l.laneOf.get(v.name)!);
       for (const link of l.links) {
-        // A joint's base too, which it mounts its part on (research/27).
+        // The body a sketch lies on or a joint mounts its part on, too (research/27).
         if ((link.kind === "merge" || link.kind === "mount") && entries.has(link.to.entry)) out.add(link.from.lane);
         if (link.kind === "output" && entries.has(link.from.entry)) out.add(link.to.lane);
       }

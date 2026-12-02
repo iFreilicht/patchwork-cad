@@ -968,7 +968,7 @@
   stroke-dasharray: 1 2;
 }
 
-/* What a joint mounts its part on (research/27): a line into the joint, not the end of that body's lane. */
+/* A body a sketch lies on or a joint mounts its part on (research/27): a line into the feature, not the end of that body's lane. */
 .cad-editor__lane[data-link="mount"] {
   stroke-dasharray: 4 2;
 }
