@@ -1,0 +1,266 @@
+/**
+ * Joints (research/27, "Prototype A"): a part placed on a base by a connector of each, its faces
+ * named through the joint, placements carried with placed bodies, ranges, and what a drag moves.
+ */
+import { drawCircle, drawRectangle, drawRoundedRectangle, makeSphere, measureVolume, type Shape3D } from "replicad";
+import { beforeAll, expect, test } from "vitest";
+import { body, Body, decal, edge, fillet, move, revolute, rigid, slider } from "../src/index.ts";
+import { beginBuild, compose, currentTrace, keyed, draggedJoint, FeatureCache, motion, pick, placementOf, decalsOf, transformPoint, type Matrix } from "../src/runtime.ts";
+import { Ref } from "../src/refs.ts";
+import { describeEdge, describeFace, type Vec } from "../src/geom.ts";
+import { oc } from "../src/oc.ts";
+import { loadOC } from "./oc.ts";
+
+beforeAll(loadOC);
+
+/** A base: a plate 60 × 40 × 6 with a knuckle along its back edge, bored along x at height 10 for a hinge pin of radius 2. */
+const baseShape = () => {
+  const plate = drawRectangle(60, 40).sketchOnPlane().extrude(6) as Shape3D;
+  const knuckle = drawCircle(5).sketchOnPlane("YZ").extrude(20).translate(-10, 20, 10) as Shape3D;
+  const bore = drawCircle(2).sketchOnPlane("YZ").extrude(80).translate(-40, 20, 10) as Shape3D;
+  return plate.fuse(knuckle).cut(bore);
+};
+/** A lid 56 × 36 × 4 with two knuckles at one edge, around a bore of radius 2 along x at (y 0, z 0). */
+const lidShape = () => {
+  const plate = drawRoundedRectangle(56, 36, 3).translate(0, -22).sketchOnPlane().extrude(4).translate(0, 0, -2) as Shape3D;
+  const k1 = drawCircle(5).sketchOnPlane("YZ").extrude(18).translate(-29, 0, 0) as Shape3D;
+  const k2 = drawCircle(5).sketchOnPlane("YZ").extrude(18).translate(11, 0, 0) as Shape3D;
+  const bore = drawCircle(2).sketchOnPlane("YZ").extrude(80).translate(-40, 0, 0) as Shape3D;
+  return plate.fuse(k1).fuse(k2).cut(bore);
+};
+/** An arm 50 long and 5 thick, with holes of radius 2 at x 0 and x 40. */
+const armShape = () => drawRoundedRectangle(50, 10, 5).translate(20, 0).cut(drawCircle(2)).cut(drawCircle(2).translate(40, 0)).sketchOnPlane().extrude(5) as Shape3D;
+
+const volume = (b: Body) => measureVolume(b.shape as Shape3D);
+const round = (v: readonly number[]) => v.map((x) => +x.toFixed(6) + 0);
+const info = (b: Body, i: number) => describeFace(b.topo.faces[i]!);
+/** The cylinders of radius 2 of a body, by face index. */
+const bores = (b: Body) => b.topo.faces.map((_, i) => i).filter((i) => info(b, i).type === "cylinder" && Math.abs(info(b, i).radius! - 2) < 1e-6);
+/** A face's reference, as a pick writes it. */
+const refTo = (b: Body, i: number) => pick(b, "face", i);
+/** Where a cylinder's axis is: its point nearest the face's centroid, and its direction. */
+const axisOf = (b: Body, i: number) => {
+  const o = oc();
+  const ad = new o.BRepAdaptor_Surface(o.TopoDS.Face(b.topo.faces[i]!), true);
+  const l = ad.Cylinder().Axis().Location();
+  const at: Vec = [l.X(), l.Y(), l.Z()];
+  const { centroid: c, dir: d } = info(b, i);
+  const t = (c[0] - at[0]) * d![0] + (c[1] - at[1]) * d![1] + (c[2] - at[2]) * d![2];
+  return { p: [at[0] + d![0] * t, at[1] + d![1] * t, at[2] + d![2] * t] as Vec, d: d! };
+};
+/** A point of a cylinder's axis, by face index. */
+const axisPoint = (b: Body, i: number) => axisOf(b, i).p;
+const centroid = (b: Body): Vec => {
+  const s = b.topo.faces.reduce<[number, number, number, number]>(
+    (acc, _, i) => {
+      const { centroid: c, area } = info(b, i);
+      return [acc[0] + c[0] * area, acc[1] + c[1] * area, acc[2] + c[2] * area, acc[3] + area];
+    },
+    [0, 0, 0, 0],
+  );
+  return [s[0] / s[3], s[1] / s[3], s[2] / s[3]];
+};
+
+const hinge = (angle: number, options: { range?: [number, number]; lenient?: boolean } = {}) => {
+  beginBuild({ lenient: options.lenient ?? false });
+  const base = body(() => baseShape(), { name: "base", variable: true });
+  const lid = body(() => lidShape(), { name: "lid", variable: true });
+  const placed = revolute({ base, at: refTo(base, bores(base)[0]!), part: lid, to: refTo(lid, bores(lid)[0]!), angle, range: options.range ?? [0, 120] }, { name: "hinge", variable: true });
+  return { base, lid, placed };
+};
+
+test("a revolute puts the part's bore on the base's, and turns it about the axis by its angle", () => {
+  const angleOf = (b: Body) => {
+    const c = centroid(b);
+    return (Math.atan2(c[2] - 10, c[1] - 20) * 180) / Math.PI;
+  };
+  const zero = angleOf(hinge(0).placed);
+  for (const angle of [0, 45, 110]) {
+    const { base, lid, placed } = hinge(angle);
+    expect(currentTrace().at(-1)).toMatchObject({ type: "revolute", name: "hinge", status: "ok", inputs: [lid], results: [placed] });
+    const a = axisOf(base, bores(base)[0]!);
+    const b = axisOf(placed, bores(placed)[0]!);
+    // The axes coincide: parallel, and the placed bore's centroid on the base's axis.
+    expect(1 - Math.abs(a.d[0] * b.d[0] + a.d[1] * b.d[1] + a.d[2] * b.d[2])).toBeLessThan(1e-9);
+    expect(b.p[1]).toBeCloseTo(20, 9);
+    expect(b.p[2]).toBeCloseTo(10, 9);
+    // The lid's centroid turns about the axis by the angle, by the right hand about the connector's z, which is ±x.
+    expect(volume(placed)).toBeCloseTo(volume(lid), 6);
+    const sign = Math.sign(placementOf(placed)!.joints[0]!.axis[0]);
+    expect(Math.abs((((angleOf(placed) - zero - sign * angle) % 360) + 540) % 360 - 180)).toBeCloseTo(0, 6);
+  }
+});
+
+test("the placed copy's faces are named through the joint; it consumes its part", () => {
+  const { base, placed } = hinge(30);
+  const bore = bores(placed)[0]!;
+  expect(String(refTo(placed, bore))).toMatch(/^hinge\.lid\.faceAt\(\[.*\]\)$/);
+  expect(currentTrace().at(-1)!.after).toEqual([base, placed]);
+  // A fillet of the placed lid, by names through the joint.
+  const lidEdge = edge(...(placed.topo.edgeFaces.find((f) => f.includes(bore))!.map((i) => refTo(placed, i)) as [Ref, Ref]));
+  const filleted = fillet({ body: placed, edges: [lidEdge], radius: 0.5 }, { name: "fillet1" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "ok" });
+  // It lies where the joint placed the lid, and moves with it.
+  expect(placementOf(filleted)).toEqual(placementOf(placed));
+});
+
+test("a value outside the range fails the joint; a lenient build goes on with the part where it was", () => {
+  expect(() => hinge(130)).toThrow("angle: 130 is outside its range, 0 to 120");
+  const { lid, placed } = hinge(130, { lenient: true });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "angle: 130 is outside its range, 0 to 120" });
+  expect(placed).toBe(lid);
+  expect(() => hinge(10, { range: [50, 20] })).toThrow("range: expected [from, to] with from ≤ to, got [50,20]");
+  // A joint without connectors yet, as the editor inserts one, says which to pick.
+  beginBuild({ lenient: true });
+  expect(revolute({ angle: 0 } as Parameters<typeof revolute>[0], { name: "revolute1" })).toMatchObject({ name: "revolute1" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "to: select a face or an edge of the part" });
+});
+
+test("a chain: the second arm turns with the first, its angle measured from it, without a solver", () => {
+  const tips: number[][] = [];
+  for (const [a1, a2] of [
+    [0, 0],
+    [90, 0],
+    [90, 90],
+  ] as const) {
+    beginBuild({ lenient: false });
+    const base = body(() => (drawRectangle(30, 30).sketchOnPlane().extrude(5) as Shape3D).cut(drawCircle(2).sketchOnPlane().extrude(5) as Shape3D), { name: "base", variable: true });
+    const arm1 = body(() => armShape(), { name: "arm1", variable: true });
+    const arm2 = body(() => armShape(), { name: "arm2", variable: true });
+    const hole = (b: Body, x: number) => refTo(b, bores(b).find((i) => Math.abs(axisPoint(b, i)[0] - x) < 1e-6)!);
+    const j1 = revolute({ base, at: refTo(base, bores(base)[0]!), part: arm1, to: hole(arm1, 0), angle: a1, flip: true }, { name: "j1", variable: true });
+    // The second joint is on the first arm's far hole, named through j1.
+    const far = bores(j1).find((i) => Math.hypot(axisPoint(j1, i)[0], axisPoint(j1, i)[1]) > 1)!;
+    expect(String(refTo(j1, far))).toMatch(/^j1\.arm1\.faceAt\(\[40, /);
+    const j2 = revolute({ base: j1, at: refTo(j1, far), part: arm2, to: hole(arm2, 0), angle: a2, flip: true }, { name: "j2", variable: true });
+    expect(placementOf(j2)!.joints.map((j) => j.name)).toEqual(["j1", "j2"]);
+    const tip = bores(j2).find((i) => Math.hypot(...axisPoint(j2, i).slice(0, 2).map((c, k) => c - axisPoint(j1, far)[k]!)) > 39)!;
+    tips.push(round(axisPoint(j2, tip).slice(0, 2)));
+  }
+  expect(tips).toEqual([
+    [80, 0],
+    [0, -80],
+    [-40, -40],
+  ]);
+});
+
+test("a slider moves the part along the connector by its offset; a rigid joint fixes it, turned and moved", () => {
+  beginBuild({ lenient: false });
+  const base = body(() => drawRectangle(60, 40).sketchOnPlane().extrude(6) as Shape3D, { name: "base", variable: true });
+  const block = body(() => drawRectangle(10, 10).sketchOnPlane().extrude(10) as Shape3D, { name: "block", variable: true });
+  const top = (b: Body) => refTo(b, b.topo.faces.findIndex((_, i) => info(b, i).type === "plane" && info(b, i).dir![2] > 0.5));
+  const bottom = (b: Body) => refTo(b, b.topo.faces.findIndex((_, i) => info(b, i).type === "plane" && info(b, i).dir![2] < -0.5));
+  // The block's bottom on the plate's top, then 15 along its normal: up.
+  const s = slider({ base, at: top(base), part: block, to: bottom(block), offset: 15, range: [0, 20] }, { name: "s", variable: true });
+  expect(round(centroid(s))).toEqual([0, 0, 6 + 15 + 5]);
+  expect(placementOf(s)!.joints[0]).toMatchObject({ kind: "slider", value: 15, range: [0, 20], axis: [0, 0, 1] });
+  // Flipped, the block stands into the plate.
+  const block2 = body(() => drawRectangle(10, 10).sketchOnPlane().extrude(10) as Shape3D, { name: "block2", variable: true });
+  const r = rigid({ base, at: top(base), part: block2, to: bottom(block2), angle: 90, flip: true }, { name: "r", variable: true });
+  expect(round(centroid(r))).toEqual([0, 0, 6 - 5]);
+  expect(placementOf(r)!.joints[0]).toMatchObject({ kind: "rigid", value: 90 });
+});
+
+test("edges are connectors too, and a face that is neither planar nor cylindrical isn't", () => {
+  beginBuild({ lenient: true });
+  const base = body(() => (drawRectangle(30, 30).sketchOnPlane().extrude(5) as Shape3D).cut(drawCircle(2).sketchOnPlane().extrude(5) as Shape3D), { name: "base", variable: true });
+  const arm = body(() => armShape(), { name: "arm", variable: true });
+  // The base's hole's top edge, a circle at z 5, and the arm's hole's bottom edge, at z 0.
+  const circleAt = (b: Body, z: number) =>
+    pick(
+      b,
+      "edge",
+      b.topo.edges.findIndex((e) => {
+        const d = describeEdge(e);
+        return d.type === "circle" && Math.abs(d.center![2] - z) < 1e-6 && Math.abs(d.center![0]) < 1e-6 && Math.abs(d.radius! - 2) < 1e-6;
+      }),
+    );
+  const j = revolute({ base, at: circleAt(base, 5), part: arm, to: circleAt(arm, 0), angle: 90 }, { name: "j", variable: true });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "ok" });
+  // The arm's hole on the base's, the arm turned across the base's x by 90°.
+  const c = centroid(j);
+  expect(round([c[0], Math.abs(c[1])])).toEqual([0, 20]);
+  expect(bores(j).some((i) => Math.hypot(axisPoint(j, i)[0], axisPoint(j, i)[1]) < 1e-6)).toBe(true);
+  const ball = body(() => makeSphere(5), { name: "ball", variable: true });
+  rigid({ base, at: refTo(base, bores(base)[0]!), part: ball, to: refTo(ball, 0) }, { name: "r", variable: true });
+  expect(currentTrace().at(-1)!.message).toBe("a connector is a planar or cylindrical face or a straight or circular edge, not a sphere face");
+});
+
+test("a joint whose base was made from its part is a loop", () => {
+  const { base, placed } = hinge(0, { lenient: true });
+  revolute({ base: placed, at: refTo(placed, bores(placed)[0]!), part: base, to: refTo(base, bores(base)[0]!) }, { name: "back", variable: true });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "part: hinge was made from base, so the joints would make a loop" });
+  revolute({ base, at: refTo(base, bores(base)[0]!), part: base, to: refTo(base, bores(base)[0]!) }, { name: "self", variable: true });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "part: base is the base" });
+});
+
+/** The transformation from build `a`'s placed body to build `b`'s: `b` after `a` inverted, by three points. */
+const samePoints = (m: Matrix, from: Body, to: Body) => {
+  const points = (b: Body) => [...bores(b).map((i) => info(b, i).centroid), centroid(b)];
+  return points(from).map((p, i) => round(transformPoint(m, p)).map((x, k) => +(x - points(to)[i]![k]!).toFixed(6) + 0));
+};
+
+test("a drag's motion moves a placed body, and the bodies on it, where a build with the new value puts them", () => {
+  const build = (a1: number, a2: number) => {
+    beginBuild({ lenient: false });
+    const base = body(() => (drawRectangle(30, 30).sketchOnPlane().extrude(5) as Shape3D).cut(drawCircle(2).sketchOnPlane().extrude(5) as Shape3D), { name: "base", variable: true });
+    const arm1 = body(() => armShape(), { name: "arm1", variable: true });
+    const arm2 = body(() => armShape(), { name: "arm2", variable: true });
+    const hole = (b: Body, x: number) => refTo(b, bores(b).find((i) => Math.abs(axisPoint(b, i)[0] - x) < 1e-6)!);
+    const j1 = revolute({ base, at: refTo(base, bores(base)[0]!), part: arm1, to: hole(arm1, 0), angle: a1, flip: true }, { name: "j1", variable: true });
+    const far = bores(j1).find((i) => Math.hypot(axisPoint(j1, i)[0], axisPoint(j1, i)[1]) > 1)!;
+    const j2 = revolute({ base: j1, at: refTo(j1, far), part: arm2, to: hole(arm2, 0), angle: a2, flip: true }, { name: "j2", variable: true });
+    const arm3 = body(() => armShape(), { name: "arm3", variable: true });
+    const tab = rigid({ base: j2, at: refTo(j2, bores(j2)[0]!), part: arm3, to: hole(arm3, 40) }, { name: "tab", variable: true });
+    return { j1, j2, tab };
+  };
+  const before = build(30, 20);
+  // Turning j1 by 25° moves both arms and the tab on them as a build at 55° places them.
+  const j1 = placementOf(before.j2)!.joints[0]!;
+  const after = build(55, 20);
+  for (const k of ["j1", "j2", "tab"] as const) expect(samePoints(motion(j1, 25), before[k], after[k]).flat().every((d) => d === 0)).toBe(true);
+  // A drag on the tab, placed rigidly, moves the joint above it.
+  expect(draggedJoint(placementOf(before.tab))?.name).toBe("j2");
+  const j2 = placementOf(before.tab)!.joints[1]!;
+  const turned = build(30, -40);
+  expect(samePoints(motion(j2, -60), before.tab, turned.tab).flat().every((d) => d === 0)).toBe(true);
+  // It leaves the first arm where it is.
+  expect(samePoints(compose(motion(j2, 0), motion(j1, 0)), before.j1, turned.j1).flat().every((d) => d === 0)).toBe(true);
+});
+
+test("a moved placed body keeps its joints, and a placed part takes its decals along", () => {
+  const { placed } = hinge(90);
+  const moved = move({ body: placed, z: 5 }, { name: "move1" });
+  expect(placementOf(moved)!.joints).toEqual(placementOf(placed)!.joints);
+  expect(placementOf(moved)!.matrix[11]).toBeCloseTo(placementOf(placed)!.matrix[11]! + 5, 9);
+
+  beginBuild({ lenient: false });
+  const base = body(() => drawRectangle(60, 40).sketchOnPlane().extrude(6) as Shape3D, { name: "base", variable: true });
+  const block = body(() => drawRectangle(10, 10).sketchOnPlane().extrude(10) as Shape3D, { name: "block", variable: true });
+  const face = (b: Body, z: number) => refTo(b, b.topo.faces.findIndex((_, i) => info(b, i).type === "plane" && Math.abs(info(b, i).dir![2] * z - 1) < 1e-9));
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>';
+  const labelled = decal({ body: block, face: face(block, 1), image: svg, width: 4 }, { name: "decal1" });
+  const s = slider({ base, at: face(base, 1), part: labelled, to: face(labelled, -1), offset: 2 }, { name: "s", variable: true });
+  expect(decalsOf(s)).toHaveLength(1);
+  expect(round(decalsOf(s)[0]!.center)).toEqual([0, 0, 6 + 2 + 10]);
+  expect(round(decalsOf(s)[0]!.normal)).toEqual([0, 0, 1]);
+});
+
+test("a joint is reused from the cache while its arguments are the same, and placed again when its angle changes", () => {
+  const cache = new FeatureCache();
+  const build = (angle: number) => {
+    beginBuild({ lenient: true, cache });
+    const base = body(keyed(() => baseShape(), "base", () => []), { name: "base", variable: true });
+    const lid = body(keyed(() => lidShape(), "lid", () => []), { name: "lid", variable: true });
+    const at = new Ref("face", [...base.topo.faceHist[bores(base)[0]!]!.values()]);
+    const to = new Ref("face", [...lid.topo.faceHist[bores(lid)[0]!]!.values()]);
+    return revolute({ base, at, part: lid, to, angle, range: [0, 120] }, { name: "hinge", variable: true });
+  };
+  const first = build(30);
+  expect(build(30)).toBe(first);
+  expect(currentTrace().at(-1)!.cached).toBe(true);
+  expect(placementOf(build(30))).toEqual(placementOf(first));
+  expect(build(60)).not.toBe(first);
+  expect(currentTrace().at(-1)).toMatchObject({ cached: false });
+  expect(placementOf(build(60))!.joints[0]!.value).toBe(60);
+});

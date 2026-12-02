@@ -1,6 +1,6 @@
 # Assemblies
 
-How a model places parts by joints, and how a user moves them: a part inserted with a revolute joint, turned by dragging it. [Scene](https://github.com/inkandswitch/patchwork-experiments/tree/scene-stage/scene) arranges and composes 3D objects, but it won't constrain their motion or shape geometry from other models, so this is the model's own; step 9 of [21](21-embedding.md#suggested-order) leaves it here. A report with two prototypes ([`experiment/`](27-assemblies/experiment/)): joints as features of the library ([Prototype A](#prototype-a-joints)), and, for later, the volume a part sweeps through a joint's range ([Prototype B](#prototype-b-swept-volumes)); and the design of [moving joints](#moving-joints).
+How a model places parts by joints, and how a user moves them: a part inserted with a revolute joint, turned by dragging it. [Scene](https://github.com/inkandswitch/patchwork-experiments/tree/scene-stage/scene) arranges and composes 3D objects, but it won't constrain their motion or shape geometry from other models, so this is the model's own; step 9 of [21](21-embedding.md#suggested-order) leaves it here. A report with two prototypes ([`experiment/`](27-assemblies/experiment/)): joints as features of the library ([Prototype A](#prototype-a-joints)), and, for later, the volume a part sweeps through a joint's range ([Prototype B](#prototype-b-swept-volumes)); and the design of [moving joints](#moving-joints). The first three steps of the [suggested order](#suggested-order) are built ([Implementation](#implementation)).
 
 ## The problem
 
@@ -132,12 +132,49 @@ Results ([`results-sweep.json`](27-assemblies/experiment/results-sweep.json), No
 
 ## Suggested order
 
-1. **Joints in the library:** `rigid`, `revolute`, `slider`, connectors from faces and edges, placements carried with placed bodies, ranges; tests as prototype A's.
-2. **Joints in the editor:** the joint dialog with its connector picks on both bodies, the value and the range; a part of another model placed by a drop, with a role in "Use as" ([21](21-embedding.md#dropping-pasting-inserting)).
-3. **Dragging:** the worker's joint tree with each placed body, meshes moved while dragging, the value written when it ends; the viewer's drags that write nothing.
+1. **Joints in the library:** `rigid`, `revolute`, `slider`, connectors from faces and edges, placements carried with placed bodies, ranges; tests as prototype A's. Done ([Implementation](#implementation)).
+2. **Joints in the editor:** the joint dialog with its connector picks on both bodies, the value and the range; a part of another model placed by a drop, with a role in "Use as" ([21](21-embedding.md#dropping-pasting-inserting)). Done ([Implementation](#implementation)).
+3. **Dragging:** the worker's joint tree with each placed body, meshes moved while dragging, the value written when it ends; the viewer's drags that write nothing. Done ([Implementation](#implementation)).
 4. **Positions as configurations:** "Make a parameter" for a joint's value, and configurations named for positions.
 5. **Joints with more freedom:** cylindrical, pin-slot, planar, ball, with drags on two or three values.
 6. **Driven joints:** an opt-in solver, OndselSolver in wasm or another.
+
+## Implementation
+
+### In the library
+
+```js
+const hinge = revolute({ base, at: base.faceAt([0, 20, 10]), part: lid, to: lid.faceAt([-20, 0, 0]), angle: 30, range: [0, 120] });
+```
+
+- **`rigid`, `revolute` and `slider`** ([`joints.ts`](../src/features/src/joints.ts)) take the same arguments: `base` and its connector `at`, `part` and its connector `to`, `angle` and `offset`, `flip`, and for a revolute or a slider `range`. As in [prototype A](#prototype-a-joints), the part's connector lies on the base's, facing it, turned by `angle` about the connector's z and moved by `offset` along it; a revolute's value is its angle, a slider's its offset, and a rigid joint fixes both. A connector is a planar or cylindrical face or a straight or circular edge; any other fails the joint ("a connector is a planar or cylindrical face or a straight or circular edge, not a sphere face").
+- **A joint consumes its part,** as a fillet consumes its body ([15](15-bodies.md#bodies-and-lineages)): the placed copy is the part's next version, its faces named through the joint (`hinge.lid.faceAt([…])`), and a joint that fails leaves the part where it is, as a failing fillet passes its body through. Its base is only read. The editor's dependencies, lanes and the result treat them so ([`deps.ts`](../src/cad/src/model/deps.ts)).
+- **A placement is carried with the body** (`Placement`, `placementOf` in [`feature.ts`](../src/features/src/feature.ts)): the transformation from the part's own coordinates and the joints that placed it, from the one nearest the ground to its own, each with its kind, its connector in world coordinates, its value and its range. A body made from a placed one keeps its first input's placement, e.g. a fillet of the placed lid, and a `move` of one moves it; a joint's part takes its decals along.
+- **A model's own bodies stay inside its `body()`:** the bodies of features a closure calls, e.g. those of a model adopted as a part, are no longer visible after it, only the adopted ones ([`feature.ts`](../src/features/src/feature.ts)), so that a view of the bodies before a joint, as picking its connectors shows, has the part once.
+- **A loop is an error at its joint:** a base made from the part, by any chain of features, fails it ("part: hinge was made from base, so the joints would make a loop"), as does a part that is its base.
+- **Tested** by [`joints.test.ts`](../src/features/test/joints.test.ts): prototype A's hinge, out-of-range angle and chain of two arms with their results, a slider, a rigid joint turned and flipped, circular edges as connectors and a sphere that isn't one, loops, a fillet of a placed part and a move of one keeping its placement, decals carried, the feature cache, and that a joint's motion moves a placed body and those on it where a build with the new value puts them, which the view's drags rely on; and [`body.test.ts`](../src/features/test/body.test.ts) (the bodies of features a closure calls aren't visible after it).
+
+### In the editor
+
+- **The toolbar** adds Rigid, Revolute and Slider; a new joint picks its part's connector first, as Fusion's first snap is on the part that moves, then the base's ([`state.ts`](../src/cad/src/components/editor/state.ts)). A connector field picks a face or an edge, whichever is under the pointer, as hovering does; picking it sets the body it is on by its variable, also one of several a `body()` declares, and a part that is new to the joint is replaced by the joint in the result, so `return { plate, block }` becomes `return { plate, block: revolute1 }`. A body without a variable can't be picked for a joint, and the view says why.
+- **The dialog** ([`FeatureDialog.tsx`](../src/cad/src/components/editor/FeatureDialog.tsx)) names both bodies in its header, as other dialogs name the body they work on ("Fillet fillet1 on plate"): the part, then what it is mounted on, "Revolute revolute1 block on plate". Its fields go in the order the joint reads and is picked, "this part, attached there, to that one, fixed there": Type, which renames the call and drops a rigid joint's range; Attached, the part's connector, and Fixed, the base's, each with Select face or edge; Angle and Offset; Range from and to, an end left empty being the value; and Flip, a checkbox. A long reference is cut off in its field.
+- **The timeline** shows a joint on its part's lane, which goes on through it, and the base's lane goes into it by a dashed line, a mount link, and goes on as well ([`lanes.ts`](../src/cad/src/model/lanes.ts)): which body moves and which one it is mounted on. Hovering the joint highlights both lanes, and hovering the base's lineage the joints it carries.
+- **Part, a role in "Use as"** for a CAD model ([`inserts.ts`](../src/cad/src/components/editor/inserts.ts), [21](21-embedding.md#dropping-pasting-inserting)): the model imported as code, pinned, and its bodies adopted with `body()` at the timeline marker by the keys it returns, which its code tells (`modelOutputs`), all of them returned, in one change and one undo step (`insertStatementAt` in [`splice.ts`](../src/cad/src/model/splice.ts)). Nothing is opened: the bodies show where the model has them, and joints from the toolbar place them. A model dropped on a face waits with Part first; dropped on itself, it is refused.
+
+```js
+import * as lidModel from "automerge:…#…";
+…
+  const { lid } = body(() => lidModel.default(lidModel.defaultParams));
+  const rigid1 = rigid({ base: plate, at: plate.end, part: lid });
+```
+
+### Dragging
+
+- **The worker** gives each meshed body the joints that placed it (`ShownJoint` in [`protocol.ts`](../src/cad/src/kernel/protocol.ts)), from its placement.
+- **The view** ([`Viewer.tsx`](../src/cad/src/components/Viewer.tsx), [`joints.ts`](../src/cad/src/components/joints.ts)) shows a pose, values of joints over those the bodies were built with: a body is moved by each changed joint above it, the one nearest the ground last, as it moves those on it, axes and all, and so are its decals and highlights. A press on a body a joint moves starts a drag of the nearest joint above it that can move, before the orbit controls see it, unless Alt is held; a click without moving selects. A revolute's angle follows where the pointer's ray meets the plane across its axis, a slider's offset the point of its axis nearest to the ray; seen edge-on, the pointer's movement counts, half a degree per pixel or a pixel's size at the joint. Values stay in the range, an angle without one within a turn, from -180° to 180°, and are rounded to hundredths; Shift snaps them to whole degrees or millimetres. The cursor is a hand over a body that can be dragged.
+- **The editor** writes the value when the drag ends ([`jointDrag.ts`](../src/cad/src/components/editor/jointDrag.ts)): a number, or an argument left out, is set in the call; a parameter's default, or its value in the shown configuration; one change and one undo step. The pose stays until the build is done. A joint whose value is any other expression, or that has no variable, isn't dragged, and the status bar says why ("Can't drag: hinge's angle is 40 + 5, which a drag can't change"), so the drag orbits. Hovering says "Drag to turn hinge", dragging "hinge: 52.5°". While the timeline is rolled back, nothing is dragged.
+- **The viewer and embeds** drag the same way and write nothing; their pose stays with the view, over later builds' values.
+- **Tested** by the editor's [`joints.test.ts`](../src/cad/test/joints.test.ts) (motions, poses of a chain, the dragged joint, values from rays, clamping, wrapping and snapping, where a drag writes a value and why it can't, a model's outputs and the roles it allows, a part's statement, its return and imports) and [`lanes.test.ts`](../src/cad/test/lanes.test.ts) (a joint on its part's lane, the base's mount link), and in Chromium, Firefox and WebKit by [`cad-joints`](../src/harness/e2e/tests/cad-joints.spec.ts) (a revolute from the toolbar picking both connectors and placing the block, the dialog's order and header, the result, the mount link, Range and Type; a drag shown at once, written when it ends, built and undone in one step; an expression not dragged, with the status bar's reason, orbiting, and a long reference not widening the dialog; the viewer's drag writing nothing; a model of two bodies dropped on a face, waiting with Part first, imported, adopted and returned with nothing opened, and a slider of its second body).
 
 ## Open
 
@@ -146,4 +183,5 @@ Results ([`results-sweep.json`](27-assemblies/experiment/results-sweep.json), No
 - Contact and interference between placed parts, as a check rather than geometry.
 - Clearances and other geometry shaped by motion, from prototype B, and projecting a body into a sketch as the simpler means.
 - Dragging on touch, where a drag on the model orbits the camera ([11](11-adopting-shapes.md#touch)).
+- While dragging: a collaborator sees the drag only once it is written, not as the dragging user's presence; features after the joint that depend on where the part lies, e.g. a cut with it as the tool, aren't marked stale until the build starts.
 - How Scene shows an assembly: the placed parts as one model's bodies, or each as a part of its own.

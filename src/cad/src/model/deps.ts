@@ -9,8 +9,8 @@ import type { Timeline } from "./timeline.ts";
 
 /**
  * How an entry uses a name:
- * - `consume`: the body a fillet, chamfer or joining/cutting extrude works on (`body:`, `target:`)
- * - `read`: the body a sketch's plane lies on (`body:` of a sketch), or that a move copies
+ * - `consume`: the body a fillet, chamfer or joining/cutting extrude works on (`body:`, `target:`), or the part a joint places
+ * - `read`: the body a sketch's plane lies on (`body:` of a sketch), that a move copies, or a joint's base (research/27)
  * - `tool`: a body a combine consumes besides its target (an element of `tools:`), which ends its chain there
  * - `return`: an identifier `main` returns
  * - `hard`: anything else, e.g. `sketch: sketch1`, `notch.side.c` or Custom Script code
@@ -48,6 +48,9 @@ const VERSION_PARAMS: Record<string, Record<string, "consume" | "read" | "tool">
   sketch: { body: "read" },
   move: { body: "read" },
   delay: { body: "consume" },
+  rigid: { base: "read", part: "consume" },
+  revolute: { base: "read", part: "consume" },
+  slider: { base: "read", part: "consume" },
 };
 
 /** How a feature uses the body or bodies in parameter `key`, if it is a version parameter. */

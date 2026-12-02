@@ -27,13 +27,15 @@ function Drawing(props: {
 }) {
   const l = () => props.lanes;
   const c = () => props.columns;
+  // A mount belongs to both lanes: hovering the base or the part shows it.
   const linkLane = (link: Link) => (link.kind === "merge" ? link.from.lane : link.to.lane);
+  const linkHovered = (link: Link) => props.hovered.has(linkLane(link)) || (link.kind === "mount" && props.hovered.has(link.from.lane));
   /** A fork, copy or output that starts a lane past the marker, which is rolled back. */
   const future = (link: Link) => link.kind !== "merge" && props.marker <= c().xs.length && link.to.entry >= props.marker;
   const isHovered = (lane: number) => props.hovered.has(lane);
   const lines = (hovered: boolean) => (
     <>
-      <For each={l().links.filter((link) => future(link) === (props.links === "future") && isHovered(linkLane(link)) === hovered)}>
+      <For each={l().links.filter((link) => future(link) === (props.links === "future") && linkHovered(link) === hovered)}>
         {(link) => <path class="cad-editor__lane" data-link={link.kind} data-hovered={hovered ? "true" : undefined} d={linkPath(l(), link, c())} />}
       </For>
       <Show when={props.links !== "future"}>

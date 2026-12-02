@@ -36,7 +36,7 @@ export function linkPath(l: Lanes, link: Link, c: Columns): string {
   const y1 = y(l.lanes[link.from.lane]!.row);
   const y2 = y(l.lanes[link.to.lane]!.row);
   const r = Math.max(0, Math.min(LANES.bend, (x2 - x1) / 2));
-  if (link.kind === "merge") return `M ${x1} ${y1} H ${x2 - 2 * r} C ${x2 - r} ${y1}, ${x2 - r} ${y2}, ${x2} ${y2}`;
+  if (link.kind === "merge" || link.kind === "mount") return `M ${x1} ${y1} H ${x2 - 2 * r} C ${x2 - r} ${y1}, ${x2 - r} ${y2}, ${x2} ${y2}`;
   return `M ${x1} ${y1} C ${x1 + r} ${y1}, ${x1 + r} ${y2}, ${x1 + 2 * r} ${y2} H ${x2}`;
 }
 

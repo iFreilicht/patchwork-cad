@@ -122,3 +122,13 @@ test("a body owns a copy of the shape it adopts, which replicad may delete, e.g.
   const moved = move({ body: block, x: 100 }, { name: "moved" });
   expect(volume(moved)).toBeCloseTo(before);
 });
+
+test("the bodies of features a closure calls, e.g. another model's, are the closure's own: only the adopted ones are visible after it", () => {
+  beginBuild({ lenient: false });
+  const outer = extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [5, 5] }) }, { name: "sketch1" }), distance: 1 }, { name: "outer" });
+  const part = () => ({ lid: extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [10, 0], to: [20, 5] }) }), distance: 2 }) });
+  const { lid } = body(part, { name: "body1", destructured: { lid: "lid" } });
+  const entry = currentTrace().find((t) => t.name === "body1")!;
+  expect(entry.before).toEqual([outer]);
+  expect(entry.after).toEqual([outer, lid]);
+});

@@ -24,6 +24,12 @@ export type ParamSpec =
   | { kind: "point"; label: string; optional?: boolean; default?: readonly [number, number] }
   /** A file's content, given by an import, e.g. an image's bytes (research/21, "Files as modules"). */
   | { kind: "file"; label: string; optional?: boolean; accepts: "image" | "step" }
+  /** A face or an edge whose frame a joint places by, its connector (research/27). */
+  | { kind: "connector"; label: string; optional?: boolean }
+  /** A range of a joint's value, `[from, to]`. */
+  | { kind: "range"; label: string; optional?: boolean }
+  /** `true` or `false`. */
+  | { kind: "boolean"; label: string; optional?: boolean; default?: boolean }
   /** Code that makes shapes, e.g. a function with replicad calls; edited as code, not in a form. */
   | { kind: "code"; label: string; optional?: boolean };
 
@@ -131,6 +137,56 @@ export const schemas = {
     hover: "faces",
     params: {
       file: { kind: "file", label: "File", accepts: "step" },
+    },
+  },
+  rigid: {
+    label: "Rigid",
+    icon: "Lock",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      // The part that is mounted first, then what it is mounted on, as a joint is picked and read: "this part, attached there, to that one, fixed there".
+      part: { kind: "body", label: "Part", from: "to" },
+      to: { kind: "connector", label: "Attached" },
+      base: { kind: "body", label: "Base", from: "at" },
+      at: { kind: "connector", label: "Fixed" },
+      angle: { kind: "number", label: "Angle", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  revolute: {
+    label: "Revolute",
+    icon: "RotateCw",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      // The part that is mounted first, then what it is mounted on, as a joint is picked and read: "this part, attached there, to that one, fixed there".
+      part: { kind: "body", label: "Part", from: "to" },
+      to: { kind: "connector", label: "Attached" },
+      base: { kind: "body", label: "Base", from: "at" },
+      at: { kind: "connector", label: "Fixed" },
+      angle: { kind: "number", label: "Angle", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      range: { kind: "range", label: "Range", optional: true },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  slider: {
+    label: "Slider",
+    icon: "MoveHorizontal",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      // The part that is mounted first, then what it is mounted on, as a joint is picked and read: "this part, attached there, to that one, fixed there".
+      part: { kind: "body", label: "Part", from: "to" },
+      to: { kind: "connector", label: "Attached" },
+      base: { kind: "body", label: "Base", from: "at" },
+      at: { kind: "connector", label: "Fixed" },
+      angle: { kind: "number", label: "Angle", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      range: { kind: "range", label: "Range", optional: true },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
     },
   },
   body: {

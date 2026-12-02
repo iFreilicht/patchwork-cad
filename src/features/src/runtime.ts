@@ -1,13 +1,15 @@
 /** What the editor needs beyond the model API: build control, the trace, picking and the feature schemas. */
-export { beginBuild, BuildStopped, decalsOf, currentTrace, stoppedAt, liveBodies, pick, entityIndex, outline, pickRegion, pathsOf, FeatureError, shapeOf } from "./feature.ts";
+export { beginBuild, BuildStopped, decalsOf, placementOf, currentTrace, stoppedAt, liveBodies, pick, entityIndex, outline, pickRegion, pathsOf, FeatureError, shapeOf } from "./feature.ts";
 export { FeatureCache, keyed } from "./cache.ts";
 export { extentOf, samplePath } from "./profile.ts";
-export type { Decal, TraceEntry, RefDiagnostic, FeatureContext, BuildOptions } from "./feature.ts";
+export type { Decal, Joint, Matrix, Placement, TraceEntry, RefDiagnostic, FeatureContext, BuildOptions } from "./feature.ts";
 export { resolve, capture } from "./refs.ts";
 export type { Resolution } from "./refs.ts";
 export type { Topo } from "./topo.ts";
 export { describe } from "./geom.ts";
 import { body, chamfer, combine, decal, delay, extrude, fillet, move, sketch, step } from "./features.ts";
+import { revolute, rigid, slider } from "./joints.ts";
+export { compose, draggedJoint, IDENTITY, invert, motion, transformDir, transformPoint } from "./joints.ts";
 import { pick as pickRef, type Body, type TraceEntry } from "./feature.ts";
 import { owningFeatures, refForm, withFeaturePrinter, type Name, type Vec } from "./names.ts";
 import { Ref, resolve } from "./refs.ts";
@@ -17,7 +19,7 @@ import { entities } from "./topo.ts";
 import { describe as describeEntity } from "./geom.ts";
 
 /** The built-in features by function name, for recognizing calls and rendering their forms. */
-export const builtins = { sketch, extrude, fillet, chamfer, combine, move, decal, step, body, delay } as const;
+export const builtins = { sketch, extrude, fillet, chamfer, combine, move, decal, step, rigid, revolute, slider, body, delay } as const;
 
 /** A shape's triangles and its edges' polylines, as replicad's `mesh` and `meshEdges` give them. */
 interface Meshes {

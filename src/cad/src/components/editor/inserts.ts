@@ -9,7 +9,7 @@
  */
 import { batch, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { AutomergeUrl, DocHandle, UrlHeads } from "@automerge/automerge-repo";
-import { analyze } from "../../model/analyze.ts";
+import { analyze, returnedOutputs } from "../../model/analyze.ts";
 import { documentId, documentStatements, importName, insertImports, valueReference, type NewImport } from "../../model/documents.ts";
 import { parameters, setDefault } from "../../model/params.ts";
 import { namesIn } from "../../model/refactor.ts";
@@ -38,13 +38,18 @@ import type { Editor, SelectionFrom } from "./state.ts";
  * own preselection rule (`preselects`) and its own fields in the dialog.
  */
 export interface Role {
-  id: "import" | "annotation" | "canvas" | "sketch" | "decal" | "body";
+  id: "import" | "annotation" | "canvas" | "sketch" | "decal" | "body" | "part";
   label: string;
   title: string;
   allows(value: unknown, path: boolean): boolean;
 }
 
+/** Whether a document is a CAD model. */
+const isModel = (value: unknown) => (value as { "@patchwork"?: { type?: unknown } } | undefined)?.["@patchwork"]?.type === "cad-model";
+
 export const ROLES: readonly Role[] = [
+  // Another model's bodies, placed on this one's by a joint (research/27).
+  { id: "part", label: "Part", title: "Add its bodies, to place them by joints", allows: (value, path) => !path && isModel(value) },
   // The curves of an SVG in a sketch, to extrude (research/21, "Sketch from a drawing").
   { id: "sketch", label: "Sketch", title: "Draw its curves in a sketch, to extrude them", allows: (value, path) => !path && isFile(value) && fileKind(value) === "svg" },
   // A STEP file's shapes as a body (research/21, "Files as modules").
@@ -77,8 +82,22 @@ export const preselects = (target: Pick<DropTarget, "kind">, value: unknown): Ro
   if (target.kind === "import") return "import";
   if (target.kind !== "face") return undefined;
   const kind = isFile(value) ? fileKind(value) : undefined;
-  return kind === "svg" ? "sketch" : kind === "image" || kind === "step" ? undefined : "annotation";
+  return kind === "svg" ? "sketch" : kind === "image" || kind === "step" || isModel(value) ? undefined : "annotation";
 };
+
+/**
+ * The keys of the bodies a model returns as an object, from its code, which `body()` adopts it by
+ * (research/27); undefined if it returns one body, or its code doesn't say.
+ */
+export function modelOutputs(source: string | undefined): string[] | undefined {
+  if (source === undefined) return undefined;
+  try {
+    const returned = returnedOutputs(analyze(source));
+    return returned?.node.type === "ObjectExpression" ? returned.outputs.map((o) => o.key) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Whether an SVG is sized in absolute units (mm, cm, in, pt, pc), which `svg()` keeps; one in pixels or without a size has no size of its own. */
 export function hasAbsoluteSize(text: string): boolean {
@@ -315,6 +334,8 @@ export function createInserts(props: {
   const dropOnFace = async (d: DroppedDocument, face: Entity, point: [number, number, number] | undefined) => {
     const doc = docOf(d.url);
     if (!doc) return;
+    // It would be a part or an annotation there, neither of which a model can be of itself.
+    if (doc === docOf(handle.url)) return editor.setNotice("A model can't place or annotate itself.");
     const [anchor, loaded] = await Promise.all([faceAnchor(face), load(d.url).catch(() => undefined)]);
     const role = withoutHeads(d.url) === doc ? preselects({ kind: "face" }, loaded?.value) : undefined;
     if (role === "annotation") return annotate(d.url, anchor, loaded?.value);
@@ -337,6 +358,39 @@ export function createInserts(props: {
       const imported = existing ? undefined : defaultImport(url, loaded.value, loaded.heads, local);
       if (!existing && imported?.type !== "bytes") return undefined;
       return { code: `step({ file: ${local} })`, edits: imported ? insertImports(source, analysis.program, [imported]) : [] };
+    });
+    editor.setNotice(undefined);
+  };
+
+  /**
+   * Adds another model's bodies to this one as parts (research/27): the model imported as code,
+   * pinned, once, and its bodies adopted with `body()` at the timeline marker by the keys it returns,
+   * which its code tells, all of them returned, in one change. Nothing is selected: the bodies show
+   * where the model has them, and joints place them.
+   */
+  const partOf = async (url: AutomergeUrl, name: string | undefined) => {
+    if (docOf(url) === docOf(handle.url)) return editor.setNotice("A model can't place itself.");
+    const loaded = await load(url).catch((error: unknown) => ({ problem: String((error as Error)?.message ?? error) }));
+    if ("problem" in loaded) return editor.setNotice(`${titleOf(url, name)} can't be read: ${loaded.problem}.`);
+    if (!isModel(loaded.value)) return editor.setNotice(`${titleOf(url, name)} isn't a CAD model.`);
+    const outputs = modelOutputs(isFile(loaded.value) ? fileText(loaded.value) : undefined);
+    editor.insertStatement((source, analysis) => {
+      const statements = documentStatements(source, analysis.program);
+      const taken = namesIn(analysis);
+      const existing = statements.find((s) => s.id === documentId(url, undefined) && s.name)?.name;
+      const local = existing ?? importName(`${baseName(url, loaded.value, name)} model`, taken);
+      const imported = existing ? undefined : defaultImport(url, loaded.value, loaded.heads, local);
+      if (!existing && (!imported || imported.type !== undefined || imported.binding.kind !== "namespace")) return undefined;
+      taken.add(local);
+      const adopt = `body(() => ${local}.default(${local}.defaultParams))`;
+      // A model that returns an object of bodies is destructured by its keys, as `body()` adopts them.
+      const names = (outputs ?? [baseName(url, loaded.value, name)]).map((key) => {
+        const n = importName(key, taken);
+        taken.add(n);
+        return { key, name: n };
+      });
+      const statement = outputs ? `const { ${names.map((n) => (n.key === n.name ? n.key : `${n.key}: ${n.name}`)).join(", ")} } = ${adopt};` : `const ${names[0]!.name} = ${adopt};`;
+      return { statement, edits: imported ? insertImports(source, analysis.program, [imported]) : [], shows: names.map((n) => n.name) };
     });
     editor.setNotice(undefined);
   };
@@ -708,6 +762,7 @@ export function createInserts(props: {
       if (role === "sketch") return sketchOf(p.url, p.name, p.face, p.point);
       if (role === "decal") return decalOf(p.url, p.name, p.face, p.point);
       if (role === "body") return bodyOf(p.url, p.name);
+      if (role === "part") return partOf(p.url, p.name);
       await importDocuments([{ url: p.url, ...(p.name ? { name: p.name } : {}) }]);
     },
     async pick(path) {

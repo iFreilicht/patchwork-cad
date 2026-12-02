@@ -9,7 +9,7 @@ import { sketchVariable } from "./regions.ts";
 import { operationEdits } from "./operation.ts";
 import type { FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
 import type { ValueTarget } from "./inserts.ts";
-import { schemaOf, type Editor } from "./state.ts";
+import { isJoint, JOINTS, schemaOf, type Editor } from "./state.ts";
 
 /** Whether `text` is one expression that can replace a parameter's value, e.g. not `1,` or `1 // x`, which would break the code around it. */
 function isExpression(text: string): boolean {
@@ -171,6 +171,88 @@ function PointField(props: FieldProps) {
   );
 }
 
+/** A range of a joint's value, `[from, to]`, each an expression; any other expression as it is. Left out, there is none (research/27). */
+function RangeField(props: FieldProps) {
+  const node = () => propNode(props.entry.call, props.name);
+  const part = (i: 0 | 1) => {
+    const n = node();
+    return n?.type === "ArrayExpression" ? textOf(props.source, n.elements[i] as Expression | undefined) : "";
+  };
+  const set = (i: 0 | 1, t: string) => {
+    const ends = [part(0), part(1)];
+    ends[i] = t;
+    if (ends.every((e) => e === "")) return setParam(props.editor, props.name, "", true);
+    // An end left out is the value itself, so that the range holds it.
+    const value = textOf(props.source, propNode(props.entry.call, props.entry.type === "slider" ? "offset" : "angle")) || "0";
+    return setParam(props.editor, props.name, `[${ends.map((e) => e || value).join(", ")}]`, true);
+  };
+  return (
+    <Show
+      when={!node() || node()!.type === "ArrayExpression"}
+      fallback={<ExpressionInput label={props.spec.label} value={textOf(props.source, node())} disabled={props.disabled} allowEmpty onCommit={(t) => setParam(props.editor, props.name, t, true)} />}
+    >
+      <div class="cad-editor__grid">
+        <For each={["from", "to"] as const}>
+          {(end, i) => (
+            <label class="cad-editor__subfield">
+              <span>{end}</span>
+              <ExpressionInput label={`${props.spec.label} ${end}`} value={part(i() as 0 | 1)} placeholder="none" allowEmpty disabled={props.disabled} onCommit={(t) => set(i() as 0 | 1, t)} />
+            </label>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+/** `true` or `false`, a checkbox; false is left out. Any other expression as it is. */
+function BooleanField(props: FieldProps) {
+  const node = () => propNode(props.entry.call, props.name);
+  const checked = () => node()?.type === "Literal" && (node() as { value?: unknown }).value === true;
+  return (
+    <Show when={!node() || (node()!.type === "Literal" && typeof (node() as { value?: unknown }).value === "boolean")} fallback={<ExpressionInput label={props.spec.label} value={textOf(props.source, node())} disabled={props.disabled} allowEmpty onCommit={(t) => setParam(props.editor, props.name, t, true)} />}>
+      <input type="checkbox" aria-label={props.spec.label} checked={checked()} disabled={props.disabled} onChange={(e) => setParam(props.editor, props.name, e.currentTarget.checked ? "true" : "", true)} />
+    </Show>
+  );
+}
+
+/** A joint's connector (research/27): a face or an edge, picked in the view. */
+function ConnectorField(props: FieldProps) {
+  const node = () => propNode(props.entry.call, props.name);
+  const diagnostic = () => props.entry.trace?.refs.find((d) => d.param === props.name);
+  return (
+    <div class="cad-editor__refs">
+      <Show when={node()} fallback={<span class="cad-editor__muted">nothing selected</span>}>
+        <ReferenceChip
+          code={textOf(props.source, node())}
+          diagnostic={diagnostic()}
+          disabled={props.disabled}
+          onSuggestion={(s) => props.editor.editOpen((call, analysis) => [...setProp(call, props.name, s), ...ensureImports(analysis, usedFunctions(s))])}
+        />
+      </Show>
+      <PickButton editor={props.editor} param={props.name} kind="connector" multi={false} disabled={props.disabled} label="Select face or edge" />
+    </div>
+  );
+}
+
+/** A joint's type (research/27): a choice that renames the call, keeping its arguments; a rigid joint has no range. */
+function JointType(props: { editor: Editor; entry: FeatureEntry; disabled: boolean }) {
+  const choose = (type: string) =>
+    props.editor.editOpen((call, analysis, source) => {
+      const open = source.indexOf("(", call.span.start);
+      if (open < 0 || source.slice(call.span.start, open).trim() !== call.type || type === call.type) return [];
+      return [{ start: call.span.start, end: open, text: type }, ...(type === "rigid" ? removeProp(call, "range") : []), ...ensureImports(analysis, [type])];
+    });
+  return (
+    <div class="cad-editor__field" data-param="type">
+      <span>Type</span>
+      <select class="cad-editor__input" aria-label="Type" disabled={props.disabled} value={props.entry.type} onChange={(e) => choose(e.currentTarget.value)}>
+        <For each={JOINTS}>{(t) => <option value={t}>{schemas[t].label}</option>}</For>
+      </select>
+    </div>
+  );
+}
+
 /** A file's content, an expression that is usually an import's name (research/21, "Files as modules"). */
 function FileField(props: FieldProps) {
   return <ExpressionInput label={props.spec.label} value={textOf(props.source, propNode(props.entry.call, props.name))} disabled={props.disabled} onCommit={(t) => setParam(props.editor, props.name, t, false)} />;
@@ -285,7 +367,7 @@ function ReferenceChip(props: { code: string; diagnostic: RefDiagnostic | undefi
   );
 }
 
-export function PickButton(props: { editor: Editor; param: string; kind: "face" | "edge" | "body" | "sketch" | "version" | "region"; multi: boolean; disabled: boolean; label?: string }) {
+export function PickButton(props: { editor: Editor; param: string; kind: "face" | "edge" | "body" | "sketch" | "version" | "region" | "connector"; multi: boolean; disabled: boolean; label?: string }) {
   const active = () => props.editor.pickTarget()?.param === props.param;
   return (
     <button
@@ -696,6 +778,12 @@ function Field(props: FieldProps): JSX.Element {
       return <PointField {...props} />;
     case "file":
       return <FileField {...props} />;
+    case "connector":
+      return <ConnectorField {...props} />;
+    case "range":
+      return <RangeField {...props} />;
+    case "boolean":
+      return <BooleanField {...props} />;
     case "profile":
       return <ProfileField {...props} />;
     case "code":
@@ -713,26 +801,34 @@ function Field(props: FieldProps): JSX.Element {
  */
 const PARAMS = Object.fromEntries(Object.entries(schemas).map(([type, schema]) => [type, (Object.entries(schema.params) as [string, ParamSpec][]).filter(([, spec]) => spec.kind !== "body" || !spec.from)]));
 
-/**
- * The body the open feature works on, where its faces or edges decide it (research/15,
- * "Availability"): shown, not edited. Hovering it hovers its lineage, as its row in the browser does.
- */
-function OnBody(props: { editor: Editor; entry: FeatureEntry }) {
-  const param = () => Object.entries(schemaOf(props.entry.type).params as Record<string, ParamSpec>).find(([, spec]) => spec.kind === "body" && spec.from)?.[0];
-  const value = () => {
-    const key = param();
-    return key ? textOf(props.editor.source(), propNode(props.entry.call, key)) : "";
-  };
-  const lane = () => props.editor.lanes()?.laneOf.get(value());
+/** A body the open feature names, shown, not edited; hovering it hovers its lineage, as its row in the browser does. */
+function BodyName(props: { editor: Editor; entry: FeatureEntry; param: string; title: (name: string) => string; prefix?: string }) {
+  const value = () => textOf(props.editor.source(), propNode(props.entry.call, props.param));
   const hover = (on: boolean) => {
-    const l = lane();
+    const l = props.editor.lanes()?.laneOf.get(value());
     props.editor.setHoveredLane(on && l !== undefined ? { lane: l, version: value() } : undefined);
   };
   return (
     <Show when={value()}>
-      <span class="cad-editor__on" data-param={param()} title={`Works on ${value()}`} onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)}>
-        on <code>{value()}</code>
+      <span class="cad-editor__on" data-param={props.param} title={props.title(value())} onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)}>
+        {props.prefix ? `${props.prefix} ` : ""}
+        <code>{value()}</code>
       </span>
+    </Show>
+  );
+}
+
+/**
+ * The body the open feature works on, where its faces or edges decide it (research/15,
+ * "Availability"): "on plate". A joint names both of its bodies, the part it moves and what it
+ * mounts it on, "lid on base" (research/27).
+ */
+function OnBody(props: { editor: Editor; entry: FeatureEntry }) {
+  const param = () => Object.entries(schemaOf(props.entry.type).params as Record<string, ParamSpec>).find(([, spec]) => spec.kind === "body" && spec.from)?.[0];
+  return (
+    <Show when={isJoint(props.entry.type)} fallback={<Show when={param()}>{(p) => <BodyName editor={props.editor} entry={props.entry} param={p()} prefix="on" title={(n) => `Works on ${n}`} />}</Show>}>
+      <BodyName editor={props.editor} entry={props.entry} param="part" title={(n) => `Moves ${n}`} />
+      <BodyName editor={props.editor} entry={props.entry} param="base" prefix="on" title={(n) => `Mounted on ${n}`} />
     </Show>
   );
 }
@@ -836,6 +932,9 @@ export function FeatureDialog(props: { editor: Editor; entry: FeatureEntry; onEd
             </div>
           </div>
         )}
+      </Show>
+      <Show when={isJoint(props.entry.type)}>
+        <JointType editor={props.editor} entry={props.entry} disabled={disabled()} />
       </Show>
       <For each={PARAMS[props.entry.type]}>
         {([name, spec]) => (

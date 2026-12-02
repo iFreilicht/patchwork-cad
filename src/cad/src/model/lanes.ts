@@ -7,6 +7,9 @@
 import type { Graph, Use } from "./deps.ts";
 import type { Timeline } from "./timeline.ts";
 
+/** Features that mount a part on a base (research/27). */
+const JOINT_TYPES = new Set(["rigid", "revolute", "slider"]);
+
 export interface Version {
   name: string;
   /** The timeline entry that declares it: its column. */
@@ -14,9 +17,13 @@ export interface Version {
   kind: "body" | "sketch";
 }
 
-/** How a lane joins another one: a fork or a copy (`move`) starts it, a merge (a tool, a sketch) or an output (the return) ends it. */
+/**
+ * How a lane joins another one: a fork or a copy (`move`) starts it, a merge (a tool, a sketch) or an
+ * output (the return) ends it; a mount goes from the body a joint mounts its part on into the joint,
+ * on the part's lane, and ends nothing (research/27).
+ */
 export interface Link {
-  kind: "fork" | "copy" | "merge" | "output";
+  kind: "fork" | "copy" | "merge" | "output" | "mount";
   /** The version it leaves from, its lane and column. */
   from: { lane: number; entry: number };
   /** The lane and column it arrives at; an output arrives at the return, column `entries.length`. */
@@ -174,6 +181,15 @@ export function lanes(tl: Timeline, g: Graph): Lanes {
         const target = firstOf(f.owner);
         if (target && laneOf.has(target.name)) links.push({ kind: "merge", from: { lane: index, entry: v.entry }, to: { lane: laneOf.get(target.name)!, entry: f.owner } });
       }
+  }
+
+  // A joint's base goes into the joint on its part's lane, which carries on there; the base's lane carries on too.
+  for (const u of g.uses) {
+    const owner = tl.entries[u.owner];
+    if (u.role !== "read" || u.key !== "base" || owner?.kind !== "feature" || !JOINT_TYPES.has(owner.type)) continue;
+    const base = versions.get(u.name);
+    const joint = firstOf(u.owner);
+    if (base && joint && laneOf.has(base.name) && laneOf.has(joint.name)) links.push({ kind: "mount", from: { lane: laneOf.get(base.name)!, entry: base.entry }, to: { lane: laneOf.get(joint.name)!, entry: u.owner } });
   }
 
   // A returned version that isn't an open head goes to the return on a lane of its own.

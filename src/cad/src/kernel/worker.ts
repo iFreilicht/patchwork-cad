@@ -5,7 +5,7 @@ import * as replicad from "replicad";
 import { createBuilder } from "replicad-evaluator/builder";
 import { createBrowserCodeEvaluator } from "replicad-evaluator/evaluate/browser";
 import * as features from "@patchwork-cad/features";
-import { beginBuild, decalsOf, stoppedAt, changedVolume, pieceRewrites, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type Decal, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { beginBuild, decalsOf, placementOf, stoppedAt, changedVolume, pieceRewrites, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type Decal, type Joint, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
 import { loadFonts, mayDrawText } from "./fonts.ts";
 import { moduleKey, type Imports } from "./imports.ts";
 import { dataNamespace, evaluate, fileNamespace, lineFromStack, type Namespace } from "./modules.ts";
@@ -13,7 +13,7 @@ import { DERIVED, KEYED, prepare, prepareImported, PrepareError, PROVIDED, type 
 import { analyze } from "../model/analyze.ts";
 import { graph } from "../model/deps.ts";
 import { timeline } from "../model/timeline.ts";
-import type { BuildParams, BuildTimings, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, RefPoints, ShownDecal, ShownSketch, SketchRegion, WorkerRequest, WorkerResponse } from "./protocol.ts";
+import type { BuildParams, BuildTimings, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, RefPoints, ShownDecal, ShownJoint, ShownSketch, SketchRegion, WorkerRequest, WorkerResponse } from "./protocol.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -332,7 +332,14 @@ function indices(body: features.Body, faces: MeshedShape["faces"], edges: Meshed
     features: owners(body),
     key: keyOf(body),
     decals: decalsOf(body).map(shownDecal),
+    joints: placementOf(body)?.joints.map(shownJoint),
   };
+}
+
+/** A joint as data for the view (research/27). */
+function shownJoint(j: Joint): ShownJoint {
+  const v = (x: readonly number[]) => [x[0]!, x[1]!, x[2]!] as [number, number, number];
+  return { name: j.name, kind: j.kind, origin: v(j.origin), axis: v(j.axis), x: v(j.x), value: j.value, ...(j.range ? { range: [j.range[0], j.range[1]] as [number, number] } : {}) };
 }
 
 /** Keys of decals' images (`ShownDecal.key`): bytes by identity, as an import's are the same while its file's version is; an SVG's text by itself. */

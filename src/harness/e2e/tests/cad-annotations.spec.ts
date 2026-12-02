@@ -291,8 +291,10 @@ test("a document the model imports, dropped in the view, can be an annotation; a
   await insert.getByRole("radio", { name: "Annotation" }).click();
   await expect.poll(() => annotationsOf(page)).toEqual([{ id: expect.any(String) as unknown as string, doc: docs["notes.txt"]! }]);
 
-  // Another model, on a face: shown in the viewer tool.
+  // Another model, on a face, waits, as it may be a part placed there (research/27); as an annotation, it is shown in the viewer tool.
   await drag(page, "Bracket", (await faceNamed(page, "extrude1.end")).at);
+  await expect(insert.getByRole("radio")).toHaveText(["Part", "Import", "Annotation"]);
+  await insert.getByRole("radio", { name: "Annotation" }).click();
   await expect.poll(() => annotationsOf(page).then((l) => l[1]?.tool)).toBe("cad-model-viewer");
   await pins(page).click();
   await expect(popover(page).locator('patchwork-view[tool-id="embed"]')).toHaveAttribute("embed-tool-id", "cad-model-viewer");
@@ -304,7 +306,7 @@ test("a document the model imports, dropped in the view, can be an annotation; a
   // This model itself: refused, with why in the status bar.
   const own = await page.evaluate((url) => document.querySelector(`.threepane-sidebar [data-doc-url="${url}"]`)?.textContent ?? "", docUrl(page));
   await drag(page, own.trim(), (await faceNamed(page, "extrude1.end")).at);
-  await expect(status(page)).toContainText("A model can't annotate itself.");
+  await expect(status(page)).toContainText("A model can't place or annotate itself.");
   expect(await annotationsOf(page)).toHaveLength(2);
 });
 

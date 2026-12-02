@@ -5,7 +5,7 @@ import { graph } from "../src/model/deps.ts";
 import { lanes, lanesAt, type Lanes } from "../src/model/lanes.ts";
 import { timeline } from "../src/model/timeline.ts";
 
-const model = (body: string) => `import { sketch, plane, rect, circle, extrude, fillet, chamfer, combine, move, body, edge } from "@patchwork-cad/features";
+const model = (body: string) => `import { sketch, plane, rect, circle, extrude, fillet, chamfer, combine, move, body, edge, revolute } from "@patchwork-cad/features";
 
 export default function main() {
 ${body
@@ -183,4 +183,16 @@ test("Custom Script code carries a version on into what it declares, or ends its
   expect(summary(l)).toEqual(["upright: sketch1 upright body fillet1 [0-7] row 0 returned", "tool: sketch2 tool [4-6] row 1 merged@6"]);
   // The code that ends a lane has no lane to link to.
   expect(l.links).toEqual([]);
+});
+
+test("a joint continues its part's lane; its base goes into it by a mount link and carries on (research/27)", () => {
+  const l = lanesOf(`
+    const base = extrude({ sketch: ${SKETCH}, distance: 5 });
+    const lid = extrude({ sketch: ${SKETCH}, distance: 2 });
+    const hinge = revolute({ part: lid, to: lid.end, base, at: base.end, angle: 30 });
+    const rounded = fillet({ body: base, edges: [], radius: 1 });
+    return { base: rounded, lid: hinge };
+  `);
+  expect(summary(l)).toEqual(["base: base rounded [0-4] row 0 returned", "lid: lid hinge [1-4] row 1 returned"]);
+  expect(l.links).toEqual([{ kind: "mount", from: { lane: 0, entry: 0 }, to: { lane: 1, entry: 2 } }]);
 });

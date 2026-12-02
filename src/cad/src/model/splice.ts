@@ -126,8 +126,8 @@ export function ensureImports(analysis: Analysis, names: readonly string[]): Edi
 /** Library functions a piece of generated code calls, so that they can be imported. */
 export const usedFunctions = (code: string): string[] => [
   ...["sketch", "extrude", "fillet", "chamfer", "combine", "move", "decal", "plane", "rect", "circle", "polygon", "svg", "edge", "any", "ref"].filter((f) => new RegExp(`(^|[^.\\w$])${f}\\b`).test(code)),
-  // Only as calls: `text` is also a word in strings, e.g. an import's `type: "text"`, and `step` a usual variable.
-  ...(["text", "step"] as const).filter((f) => new RegExp(`(^|[^.\\w$])${f}\\s*\\(`).test(code)),
+  // Only as calls: `text` is also a word in strings, e.g. an import's `type: "text"`, and `step`, `body` and the joints usual variables.
+  ...(["text", "step", "body", "rigid", "revolute", "slider"] as const).filter((f) => new RegExp(`(^|[^.\\w$])${f}\\s*\\(`).test(code)),
 ];
 
 export function indentOf(source: string, offset: number): string {
@@ -377,6 +377,27 @@ export function removeFromReturn(analysis: Analysis, name: string): Edit[] {
 export function returnEditable(analysis: Analysis): boolean {
   const last = analysis.main?.statements.at(-1);
   return returnedOutputs(analysis) !== undefined || last?.type !== "ReturnStatement";
+}
+
+/**
+ * Inserts the statement `text` before entry `position` (at `entries.length`, before the return) and
+ * adds the versions `shows` to what `main` returns, e.g. the bodies a `body()` of another model
+ * adopts (research/27).
+ */
+export function insertStatementAt(source: string, analysis: Analysis, tl: Timeline, position: number, text: string, shows: readonly string[]): Edit[] {
+  const at = insertionPoint(source, analysis, tl, position);
+  if (at === undefined || !analysis.main) return [];
+  const anchor = tl.entries[position]?.span.start ?? tl.returned?.start ?? analysis.main.statements[0]?.start;
+  const indent = anchor !== undefined ? indentOf(source, anchor) : "  ";
+  const returned = returnedOutputs(analysis);
+  const close = analysis.main.body.end - 1;
+  const shown: Edit[] = returned
+    ? setReturned(returned, shows.reduce<Out[]>((outs, name) => withName(outs, name), returned.outputs))
+    : shows.length && analysis.main.statements.at(-1)?.type !== "ReturnStatement"
+      ? [{ start: close, end: close, text: `${indent}return ${printReturn(shows.map((name) => ({ key: undefined, name })))};\n` }]
+      : [];
+  // The return's edit first: where both are at the closing brace, the statement goes before it.
+  return [...ensureImports(analysis, usedFunctions(text)), ...shown, { start: at, end: at, text: `${indent}${text}\n` }];
 }
 
 /** Where code goes that is inserted before entry `position`: the start of its line, or of the return's line at the end. */

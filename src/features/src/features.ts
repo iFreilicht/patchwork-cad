@@ -11,7 +11,7 @@ import { key, piece, type Name } from "./names.ts";
 import { boolean, copyShape, listToArray, oc, progress, ShapeIndex, subShapes, type Shape } from "./oc.ts";
 import type { Ref } from "./refs.ts";
 import { copyOf, propagate, withTopology, type Hist, type History } from "./topo.ts";
-import { Body, decalsOf, defineFeature, FeatureError, markReusable, setDecals, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
+import { Body, decalsOf, defineFeature, FeatureError, markReusable, placementOf, setDecals, setPlacement, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
 import { joinRegions, type RegionRef } from "./profile.ts";
 import { schemas } from "./schema.ts";
 
@@ -71,7 +71,7 @@ const isFrame = (x: unknown): x is Frame => typeof x === "object" && x !== null 
  * Checks that parameter `param` is a body of this library. A replicad shape is the likely mistake:
  * it has no history to name its faces by, and `body()` adopts it (research/11).
  */
-function expectBody(value: unknown, param: string): asserts value is Body {
+export function expectBody(value: unknown, param: string): asserts value is Body {
   if (value instanceof Body) return;
   if (value instanceof ReplicadShape) throw new FeatureError(`${param}: a replicad shape, not a feature body; wrap it with body(…)`);
   throw new FeatureError(`${param}: expected a body, got ${value === undefined ? "nothing" : typeof value}`);
@@ -323,8 +323,10 @@ export const move = markReusable(defineFeature<{ body: Body; x?: number; y?: num
     const mk = new o.BRepBuilderAPI_Transform(body.topo.shape, t, true, false);
     if (!mk.IsDone()) throw new FeatureError("the move failed");
     const made = new Body(ctx.name, copyOf(propagate(mk as unknown as History, [body.topo], [], mk.Shape(), ctx.name), ctx.name));
-    // The copy's decals move with it.
+    // The copy's decals move with it, and a placed body's copy lies where it was moved (research/27).
     setDecals(made, decalsOf(body).map((d) => ({ ...d, center: add(d.center, [x, y, z]) })));
+    const placement = placementOf(body);
+    if (placement) setPlacement(made, { ...placement, matrix: placement.matrix.map((v, i) => (i === 3 ? v + x : i === 7 ? v + y : i === 11 ? v + z : v)) });
     return made;
   },
 }));

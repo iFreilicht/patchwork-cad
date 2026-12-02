@@ -41,6 +41,22 @@ export interface MeshedShape {
   key: string | undefined;
   /** The images on its faces (research/21, "Decal"). */
   decals?: ShownDecal[] | undefined;
+  /** The joints that placed it, from the one nearest the ground to its own (research/27), which a drag moves it by. */
+  joints?: ShownJoint[] | undefined;
+}
+
+/** A joint that placed a body (`Joint` of the feature library), in world coordinates as the build placed it. */
+export interface ShownJoint {
+  /** The joint feature's name. */
+  name: string;
+  kind: "rigid" | "revolute" | "slider";
+  /** About this line a revolute turns, along it a slider moves; `x` is where its angle 0 points. */
+  origin: [number, number, number];
+  axis: [number, number, number];
+  x: [number, number, number];
+  /** The angle in degrees, or a slider's offset, it was built with. */
+  value: number;
+  range?: [number, number] | undefined;
 }
 
 /**
