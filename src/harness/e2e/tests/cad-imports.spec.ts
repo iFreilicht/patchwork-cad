@@ -4,7 +4,7 @@
  * and not the other, and errors point at the model's lines.
  */
 import type { Page } from "@playwright/test";
-import { CAD_MODULES, createModel, editorView, setModelSource, timelineEntry } from "../cad.ts";
+import { CAD_MODULES, createModel, editorView, reloadStored, setModelSource, timelineEntry } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
 import { bootToFrame } from "../ui.ts";
 
@@ -89,6 +89,26 @@ test("a model imports another model as a JS file: calls its main, or adopts its 
   // It follows the model it imports.
   await page.evaluate(async (url) => (await (window as unknown as { repo: Repo }).repo.find(url)).change((d) => (d["content"] = String(d["content"]).replace("width: 60", "width: 70"))), part);
   await expect.poll(() => extentX(page)).toBeCloseTo(170);
+});
+
+test("an imported model that uses replicad at its top level builds in a new worker, e.g. after a reload", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await bootToFrame(page);
+  await createModel(page);
+  await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
+  // Its import of replicad reads the global the worker provides it as, when its module is evaluated.
+  const rounded = `import { drawRoundedRectangle } from "replicad";\nimport { body } from "@patchwork-cad/features";\nexport default function main() {\n  return { plate: body(() => drawRoundedRectangle(30, 10, 2).sketchOnPlane().extrude(5)) };\n}\n`;
+  const part = (await page.evaluate(`(${(repoOf: () => Repo, content: string) => repoOf().create({ "@patchwork": { type: "cad-model" }, title: "Rounded", content, mimeType: "application/javascript", cad: {} }).url})(${repoOf}, ${JSON.stringify(rounded)})`)) as string;
+  const model = `import { body } from "@patchwork-cad/features";\nimport * as part from "${part}";\nexport default function main() {\n  const { plate } = body(() => part.default());\n  return { plate };\n}\n`;
+  await setModelSource(page, model, "replace");
+  await expect(timelineEntry(page, "plate")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+  // A new worker evaluates the imported model before its first build has started the kernel.
+  await reloadStored(page);
+  await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
+  await expect(timelineEntry(page, "plate")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+  await expect(page.locator(".cad-model__status").first()).not.toContainText("kernel error");
 });
 
 test("a model uses a file's text and bytes, and JS and JSON files uploaded as bytes", async ({ users }) => {
