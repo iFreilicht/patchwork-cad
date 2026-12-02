@@ -21,7 +21,7 @@ export interface DocumentInfo {
 }
 
 /** A file's icon by what it is: the `file` datatype has one icon for all. */
-const FILE_ICONS = { js: "FileCode", json: "Braces", svg: "Image", image: "Image", other: "FileText" } as const;
+const FILE_ICONS = { js: "FileCode", json: "Braces", svg: "Image", image: "Image", step: "Box", other: "FileText" } as const;
 
 /** The title a document gives itself without its datatype: `title`, a file's `name` and extension. */
 function ownTitle(value: unknown): string | undefined {

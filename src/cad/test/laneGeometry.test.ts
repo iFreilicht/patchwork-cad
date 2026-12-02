@@ -4,7 +4,7 @@ import { analyze } from "../src/model/analyze.ts";
 import { graph } from "../src/model/deps.ts";
 import { lanes } from "../src/model/lanes.ts";
 import { timeline } from "../src/model/timeline.ts";
-import { laneTargetAt, y, type Columns } from "../src/components/editor/laneGeometry.ts";
+import { LANES, laneTargetAt, linkPath, y, type Columns } from "../src/components/editor/laneGeometry.ts";
 
 const SKETCH = `sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [20, 10] }) })`;
 const source = `import { sketch, plane, rect, extrude, fillet } from "@patchwork-cad/features";
@@ -44,4 +44,13 @@ test("the nearest row wins, and nothing is where no lane is", () => {
   expect(laneTargetAt(l, c, 450, y(0) + 4)).toEqual({ kind: "lane", lane: 2, version: "plate" });
   expect(laneTargetAt(l, c, 50, y(2))).toBeUndefined();
   expect(laneTargetAt(l, c, 600, y(0))).toBeUndefined();
+});
+
+test("a mount runs along the lane it leaves only where it is drawn over that lane; else it is the bend alone", () => {
+  const mount = { lanes: [{ row: 0 }, { row: 1 }], links: [] } as unknown as typeof l;
+  const link = { kind: "mount", from: { lane: 0, entry: 1 }, to: { lane: 1, entry: 3 } } as const;
+  const start = 300 - 2 * LANES.bend;
+  expect(linkPath(mount, link, c)).toMatch(new RegExp(`^M 100 ${y(0)} H ${start} C `));
+  // Two lines on the same pixels blend their antialiased edges: the dashes would show through the lane.
+  expect(linkPath(mount, link, c, false)).toBe(`M ${start} ${y(0)} C ${300 - LANES.bend} ${y(0)}, ${300 - LANES.bend} ${y(1)}, 300 ${y(1)}`);
 });

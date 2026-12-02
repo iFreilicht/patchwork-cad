@@ -7,12 +7,15 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { CSS3DObject, CSS3DRenderer } from "three/examples/jsm/renderers/CSS3DRenderer.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { getEdgeIndex, getFaceIndex, syncFaces, syncLines } from "replicad-threejs-helper";
-import type { MeshedShape, RefData, ShownSketch } from "../kernel/protocol.ts";
+import type { MeshedShape, RefData, ShownJoint, ShownSketch } from "../kernel/protocol.ts";
+import { draggedJoint, dragValues, inFrame, movedPoint, posed, posedFrame, settle, toThree, type DragAnchor, type Pose } from "./joints.ts";
+import { invert, isAngle, transformPoint, type Matrix, type Vec } from "@patchwork-cad/features/motion";
 import type { CameraState, Margins, StoredCamera } from "../types.ts";
 import { cameraOf, corners, DEFAULT_MARGINS, expand, fitLens, fitted, inside, marginsOf, meet, overlaps, TAN, tanToShow, trimmed, visibleAt, type Lens, type Rect, type Shot } from "./framing.ts";
 import { contactToken } from "./presence.ts";
 import { regionDirection, ViewCube, type Region } from "./ViewCube.ts";
 import { iconElement } from "./icons.tsx";
+import { createDecalImages, decalGeometry } from "./decals.ts";
 import { DOCUMENT_FRAME, DOCUMENT_PX, measureFramesAsLaidOut, presetCamera, scaleCamera, storedCamera } from "./documentCanvases.ts";
 import type { DocumentCamera } from "../types.ts";
 
@@ -124,10 +127,25 @@ export interface ShownRegion {
   chosen: boolean;
 }
 
+/**
+ * Moving joints by dragging the bodies they placed (research/27, "What a drag does"): a drag that
+ * starts on such a body moves the nearest joint above it that can move, keeping the point pressed
+ * under the pointer, unless Alt is held, which orbits; a click still selects. Shift snaps to whole
+ * degrees or millimetres; Ctrl or ⌘ turns a planar joint about its normal and rolls a ball joint.
+ */
+export interface JointDrag {
+  /** Whether a drag may change joint `joint`'s value, or why not, e.g. it is an expression. */
+  can(joint: ShownJoint): true | string;
+  /** The joint a drag at the pointer would move, and why it can't, as the pointer moves; undefined over nothing a joint moves. */
+  onHover?(hover: { joint: ShownJoint; why: string | undefined } | undefined): void;
+  /** A drag of joint `joint` reached `values`, those it moves its part by, in their ranges; `done` when the pointer is released. */
+  onDrag(joint: ShownJoint, values: Record<string, number>, done: boolean): void;
+}
+
 export interface ViewerProps {
   shapes: MeshedShape[] | undefined;
-  /** Which entities hover and click pick; nothing is pickable without it, and hover takes edges, else faces. */
-  pick?: EntityKind | undefined;
+  /** Which entities hover and click pick, `any` an edge, else a face; nothing is pickable without it, and hover takes edges, else faces. */
+  pick?: EntityKind | "any" | undefined;
   onPick?: (entity: Entity) => void;
   /** Whether the hovered face or edge is highlighted; not while whole bodies are picked, which the caller highlights. */
   hoverHighlight?: boolean;
@@ -195,6 +213,10 @@ export interface ViewerProps {
    */
   editing?: { id: string; url: string; tool?: string | undefined; camera?: DocumentCamera | undefined } | undefined;
   onEditCamera?: (id: string, camera: DocumentCamera) => void;
+  /** Dragging placed bodies moves their joints (research/27); without it, a drag orbits anywhere. */
+  drag?: JointDrag | undefined;
+  /** Values of joints to show the bodies they placed at, over those they were built with. */
+  pose?: Pose | undefined;
 }
 
 export interface FaceRefs {
@@ -566,8 +588,35 @@ export function Viewer(props: ViewerProps) {
     };
     const regionGroup = new THREE.Group();
     regionGroup.renderOrder = 1;
-    scene.add(group, canvasGroup, sketchGroup, regionGroup, overlayGroup, highlightGroup, peerGroup);
+    // Decals (research/21, "Decal"): part of the model, drawn on its faces.
+    const decalGroup = new THREE.Group();
+    scene.add(group, decalGroup, canvasGroup, sketchGroup, regionGroup, overlayGroup, highlightGroup, peerGroup);
+
     let rendered: Rendered[] = [];
+
+    // ---------- posed joints (research/27) ----------
+
+    const identity = new THREE.Matrix4();
+    /** Moves each shown body, its decals and highlights where the pose puts it. */
+    const applyPose = () => {
+      const pose = props.pose ?? {};
+      const matrices = new Map(rendered.map((r) => [r.id, ((m) => m && toThree(m))(posed(r.shape.joints, pose))]));
+      for (const g of [group, decalGroup, highlightGroup])
+        for (const o of g.children) {
+          const body = o.userData["body"] as string | undefined;
+          const m = (body !== undefined ? matrices.get(body) : undefined) ?? identity;
+          if (o.matrixAutoUpdate || !o.matrix.equals(m)) {
+            o.matrixAutoUpdate = false;
+            o.matrix.copy(m);
+            o.updateMatrixWorld(true);
+          }
+        }
+      container.dataset["pose"] = [...matrices].flatMap(([id, m]) => (m ? [id] : [])).join(" ");
+    };
+    createEffect(() => {
+      void props.pose;
+      untrack(applyPose);
+    });
 
     const cube = new ViewCube({
       face: themeColor(container, "--cad-model-panel"),
@@ -1098,7 +1147,9 @@ export function Viewer(props: ViewerProps) {
           wide = wideSegments(geometry, edgeMaterial);
           group.add(wide);
         }
-        return { shape, id: shape.body ?? `#${i}`, mesh, lines, wide };
+        const id = shape.body ?? `#${i}`;
+        for (const o of [mesh, lines, wide]) if (o) o.userData["body"] = id;
+        return { shape, id, mesh, lines, wide };
       });
       container.dataset["vertices"] = String(vertices);
       container.dataset["shapes"] = shapes.map((s) => `${s.name}:${s.faces.vertices.length / 3}`).join(" ");
@@ -1112,6 +1163,7 @@ export function Viewer(props: ViewerProps) {
       refit();
       setRenders((n) => n + 1);
       shapesVersion++;
+      applyPose();
     });
 
     /** Whether a rendered shape can be picked now. */
@@ -1127,6 +1179,53 @@ export function Viewer(props: ViewerProps) {
       container.dataset["faded"] = rendered.filter((r) => !pickableShape(r)).map((r) => r.id).join(" ");
     });
 
+    // ---------- decals (research/21, "Decal") ----------
+
+    const [decalsLoaded, setDecalsLoaded] = createSignal(0);
+    const decalImages = createDecalImages(() => setDecalsLoaded((n) => n + 1));
+    const decalTextures = new Map<HTMLCanvasElement, THREE.Texture>();
+    createEffect(() => {
+      renders();
+      decalsLoaded();
+      for (const child of decalGroup.children) if (child instanceof THREE.Mesh) (child.geometry.dispose(), (child.material as THREE.Material).dispose());
+      decalGroup.clear();
+      const keys = new Set(rendered.flatMap((r) => (r.shape.decals ?? []).map((d) => d.key)));
+      decalImages.keep(keys);
+      const used = new Set<HTMLCanvasElement>();
+      const shown: string[] = [];
+      for (const r of rendered)
+        for (const d of r.shape.decals ?? []) {
+          const state = decalImages.get(d);
+          if (state.status !== "ready") {
+            shown.push(`${d.name}:${state.status}`);
+            continue;
+          }
+          const { positions, uvs } = decalGeometry(r.shape, d);
+          shown.push(`${d.name}:${positions.length / 9}`);
+          if (!positions.length) continue;
+          let texture = decalTextures.get(state.image);
+          if (!texture) {
+            texture = new THREE.CanvasTexture(state.image);
+            texture.colorSpace = THREE.SRGBColorSpace;
+            texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+            decalTextures.set(state.image, texture);
+          }
+          used.add(state.image);
+          const geometry = new THREE.BufferGeometry();
+          geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+          geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+          geometry.computeVertexNormals();
+          // Lit as the faces are, in front of them, which their polygon offset pushes back; faded with its body.
+          const faded = !pickableShape(r);
+          const material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.45, metalness: 0.15, transparent: true, opacity: faded ? 0.25 : 1, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+          decalGroup.add(Object.assign(new THREE.Mesh(geometry, material), { userData: { decal: d.name, body: r.id } }));
+        }
+      for (const [image, texture] of decalTextures) if (!used.has(image)) (texture.dispose(), decalTextures.delete(image));
+      applyPose();
+      // Each decal with how many triangles it is drawn with, or its image's state, for tests.
+      container.dataset["decals"] = shown.join(" ");
+    });
+
     // A running build's stale shapes (research/23, "The view"): those it isn't done with, which may still change.
     createEffect(() => {
       renders();
@@ -1140,10 +1239,13 @@ export function Viewer(props: ViewerProps) {
 
     /** The highlighted entities by style, for tests. */
     let highlighted: { style: HighlightStyle; entity: Entity }[] = [];
+    /** Tags each highlight with its body once all are made, so that a pose moves it with it. */
+    let tagLater: (() => void)[] = [];
     createEffect(() => {
       renders();
       dispose([...highlightGroup.children]);
       highlightGroup.clear();
+      tagLater = [];
       const own = (entity: Entity | undefined, style: HighlightStyle): Highlight[] => (entity ? [{ body: entity.body, kind: entity.kind, indices: [entity.index], style }] : []);
       const all = [...(props.highlight ?? []), ...own(selected(), "accent"), ...(props.hoverHighlight === false ? [] : own(hovered(), "hover"))];
       /** The selected edge is hovered: it gets the ring, and the hover no line of its own. */
@@ -1152,6 +1254,8 @@ export function Viewer(props: ViewerProps) {
       const hoveredSelectedFace = selected()?.kind === "face" && same(selected(), hovered());
       highlighted = all.flatMap((h) => h.indices.map((index) => ({ style: h.style, entity: { body: h.body, kind: h.kind, index } })));
       for (const h of all) {
+        const first = highlightGroup.children.length;
+        tagLater.push(() => highlightGroup.children.slice(first).forEach((o) => (o.userData["body"] = h.shape ? undefined : h.body)));
         const r = h.shape ? undefined : rendered.find((x) => x.id === h.body);
         const shape = h.shape ?? r?.shape;
         if (!shape) continue;
@@ -1187,6 +1291,8 @@ export function Viewer(props: ViewerProps) {
           geometry.dispose();
         } else geometry.dispose();
       }
+      for (const tag of tagLater) tag();
+      applyPose();
     });
 
     /** A polyline as the segments of a wide line. */
@@ -1673,7 +1779,7 @@ export function Viewer(props: ViewerProps) {
     };
     /** What hovering at a position shows: the pick kind's entity, or else an edge if one is there, else a face. */
     const hoverAt = (clientX: number, clientY: number): Entity | undefined =>
-      props.pick ? entityAt(clientX, clientY, props.pick) : (entityAt(clientX, clientY, "edge") ?? entityAt(clientX, clientY, "face"));
+      props.pick && props.pick !== "any" ? entityAt(clientX, clientY, props.pick) : (entityAt(clientX, clientY, "edge") ?? entityAt(clientX, clientY, "face"));
     /** Whether an entity is of a feature-library body, which can be picked and named. */
     const isBody = (entity: Entity | undefined): entity is Entity => !!entity && rendered.some((r) => r.shape.body === entity.body);
 
@@ -1685,6 +1791,109 @@ export function Viewer(props: ViewerProps) {
       const hit = raycaster.intersectObjects(rendered.map((r) => r.mesh), false)[0];
       return hit ? (hit.point.toArray().map((x) => Math.round(x * 1000) / 1000) as [number, number, number]) : undefined;
     };
+
+    // ---------- moving joints (research/27, "What a drag does") ----------
+
+    /** The ray from the eye through a position on the canvas. */
+    const rayAt = (clientX: number, clientY: number) => {
+      const rect = canvas.getBoundingClientRect();
+      pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+      aim(pointer);
+      return raycaster.ray.clone();
+    };
+    /** The joint a drag at a position would move, the joints of the body there, and the point of it there. */
+    const movableAt = (clientX: number, clientY: number): { joint: ShownJoint; joints: ShownJoint[]; point: Vec } | undefined => {
+      if (!props.drag || props.pick || props.regions?.length || props.canvasPick) return undefined;
+      const face = entityAt(clientX, clientY, "face");
+      const joints = face && rendered.find((r) => r.id === face.body)?.shape.joints;
+      const joint = draggedJoint(joints);
+      return joint && joints && face?.point ? { joint, joints, point: face.point } : undefined;
+    };
+    let hoveredJoint: string | undefined;
+    const hoverMovable = (m: { joint: ShownJoint } | undefined) => {
+      const can = m && props.drag ? props.drag.can(m.joint) : undefined;
+      const key = m ? `${m.joint.name}:${can === true ? "" : can}` : undefined;
+      if (key === hoveredJoint) return;
+      hoveredJoint = key;
+      if (can === true) container.dataset["movable"] = m!.joint.name;
+      else delete container.dataset["movable"];
+      props.drag?.onHover?.(m ? { joint: m.joint, why: can === true ? undefined : can } : undefined);
+    };
+    let jointDrag:
+      | {
+          joint: ShownJoint;
+          /** The joint's frame where the pose put it when the drag started, in world coordinates. */
+          frame: Matrix;
+          /** Where it starts from: at the press, and again whenever the turning modifier changes. */
+          anchor: DragAnchor;
+          turn: boolean;
+          pointer: number;
+          start: { x: number; y: number };
+          from: { x: number; y: number };
+          values: Record<string, number>;
+          active: boolean;
+        }
+      | undefined;
+    /** A ray as the joints' math takes it. */
+    const rayOf = (r: THREE.Ray) => ({ origin: r.origin.toArray() as unknown as Vec, dir: r.direction.toArray() as unknown as Vec });
+    /** Before the orbit controls see it: a press on a body a joint moves starts a drag of the joint, unless Alt is held. */
+    const onDragDown = (event: PointerEvent) => {
+      if (event.button !== 0 || event.altKey || jointDrag || event.target !== canvas) return;
+      const m = movableAt(event.clientX, event.clientY);
+      if (!m || props.drag?.can(m.joint) !== true) return;
+      const pose = props.pose ?? {};
+      const frame = posedFrame(m.joints, m.joint, pose);
+      const values = { ...m.joint.values, ...pose[m.joint.name] };
+      controls.enabled = false;
+      canvas.setPointerCapture(event.pointerId);
+      const at = { x: event.clientX, y: event.clientY };
+      const point = transformPoint(invert(frame), m.point);
+      jointDrag = { joint: m.joint, frame, anchor: { kind: m.joint.kind, values, point }, turn: event.ctrlKey || event.metaKey, pointer: event.pointerId, start: at, from: at, values, active: false };
+    };
+    const onDragMove = (event: PointerEvent) => {
+      const d = jointDrag;
+      if (!d || d.pointer !== event.pointerId) return;
+      if (!d.active && Math.hypot(event.clientX - d.start.x, event.clientY - d.start.y) <= 4) return;
+      if (!d.active) {
+        d.active = true;
+        container.dataset["dragging"] = d.joint.name;
+      }
+      // Ctrl or ⌘ turns a planar about its normal and rolls a ball: from where the drag is now.
+      const turn = event.ctrlKey || event.metaKey;
+      if (turn !== d.turn) {
+        d.anchor = { kind: d.anchor.kind, values: d.values, point: movedPoint(d.anchor, d.values) };
+        d.turn = turn;
+        d.from = { x: event.clientX, y: event.clientY };
+      }
+      // A pixel's length at the joint, for a slider seen edge-on.
+      const rect = canvas.getBoundingClientRect();
+      const origin = new THREE.Vector3(d.frame[3], d.frame[7], d.frame[11]);
+      const pixel = (camera === orthographic ? (orthographic.top - orthographic.bottom) / orthographic.zoom : 2 * camera.position.distanceTo(origin) * Math.tan(THREE.MathUtils.degToRad(perspective.fov / 2))) / rect.height;
+      const moved = { x: event.clientX - d.from.x, y: event.clientY - d.from.y };
+      const found = dragValues(d.anchor, inFrame(d.frame, rayOf(rayAt(event.clientX, event.clientY))), turn, moved, pixel, d.values);
+      if (!found) return;
+      d.values = { ...d.values, ...Object.fromEntries(Object.entries(found).map(([k, v]) => [k, settle(v, d.joint.ranges?.[k], event.shiftKey, isAngle(k))])) };
+      props.drag?.onDrag(d.joint, d.values, false);
+    };
+    const onDragUp = (event: PointerEvent) => {
+      const d = jointDrag;
+      if (!d || d.pointer !== event.pointerId) return;
+      jointDrag = undefined;
+      controls.enabled = true;
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      delete container.dataset["dragging"];
+      if (d.active) props.drag?.onDrag(d.joint, d.values, true);
+    };
+    container.addEventListener("pointerdown", onDragDown, true);
+    canvas.addEventListener("pointermove", onDragMove);
+    canvas.addEventListener("pointerup", onDragUp);
+    canvas.addEventListener("pointercancel", onDragUp);
+    onCleanup(() => {
+      container.removeEventListener("pointerdown", onDragDown, true);
+      canvas.removeEventListener("pointermove", onDragMove);
+      canvas.removeEventListener("pointerup", onDragUp);
+      canvas.removeEventListener("pointercancel", onDragUp);
+    });
 
     let down: { x: number; y: number } | undefined;
     const onPointerMove = (event: PointerEvent) => {
@@ -1705,6 +1914,7 @@ export function Viewer(props: ViewerProps) {
       const entity = hoverAt(event.clientX, event.clientY);
       if (!same(entity, hovered())) setHovered(entity);
       if (props.onPointer) props.onPointer(pointAt(event.clientX, event.clientY));
+      hoverMovable(event.altKey ? undefined : movableAt(event.clientX, event.clientY));
     };
     const onPointerDown = (event: PointerEvent) => (down = { x: event.clientX, y: event.clientY });
     const onPointerUp = (event: PointerEvent) => {
@@ -1729,7 +1939,7 @@ export function Viewer(props: ViewerProps) {
         props.onContextMenu(isBody(entity) ? entity : undefined, { x: event.clientX, y: event.clientY });
       }
       if (props.pick) {
-        const entity = entityAt(event.clientX, event.clientY, props.pick);
+        const entity = hoverAt(event.clientX, event.clientY);
         if (isBody(entity)) props.onPick?.(entity);
       } else if (props.onSelect) {
         const entity = hoverAt(event.clientX, event.clientY);
@@ -1738,6 +1948,7 @@ export function Viewer(props: ViewerProps) {
     };
     const onPointerLeave = () => {
       setHovered(undefined);
+      hoverMovable(undefined);
       setHoveredRegion(undefined);
       if (props.canvasPick) props.onCanvasHover?.(props.canvasPick, undefined);
       props.onPointer?.(undefined);

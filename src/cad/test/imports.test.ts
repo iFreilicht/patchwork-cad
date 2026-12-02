@@ -108,6 +108,11 @@ test("what a file is: its MIME type, else its extension, and its content as text
   expect(fileKind({ content: "", mimeType: "text/plain", extension: ".JSON" })).toBe("json");
   expect(fileKind({ content: "", extension: "png" })).toBe("image");
   expect(fileKind({ content: "", mimeType: "application/octet-stream", extension: "stl" })).toBe("other");
+  // STEP, by its MIME types or extensions, which the browser knows none of; imported as bytes first, a body's role (research/21, "Files as modules").
+  expect(fileKind({ content: "", mimeType: "model/step" })).toBe("step");
+  expect(fileKind({ content: "", mimeType: "application/octet-stream", extension: "STP" })).toBe("step");
+  expect(fileKind({ content: "", extension: "step" })).toBe("step");
+  expect(importKinds({ "@patchwork": { type: "file" }, content: new TextEncoder().encode("ISO-10303-21;"), mimeType: "model/step" })).toEqual(["bytes", "text"]);
 
   const utf8 = new TextEncoder().encode("Grüße");
   expect(fileText({ content: "a" })).toBe("a");

@@ -7,6 +7,8 @@ export interface MenuItem {
   danger?: boolean;
   /** Asks again before running, e.g. to delete. */
   confirm?: string;
+  /** Shown beside the label, muted, e.g. what kind of document an insert takes. */
+  detail?: string;
 }
 
 /**
@@ -74,6 +76,7 @@ export function Menu(props: { items: MenuItem[]; label: string; at: { x: number;
             }}
           >
             {item.confirm && confirming() === item.label ? item.confirm : item.label}
+            {item.detail ? <span class="cad-editor__menu-detail">{item.detail}</span> : null}
           </button>
         )}
       </For>

@@ -5,6 +5,7 @@
  */
 import type { AnyNode, AssignmentProperty, Expression, ObjectExpression, ObjectPattern, Pattern, Property, Statement } from "acorn";
 import { schemas, type ParamSpec } from "@patchwork-cad/features/schema";
+import { isJointKind, JOINT_MOTIONS } from "@patchwork-cad/features/motion";
 import { derivedStatements, propertyKey, type Analysis, type Span } from "./analyze.ts";
 import { usesIn } from "./deps.ts";
 import { clashes, declarable, renameProperty } from "./refactor.ts";
@@ -342,8 +343,8 @@ export function removeDerived(source: string, analysis: Analysis, p: Parameters,
   return { edits: [{ ...lines(source, d.statement), text: "" }] };
 }
 
-/** A parameter's quantity, as far as its uses tell: a length if it goes into a length, a profile or a plane, a number into a number. */
-export type Quantity = "length" | "number";
+/** A parameter's quantity, as far as its uses tell: a length if it goes into a length, a profile or a plane, an angle into an angle, a number into a number. */
+export type Quantity = "length" | "angle" | "number";
 
 /**
  * Infers each parameter's and derived parameter's quantity from the feature arguments it is used in
@@ -368,7 +369,7 @@ export function quantities(analysis: Analysis, p: Parameters): Map<string, Quant
     for (const prop of call.props ?? []) {
       const kind = specs[prop.key]?.kind;
       if (kind === "length" || kind === "profile" || kind === "plane") note(prop.node, "length");
-      else if (kind === "number") note(prop.node, "number");
+      else if (kind === "angle" || kind === "number") note(prop.node, kind);
     }
   }
   // Backwards through the derived parameters: one's quantity is that of what it is computed from.
@@ -384,5 +385,56 @@ export function quantities(analysis: Analysis, p: Parameters): Map<string, Quant
   return out;
 }
 
-/** The unit a quantity has in every model: lengths are millimetres (research/17, "Kinds, units, ranges"). */
-export const unitOf = (q: Quantity | undefined): string | undefined => (q === "length" ? "mm" : undefined);
+/** The range a parameter's uses keep it in: the range of a joint whose value it is (research/27), and which joints those are. */
+export interface Limit {
+  minimum: number;
+  maximum: number;
+  /** The joints whose ranges they are. */
+  joints: string[];
+}
+
+/** A number literal, `-` one too. */
+function numberOf(node: AnyNode | null | undefined): number | undefined {
+  if (node?.type === "Literal" && typeof node.value === "number") return node.value;
+  if (node?.type === "UnaryExpression" && node.operator === "-") {
+    const v = numberOf(node.argument);
+    return v === undefined ? undefined : -v;
+  }
+  return undefined;
+}
+
+/** Each value a joint's range limits, and the range: `[from, to]` of a joint's one value, or one by value name. */
+function jointRanges(call: Analysis["calls"][number]): [string, AnyNode][] {
+  const moving: readonly string[] = isJointKind(call.type) ? JOINT_MOTIONS[call.type] : [];
+  const range = call.props?.find((x) => x.key === "range")?.node;
+  if (range?.type === "ArrayExpression") return moving.length === 1 ? [[moving[0]!, range]] : [];
+  if (range?.type !== "ObjectExpression") return [];
+  return range.properties.flatMap((p) => {
+    const key = p.type === "Property" ? propertyKey(p) : undefined;
+    return key !== undefined && moving.includes(key) && p.type === "Property" ? [[key, p.value as AnyNode] as [string, AnyNode]] : [];
+  });
+}
+
+/**
+ * Infers the limits of each parameter and derived parameter that is a joint's value from the joint's
+ * range, where both are written out, `angle: lid_angle, range: [0, 120]` (research/27); several
+ * joints keep it in all of their ranges. As quantities, they are never written into the code.
+ */
+export function limits(analysis: Analysis, p: Parameters): Map<string, Limit> {
+  const names = new Set([...p.params.map((x) => x.local), ...p.derived.map((d) => d.name)]);
+  const out = new Map<string, Limit>();
+  for (const call of analysis.calls)
+    for (const [key, range] of jointRanges(call)) {
+      const value = call.props?.find((x) => x.key === key)?.node;
+      if (value?.type !== "Identifier" || !names.has(value.name) || range.type !== "ArrayExpression" || range.elements.length !== 2) continue;
+      const [minimum, maximum] = range.elements.map((e) => numberOf(e as AnyNode | null));
+      if (minimum === undefined || maximum === undefined) continue;
+      const joint = call.variable ?? call.type;
+      const known = out.get(value.name);
+      out.set(value.name, known ? { minimum: Math.max(known.minimum, minimum), maximum: Math.min(known.maximum, maximum), joints: [...known.joints, joint] } : { minimum, maximum, joints: [joint] });
+    }
+  return out;
+}
+
+/** The unit a quantity has in every model: lengths are millimetres, angles degrees (research/17, "Kinds, units, ranges"). */
+export const unitOf = (q: Quantity | undefined): string | undefined => (q === "length" ? "mm" : q === "angle" ? "°" : undefined);

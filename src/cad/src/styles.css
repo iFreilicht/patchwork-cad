@@ -450,6 +450,9 @@
 
 .cad-editor__toolbar {
   grid-area: toolbar;
+  /* Its menus open over the view, and over the dialogs in it. */
+  position: relative;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   gap: var(--studio-space-2xs, 4px);
@@ -531,8 +534,12 @@
   margin-left: auto;
 }
 
-/* The body a fillet, chamfer or sketch works on, which its picks decide. */
+/* The body a fillet, chamfer or sketch works on, which its picks decide; a joint's part and base. Cut off rather than widening the dialog. */
 .cad-editor__on {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--cad-model-muted);
 }
 
@@ -603,6 +610,13 @@
   width: 100%;
 }
 
+/* A joint's ranges, a row of from and to per value it moves by. */
+.cad-editor__ranges {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-space-2xs, 4px);
+}
+
 .cad-editor__grid--segments {
   grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
@@ -615,11 +629,38 @@
   color: var(--cad-model-muted);
 }
 
+/* A text's text spans both columns; checkboxes sit in a row, each beside its label. */
+.cad-editor__subfield--wide {
+  grid-column: 1 / -1;
+}
+
+.cad-editor__subfield--wide textarea {
+  resize: vertical;
+  font: inherit;
+}
+
+.cad-editor__checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-space-xs, 8px);
+  min-height: 24px;
+  color: var(--cad-model-fg);
+}
+
+.cad-editor__checks label {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-space-2xs, 4px);
+}
+
 .cad-editor__chip,
 .cad-editor__version {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* Its padding and border within its field's width, so that a long reference is cut off there, not past it. */
+  box-sizing: border-box;
   max-width: 100%;
   padding: 1px 4px;
   border: 1px solid var(--cad-model-border);
@@ -935,6 +976,11 @@
 
 .cad-editor__lane[data-link="output"] {
   stroke-dasharray: 1 2;
+}
+
+/* A body a sketch lies on or a joint mounts its part on (research/27): a line into the feature, not the end of that body's lane. */
+.cad-editor__lane[data-link="mount"] {
+  stroke-dasharray: 4 2;
 }
 
 .cad-editor__lane-dot {
@@ -1359,6 +1405,17 @@
   background: none;
   color: var(--cad-model-fg);
   cursor: pointer;
+}
+
+/* What an item is about, e.g. the documents an insert takes, on the right as a column of its own. */
+.cad-editor__menu-item:has(.cad-editor__menu-detail) {
+  display: flex;
+  justify-content: space-between;
+  gap: 1.5em;
+}
+
+.cad-editor__menu-detail {
+  color: var(--cad-model-muted);
 }
 
 .cad-editor__menu-item:hover,
@@ -2045,4 +2102,12 @@
   max-width: none;
   opacity: 0.35;
   pointer-events: none;
+}
+
+/* A body a joint moves is dragged to move the joint (research/27). */
+.cad-model__viewer[data-movable] > canvas {
+  cursor: grab;
+}
+.cad-model__viewer[data-dragging] > canvas {
+  cursor: grabbing;
 }

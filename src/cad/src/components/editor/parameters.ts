@@ -2,9 +2,10 @@ import { createMemo, type Accessor } from "solid-js";
 import { splice } from "@automerge/automerge";
 import type { DocHandle } from "@automerge/automerge-repo";
 import type { BuildParams } from "../../kernel/protocol.ts";
-import { analyze, type Analysis, type FeatureCall } from "../../model/analyze.ts";
+import { analyze, propertyKey, type Analysis, type FeatureCall } from "../../model/analyze.ts";
+import type { AnyNode } from "acorn";
 import { renameParamInConfigurations } from "../../model/configurations.ts";
-import { addDerived, addParam, nameProblem, parameters, quantities, removeDerived, removeParam, renameDerived, renameParam, setDefault, setDerived, type ParamEdit, type Parameters, type Quantity } from "../../model/params.ts";
+import { addDerived, addParam, limits, nameProblem, parameters, quantities, type Limit, removeDerived, removeParam, renameDerived, renameParam, setDefault, setDerived, type ParamEdit, type Parameters, type Quantity } from "../../model/params.ts";
 import { applyToText, freshName, setProp } from "../../model/splice.ts";
 import type { CadModelDoc, Configuration, LinkedValue, ParamValue } from "../../types.ts";
 import type { Configurations } from "../configurations.ts";
@@ -19,6 +20,8 @@ export interface ParamsController {
   /** The parameters as the code has them, while it parses. */
   info: Accessor<Parameters | undefined>;
   quantities: Accessor<Map<string, Quantity>>;
+  /** The ranges the parameters' uses keep them in, by local name: joints' ranges (research/27). */
+  limits: Accessor<Map<string, Limit>>;
   configurations: Configurations;
   /** The configuration this user shows the model with. */
   selected: Accessor<Configuration | undefined>;
@@ -41,8 +44,11 @@ export interface ParamsController {
   addDerived(): { name: string } | { error: string };
   renameDerived(from: string, to: string): Promise<string | undefined>;
   removeDerived(name: string): string | undefined;
-  /** Makes a parameter of argument `key` of `call`, with its value as the default; says why not, if not. */
-  promote(call: FeatureCall, key: string): string | undefined;
+  /**
+   * Makes a parameter of argument `key` of `call`, or of its element `element` of an array, e.g. an
+   * end of a joint's range, named `name` or else after the key, with its value as the default; says why not, if not.
+   */
+  promote(call: FeatureCall, key: string, element?: { path: readonly (string | number)[]; name: string }): string | undefined;
 }
 
 /** The parameters of `source`, or nothing while it doesn't parse. */
@@ -96,6 +102,10 @@ export function createParams(handle: DocHandle<CadModelDoc>, source: Accessor<st
   return {
     info,
     quantities: qs,
+    limits: createMemo(() => {
+      const c = current();
+      return c ? limits(c.analysis, c.p) : new Map<string, Limit>();
+    }),
     configurations,
     selected,
     shown,
@@ -141,17 +151,26 @@ export function createParams(handle: DocHandle<CadModelDoc>, source: Accessor<st
     },
     renameDerived: async (from, to) => edit((_, a, p) => renameDerived(a, p, from, to)),
     removeDerived: (name) => edit((text, a, p) => removeDerived(text, a, p, name)),
-    promote(open, key) {
+    promote(open, key, element) {
       return edit((text, a, p) => {
         // The call in the code as it is now.
         const call = a.calls.find((c) => c.span.start === open.span.start && c.type === open.type);
         const prop = call?.props?.find((x) => x.key === key);
         if (!call) return { error: "the feature has changed" };
         if (!prop) return { error: `${key} has no value` };
-        const name = free(p, a, text, key);
-        const added = addParam(text, a, p, name, text.slice(prop.value.start, prop.value.end));
+        // Down its path: an array's element by index, an object's property by key.
+        const node = element
+          ? element.path.reduce<AnyNode | null | undefined>((n, step) => {
+              if (typeof step === "number") return n?.type === "ArrayExpression" ? n.elements[step] : undefined;
+              const p = n?.type === "ObjectExpression" ? n.properties.find((x): boolean => x.type === "Property" && propertyKey(x) === step) : undefined;
+              return p?.type === "Property" ? p.value : undefined;
+            }, prop.node)
+          : prop.value;
+        if (!node) return { error: `${key} has no such value` };
+        const name = free(p, a, text, element?.name ?? key);
+        const added = addParam(text, a, p, name, text.slice(node.start, node.end));
         if ("error" in added) return added;
-        return { edits: [...setProp(call, key, name), ...added.edits] };
+        return { edits: [...(element ? [{ start: node.start, end: node.end, text: name }] : setProp(call, key, name)), ...added.edits] };
       });
     },
   };

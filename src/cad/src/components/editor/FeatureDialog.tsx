@@ -2,14 +2,15 @@ import { createEffect, createSignal, For, onCleanup, Show, type JSX } from "soli
 import { schemas, type ParamSpec } from "@patchwork-cad/features/schema";
 import { parseExpressionAt, type Expression } from "acorn";
 import type { RefDiagnostic } from "@patchwork-cad/features/runtime";
-import type { FeatureCall } from "../../model/analyze.ts";
+import { propertyKey, type FeatureCall } from "../../model/analyze.ts";
 import { at, calleeName, keys, span, stringValue, type Step } from "../../model/nodes.ts";
 import { addToReturn, elements, ensureImports, removeElement, removeProp, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions } from "../../model/splice.ts";
 import { sketchVariable } from "./regions.ts";
 import { operationEdits } from "./operation.ts";
 import type { FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
 import type { ValueTarget } from "./inserts.ts";
-import { schemaOf, type Editor } from "./state.ts";
+import { isJoint, JOINTS, schemaOf, type Editor } from "./state.ts";
+import { JOINT_MOTIONS, JOINT_VALUES } from "@patchwork-cad/features/motion";
 
 /** Whether `text` is one expression that can replace a parameter's value, e.g. not `1,` or `1 // x`, which would break the code around it. */
 function isExpression(text: string): boolean {
@@ -93,7 +94,7 @@ interface FieldProps {
   source: string;
   disabled: boolean;
   /** Makes a parameter of argument `key` (research/17-parameters.md); says why not, if not. */
-  promote?: ((call: FeatureCall, key: string) => string | undefined) | undefined;
+  promote?: ((call: FeatureCall, key: string, element?: { path: readonly (string | number)[]; name: string }) => string | undefined) | undefined;
 }
 
 function propNode(call: FeatureCall, key: string): Expression | undefined {
@@ -125,7 +126,7 @@ const NUMBER = /^-?(\d+\.?\d*|\.\d+)$/;
 /** A number argument; a document dropped on it gives it a value (research/21, "Dropping, pasting, inserting"). */
 function ScalarField(props: FieldProps) {
   const value = () => textOf(props.source, propNode(props.entry.call, props.name));
-  const def = props.spec.kind === "length" || props.spec.kind === "number" ? props.spec.default : undefined;
+  const def = props.spec.kind === "length" || props.spec.kind === "angle" || props.spec.kind === "number" ? props.spec.default : undefined;
   const target = (): ValueTarget => ({ kind: "argument", feature: props.entry.name, param: props.name, label: props.spec.label });
   return (
     <div class="cad-editor__scalar" data-drop="value" data-drop-value={JSON.stringify(target())}>
@@ -137,6 +138,201 @@ function ScalarField(props: FieldProps) {
       </Show>
     </div>
   );
+}
+
+/** A point of a plane, `[x, y]`, each an expression; any other expression, e.g. a variable, as it is. Left out, the spec's default. */
+function PointField(props: FieldProps) {
+  const node = () => propNode(props.entry.call, props.name);
+  const optional = () => props.spec.optional ?? false;
+  const part = (i: 0 | 1) => {
+    const n = node();
+    return n?.type === "ArrayExpression" ? textOf(props.source, n.elements[i] as Expression | undefined) : "";
+  };
+  const set = (i: 0 | 1, t: string) => {
+    const xy = [part(0) || "0", part(1) || "0"];
+    xy[i] = t || "0";
+    return setParam(props.editor, props.name, optional() && xy.every((v) => v === "0") ? "" : `[${xy.join(", ")}]`, optional());
+  };
+  return (
+    <Show
+      when={!node() || node()!.type === "ArrayExpression"}
+      fallback={<ExpressionInput label={props.spec.label} value={textOf(props.source, node())} disabled={props.disabled} allowEmpty={optional()} onCommit={(t) => setParam(props.editor, props.name, t, optional())} />}
+    >
+      <div class="cad-editor__grid">
+        <For each={["x", "y"] as const}>
+          {(axis, i) => (
+            <label class="cad-editor__subfield">
+              <span>{axis}</span>
+              <ExpressionInput label={`${props.spec.label} ${axis}`} value={part(i() as 0 | 1)} placeholder="0" allowEmpty disabled={props.disabled} onCommit={(t) => set(i() as 0 | 1, t)} />
+            </label>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+/**
+ * The ranges of a joint's values (research/27): `[from, to]` of a joint's one moving value, or one per
+ * value by name, `{ angle: [from, to], offset: [from, to] }`, each end an expression, a row per value.
+ * Left out, there is none; any other expression as it is.
+ */
+function RangeField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "range" }> }) {
+  const node = () => propNode(props.entry.call, props.name);
+  /** The values it ranges, and whether it is by name. */
+  const values = (): readonly string[] => props.spec.values ?? (isJoint(props.entry.type) ? JOINT_MOTIONS[props.entry.type] : []);
+  const byName = () => props.spec.values !== undefined;
+  /** The range of value `v`, as code, if it is written out. */
+  const rangeOf = (v: string): Expression | undefined => {
+    const n = node();
+    if (!byName()) return n;
+    if (n?.type !== "ObjectExpression") return undefined;
+    const p = n.properties.find((x) => x.type === "Property" && propertyKey(x) === v);
+    return p?.type === "Property" ? (p.value as Expression) : undefined;
+  };
+  const part = (v: string, i: 0 | 1) => {
+    const r = rangeOf(v);
+    return r?.type === "ArrayExpression" ? textOf(props.source, r.elements[i] as Expression | undefined) : "";
+  };
+  /** Written out as the form writes it: an array, or an object of arrays. */
+  const editable = () => {
+    const n = node();
+    if (!n) return true;
+    if (!byName()) return n.type === "ArrayExpression";
+    return n.type === "ObjectExpression" && n.properties.every((p) => p.type === "Property" && values().includes(propertyKey(p) ?? "") && p.value.type === "ArrayExpression");
+  };
+  const set = (v: string, i: 0 | 1, t: string) => {
+    const ends = (w: string) => {
+      const e = [part(w, 0), part(w, 1)];
+      if (w === v) e[i] = t;
+      // An end left out is the value itself, so that the range holds it.
+      const value = textOf(props.source, propNode(props.entry.call, w)) || "0";
+      return e.every((x) => x === "") ? undefined : `[${e.map((x) => x || value).join(", ")}]`;
+    };
+    if (!byName()) return setParam(props.editor, props.name, ends(v) ?? "", true);
+    const written = values().flatMap((w) => (ends(w) ? [`${w}: ${ends(w)}`] : []));
+    return setParam(props.editor, props.name, written.length ? `{ ${written.join(", ")} }` : "", true);
+  };
+  return (
+    <Show when={editable()} fallback={<ExpressionInput label={props.spec.label} value={textOf(props.source, node())} disabled={props.disabled} allowEmpty onCommit={(t) => setParam(props.editor, props.name, t, true)} />}>
+      <div class="cad-editor__ranges">
+        <For each={values()}>
+          {(v) => (
+            <div class="cad-editor__grid" data-value={v}>
+              <For each={["from", "to"] as const}>
+                {(end, i) => {
+                  const label = () => `${props.spec.label}${byName() ? ` of ${v}` : ""} ${end}`;
+                  return (
+                    <label class="cad-editor__subfield">
+                      <span>{byName() ? `${v} ${end}` : end}</span>
+                      <span class="cad-editor__scalar">
+                        <ExpressionInput label={label()} value={part(v, i() as 0 | 1)} placeholder="none" allowEmpty disabled={props.disabled} onCommit={(t) => set(v, i() as 0 | 1, t)} />
+                        {/* A limit as a parameter, as Fusion gives every limit one (research/27). */}
+                        <Show when={props.promote && NUMBER.test(part(v, i() as 0 | 1))}>
+                          <button
+                            class="cad-editor__link"
+                            title="Make a parameter of this value, with it as the default"
+                            aria-label={`Make a parameter of ${label()}`}
+                            disabled={props.disabled}
+                            onClick={(e) => {
+                              // Not the label's input, which a click on its button would focus.
+                              e.preventDefault();
+                              props.editor.setNotice(props.promote?.(props.entry.call, props.name, { path: byName() ? [v, i()] : [i()], name: `${v}_${i() === 0 ? "min" : "max"}` }));
+                            }}
+                          >
+                            ƒ
+                          </button>
+                        </Show>
+                      </span>
+                    </label>
+                  );
+                }}
+              </For>
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+/** `true` or `false`, a checkbox; false is left out. Any other expression as it is. */
+function BooleanField(props: FieldProps) {
+  const node = () => propNode(props.entry.call, props.name);
+  const checked = () => node()?.type === "Literal" && (node() as { value?: unknown }).value === true;
+  return (
+    <Show when={!node() || (node()!.type === "Literal" && typeof (node() as { value?: unknown }).value === "boolean")} fallback={<ExpressionInput label={props.spec.label} value={textOf(props.source, node())} disabled={props.disabled} allowEmpty onCommit={(t) => setParam(props.editor, props.name, t, true)} />}>
+      <input type="checkbox" aria-label={props.spec.label} checked={checked()} disabled={props.disabled} onChange={(e) => setParam(props.editor, props.name, e.currentTarget.checked ? "true" : "", true)} />
+    </Show>
+  );
+}
+
+/** A joint's connector (research/27): a face or an edge, picked in the view. */
+function ConnectorField(props: FieldProps) {
+  const node = () => propNode(props.entry.call, props.name);
+  const diagnostic = () => props.entry.trace?.refs.find((d) => d.param === props.name);
+  return (
+    <div class="cad-editor__refs">
+      <Show when={node()} fallback={<span class="cad-editor__muted">nothing selected</span>}>
+        <ReferenceChip
+          code={textOf(props.source, node())}
+          diagnostic={diagnostic()}
+          disabled={props.disabled}
+          onSuggestion={(s) => props.editor.editOpen((call, analysis) => [...setProp(call, props.name, s), ...ensureImports(analysis, usedFunctions(s))])}
+        />
+      </Show>
+      <PickButton editor={props.editor} param={props.name} kind="connector" multi={false} disabled={props.disabled} label="Select face or edge" />
+    </div>
+  );
+}
+
+/**
+ * A joint's type (research/27): a choice that renames the call, keeping the arguments the other type
+ * has: values it doesn't place its part by go, and so do ranges of values it doesn't move by; a range
+ * of the one value it moves by becomes `[from, to]`, or one by name, as the type takes it.
+ */
+function JointType(props: { editor: Editor; entry: FeatureEntry; disabled: boolean }) {
+  const choose = (type: string) =>
+    props.editor.editOpen((call, analysis, source) => {
+      const open = source.indexOf("(", call.span.start);
+      if (open < 0 || source.slice(call.span.start, open).trim() !== call.type || type === call.type || !isJoint(type) || !isJoint(call.type)) return [];
+      const kept = JOINT_VALUES[type];
+      const values: readonly string[] = JOINT_VALUES[call.type];
+      // The ranges as the new type takes them, by value name; one of a single value as [from, to].
+      const range = call.props?.find((p) => p.key === "range");
+      const moving: readonly string[] = JOINT_MOTIONS[type];
+      const was: readonly string[] = JOINT_MOTIONS[call.type];
+      const node = range?.node;
+      const ranges: [string, string][] =
+        node?.type === "ArrayExpression" && was.length === 1
+          ? [[was[0]!, textOf(source, node)]]
+          : node?.type === "ObjectExpression"
+            ? node.properties.flatMap((p) => (p.type === "Property" && propertyKey(p) !== undefined ? [[propertyKey(p)!, textOf(source, p.value)] as [string, string]] : []))
+            : [];
+      const keptRanges = ranges.filter(([k]) => moving.includes(k));
+      const rangeText = !keptRanges.length ? undefined : moving.length === 1 ? keptRanges[0]![1] : `{ ${keptRanges.map(([k, t]) => `${k}: ${t}`).join(", ")} }`;
+      // The arguments written anew, in their order: none of the edits can overlap another.
+      const args = (call.props ?? []).flatMap((p) => {
+        if (values.includes(p.key) && !kept.includes(p.key)) return [];
+        if (p.key === "range") return rangeText ? [`range: ${rangeText}`] : [];
+        return [source.slice(p.span.start, p.span.end)];
+      });
+      const object = call.object ? [{ start: call.object.start, end: call.object.end, text: args.length ? `{ ${args.join(", ")} }` : "{}" }] : [];
+      return [{ start: call.span.start, end: open, text: type }, ...object, ...ensureImports(analysis, [type])];
+    });
+  return (
+    <div class="cad-editor__field" data-param="type">
+      <span>Type</span>
+      <select class="cad-editor__input" aria-label="Type" disabled={props.disabled} value={props.entry.type} onChange={(e) => choose(e.currentTarget.value)}>
+        <For each={JOINTS}>{(t) => <option value={t}>{schemas[t].label}</option>}</For>
+      </select>
+    </div>
+  );
+}
+
+/** A file's content, an expression that is usually an import's name (research/21, "Files as modules"). */
+function FileField(props: FieldProps) {
+  return <ExpressionInput label={props.spec.label} value={textOf(props.source, propNode(props.entry.call, props.name))} disabled={props.disabled} onCommit={(t) => setParam(props.editor, props.name, t, false)} />;
 }
 
 /**
@@ -248,7 +444,7 @@ function ReferenceChip(props: { code: string; diagnostic: RefDiagnostic | undefi
   );
 }
 
-export function PickButton(props: { editor: Editor; param: string; kind: "face" | "edge" | "body" | "sketch" | "version" | "region"; multi: boolean; disabled: boolean; label?: string }) {
+export function PickButton(props: { editor: Editor; param: string; kind: "face" | "edge" | "body" | "sketch" | "version" | "region" | "connector"; multi: boolean; disabled: boolean; label?: string }) {
   const active = () => props.editor.pickTarget()?.param === props.param;
   return (
     <button
@@ -263,6 +459,33 @@ export function PickButton(props: { editor: Editor; param: string; kind: "face" 
 }
 
 function ReferenceListField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "edges" | "faces" }> }) {
+  return (
+    <Show when={props.spec.multi} fallback={<ReferenceField {...props} />}>
+      <ReferenceList {...props} />
+    </Show>
+  );
+}
+
+/** One face or edge, e.g. a decal's face. */
+function ReferenceField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "edges" | "faces" }> }) {
+  const node = () => propNode(props.entry.call, props.name);
+  const diagnostic = () => props.entry.trace?.refs.find((d) => d.param === props.name);
+  return (
+    <div class="cad-editor__refs">
+      <Show when={node()} fallback={<span class="cad-editor__muted">nothing selected</span>}>
+        <ReferenceChip
+          code={textOf(props.source, node())}
+          diagnostic={diagnostic()}
+          disabled={props.disabled}
+          onSuggestion={(s) => props.editor.editOpen((call, analysis) => [...setProp(call, props.name, s), ...ensureImports(analysis, usedFunctions(s))])}
+        />
+      </Show>
+      <PickButton editor={props.editor} param={props.name} kind={props.spec.kind === "edges" ? "edge" : "face"} multi={false} disabled={props.disabled} label={`Select ${props.spec.kind === "edges" ? "edge" : "face"}`} />
+    </div>
+  );
+}
+
+function ReferenceList(props: FieldProps & { spec: Extract<ParamSpec, { kind: "edges" | "faces" }> }) {
   const items = () => elements(props.entry.call, props.name).map((s) => props.source.slice(s.start, s.end));
   const diagnostic = (index: number) => props.entry.trace?.refs.find((d) => d.param === props.name && d.index === index);
   const kind = props.spec.kind === "edges" ? "edge" : "face";
@@ -338,6 +561,7 @@ const PROFILES: Record<string, string> = {
   rect: "rect({ from: [0, 0], to: [20, 10] })",
   circle: "circle({ center: [0, 0], radius: 5 })",
   polygon: "polygon({ a: [0, 0], b: [20, 0], c: [0, 10] })",
+  text: 'text("Text", { size: 10 })',
 };
 
 /** The sketch's profile: rectangle, circle or polygon, each value an expression. */
@@ -378,6 +602,9 @@ function ProfileField(props: FieldProps) {
           {field("center y", ["center", 1])}
           {field("radius", ["radius"])}
         </div>
+      </Show>
+      <Show when={kind() === "text"}>
+        <TextFields {...props} size={props.entry.trace?.size} />
       </Show>
       <Show when={kind() === "svg"}>
         <code class="cad-editor__drawing" title="The drawing">
@@ -449,8 +676,8 @@ function RegionsField(props: FieldProps) {
 /** How an SVG profile is sized: as the drawing is, or to a width, a height or a scale. */
 const SVG_SIZES = ["natural", "width", "height", "scale"] as const;
 
-/** An SVG profile, `svg(logo, { width, center })`: the drawing, its size and where its middle lies (research/21, "Sketch from a drawing"). */
-function SvgFields(props: FieldProps & { size: [number, number] | undefined }) {
+/** The options of a profile call, `svg(logo, { … })` or `text("…", { … })`: reading and setting them, and its centre, an option either has. */
+function profileOptions(props: FieldProps) {
   const profileOf = (call: FeatureCall) => {
     const n = call.props?.find((p) => p.key === props.name)?.node;
     return n?.type === "CallExpression" ? n : undefined;
@@ -461,12 +688,115 @@ function SvgFields(props: FieldProps & { size: [number, number] | undefined }) {
     return p?.type === "Property" ? p : undefined;
   };
   const option = (key: string) => property(props.entry.call, key)?.value as Expression | undefined;
-  const sizing = () => SVG_SIZES.find((k) => k !== "natural" && option(k)) ?? "natural";
   const setOptionOf = (key: string, text: string | undefined) =>
     props.editor.editOpen((call) => {
       const node = profileOf(call);
       return node ? setOption(node, key, text) : [];
     });
+  const center = (i: 0 | 1) => {
+    const n = option("center");
+    return n?.type === "ArrayExpression" ? textOf(props.source, n.elements[i] as Expression | undefined) : "";
+  };
+  const setCenter = (i: 0 | 1, t: string) => {
+    const xy = [center(0) || "0", center(1) || "0"];
+    xy[i] = t || "0";
+    return setOptionOf("center", xy.every((v) => v === "0") ? undefined : `[${xy.join(", ")}]`);
+  };
+  const centerFields = () => (
+    <>
+      <label class="cad-editor__subfield">
+        <span>center x</span>
+        <ExpressionInput label="center x" value={center(0)} placeholder="0" allowEmpty disabled={props.disabled} onCommit={(t) => setCenter(0, t)} />
+      </label>
+      <label class="cad-editor__subfield">
+        <span>center y</span>
+        <ExpressionInput label="center y" value={center(1)} placeholder="0" allowEmpty disabled={props.disabled} onCommit={(t) => setCenter(1, t)} />
+      </label>
+    </>
+  );
+  return { profileOf, property, option, setOptionOf, centerFields };
+}
+
+/** The fonts the editor has (`kernel/fonts.ts`), which a text offers; another family stays as it is. */
+const TEXT_FONTS = ["Liberation Sans", "Liberation Serif", "Liberation Mono"];
+const TEXT_ALIGNS = ["start", "middle", "end"];
+
+/** A text profile, `text("Label", { size, font, bold, italic, align, center })`: its text, its font and where its middle lies (research/21, "Text"). */
+function TextFields(props: FieldProps & { size: [number, number] | undefined }) {
+  const { profileOf, option, setOptionOf, centerFields } = profileOptions(props);
+  const content = () => profileOf(props.entry.call)?.arguments[0] as Expression | undefined;
+  const setContent = (code: string) =>
+    props.editor.editOpen((call) => {
+      const first = profileOf(call)?.arguments[0];
+      return first ? [{ start: first.start, end: first.end, text: code }] : [];
+    });
+  const font = () => stringValue(option("font")) ?? (option("font") ? "" : TEXT_FONTS[0]!);
+  const align = () => stringValue(option("align")) ?? (option("align") ? "" : "start");
+  const flag = (key: string) => textOf(props.source, option(key)) === "true";
+  let area!: HTMLTextAreaElement;
+  createEffect(() => {
+    const value = stringValue(content());
+    if (value !== undefined && document.activeElement !== area) area.value = value;
+  });
+  return (
+    <div class="cad-editor__grid">
+      {/* A string as it is typed; any other expression, e.g. a parameter, as code. */}
+      <Show
+        when={stringValue(content()) !== undefined}
+        fallback={
+          <label class="cad-editor__subfield">
+            <span>text</span>
+            <ExpressionInput label="Text" value={textOf(props.source, content())} disabled={props.disabled} onCommit={setContent} />
+          </label>
+        }
+      >
+        <label class="cad-editor__subfield cad-editor__subfield--wide">
+          <span>text</span>
+          <textarea ref={area} class="cad-editor__input" aria-label="Text" rows={2} disabled={props.disabled} onInput={(e) => setContent(JSON.stringify(e.currentTarget.value))} />
+        </label>
+      </Show>
+      <label class="cad-editor__subfield">
+        <span>font</span>
+        <select class="cad-editor__input" aria-label="Font" disabled={props.disabled} value={font()} onChange={(e) => setOptionOf("font", e.currentTarget.value === TEXT_FONTS[0] ? undefined : JSON.stringify(e.currentTarget.value))}>
+          <For each={TEXT_FONTS}>{(f) => <option value={f}>{f}</option>}</For>
+          <Show when={!TEXT_FONTS.includes(font())}>
+            <option value={font()}>{font() || textOf(props.source, option("font"))}</option>
+          </Show>
+        </select>
+      </label>
+      <label class="cad-editor__subfield">
+        <span>size</span>
+        <ExpressionInput label="Text size" value={textOf(props.source, option("size"))} placeholder="10" allowEmpty disabled={props.disabled} onCommit={(t) => setOptionOf("size", t || undefined)} />
+      </label>
+      <label class="cad-editor__subfield">
+        <span>align</span>
+        <select class="cad-editor__input" aria-label="Align" disabled={props.disabled} value={align()} onChange={(e) => setOptionOf("align", e.currentTarget.value === "start" ? undefined : JSON.stringify(e.currentTarget.value))}>
+          <For each={TEXT_ALIGNS}>{(a) => <option value={a}>{a}</option>}</For>
+        </select>
+      </label>
+      <div class="cad-editor__subfield">
+        <span>style</span>
+        <div class="cad-editor__checks">
+          <For each={["bold", "italic"] as const}>
+            {(key) => (
+              <label>
+                <input type="checkbox" aria-label={key === "bold" ? "Bold" : "Italic"} disabled={props.disabled} checked={flag(key)} onChange={(e) => setOptionOf(key, e.currentTarget.checked ? "true" : undefined)} />
+                {key}
+              </label>
+            )}
+          </For>
+        </div>
+      </div>
+      {centerFields()}
+      <Show when={props.size}>{(s) => <span class="cad-editor__muted" data-size>{`${+s()[0].toFixed(2)} × ${+s()[1].toFixed(2)}`}</span>}</Show>
+    </div>
+  );
+}
+
+/** An SVG profile, `svg(logo, { width, center })`: the drawing, its size and where its middle lies (research/21, "Sketch from a drawing"). */
+function SvgFields(props: FieldProps & { size: [number, number] | undefined }) {
+  const { profileOf, property, option, setOptionOf, centerFields } = profileOptions(props);
+  const sizing = () => SVG_SIZES.find((k) => k !== "natural" && option(k)) ?? "natural";
   /** Sizes it another way: the other option in place of the one it has, at the size it has now, or as drawn. */
   const chooseSizing = (next: string) =>
     props.editor.editOpen((call) => {
@@ -479,15 +809,6 @@ function SvgFields(props: FieldProps & { size: [number, number] | undefined }) {
       const p = property(call, current)!;
       return [{ start: p.key.start, end: p.value.end, text: `${next}: ${value}` }];
     });
-  const center = (i: 0 | 1) => {
-    const n = option("center");
-    return n?.type === "ArrayExpression" ? textOf(props.source, n.elements[i] as Expression | undefined) : "";
-  };
-  const setCenter = (i: 0 | 1, t: string) => {
-    const xy = [center(0) || "0", center(1) || "0"];
-    xy[i] = t || "0";
-    return setOptionOf("center", xy.every((v) => v === "0") ? undefined : `[${xy.join(", ")}]`);
-  };
   return (
     <div class="cad-editor__grid">
       <label class="cad-editor__subfield">
@@ -505,14 +826,7 @@ function SvgFields(props: FieldProps & { size: [number, number] | undefined }) {
           </label>
         )}
       </Show>
-      <label class="cad-editor__subfield">
-        <span>center x</span>
-        <ExpressionInput label="center x" value={center(0)} placeholder="0" allowEmpty disabled={props.disabled} onCommit={(t) => setCenter(0, t)} />
-      </label>
-      <label class="cad-editor__subfield">
-        <span>center y</span>
-        <ExpressionInput label="center y" value={center(1)} placeholder="0" allowEmpty disabled={props.disabled} onCommit={(t) => setCenter(1, t)} />
-      </label>
+      {centerFields()}
       <Show when={props.size}>{(s) => <span class="cad-editor__muted" data-size>{`${+s()[0].toFixed(2)} × ${+s()[1].toFixed(2)}`}</span>}</Show>
     </div>
   );
@@ -522,6 +836,7 @@ function Field(props: FieldProps): JSX.Element {
   const spec = props.spec;
   switch (spec.kind) {
     case "length":
+    case "angle":
     case "number":
       return <ScalarField {...props} />;
     case "choice":
@@ -537,6 +852,16 @@ function Field(props: FieldProps): JSX.Element {
       return <ReferenceListField {...props} spec={spec} />;
     case "plane":
       return <PlaneField {...props} />;
+    case "point":
+      return <PointField {...props} />;
+    case "file":
+      return <FileField {...props} />;
+    case "connector":
+      return <ConnectorField {...props} />;
+    case "range":
+      return <RangeField {...props} spec={spec} />;
+    case "boolean":
+      return <BooleanField {...props} />;
     case "profile":
       return <ProfileField {...props} />;
     case "code":
@@ -554,26 +879,34 @@ function Field(props: FieldProps): JSX.Element {
  */
 const PARAMS = Object.fromEntries(Object.entries(schemas).map(([type, schema]) => [type, (Object.entries(schema.params) as [string, ParamSpec][]).filter(([, spec]) => spec.kind !== "body" || !spec.from)]));
 
-/**
- * The body the open feature works on, where its faces or edges decide it (research/15,
- * "Availability"): shown, not edited. Hovering it hovers its lineage, as its row in the browser does.
- */
-function OnBody(props: { editor: Editor; entry: FeatureEntry }) {
-  const param = () => Object.entries(schemaOf(props.entry.type).params as Record<string, ParamSpec>).find(([, spec]) => spec.kind === "body" && spec.from)?.[0];
-  const value = () => {
-    const key = param();
-    return key ? textOf(props.editor.source(), propNode(props.entry.call, key)) : "";
-  };
-  const lane = () => props.editor.lanes()?.laneOf.get(value());
+/** A body the open feature names, shown, not edited; hovering it hovers its lineage, as its row in the browser does. */
+function BodyName(props: { editor: Editor; entry: FeatureEntry; param: string; title: (name: string) => string; prefix?: string }) {
+  const value = () => textOf(props.editor.source(), propNode(props.entry.call, props.param));
   const hover = (on: boolean) => {
-    const l = lane();
+    const l = props.editor.lanes()?.laneOf.get(value());
     props.editor.setHoveredLane(on && l !== undefined ? { lane: l, version: value() } : undefined);
   };
   return (
     <Show when={value()}>
-      <span class="cad-editor__on" data-param={param()} title={`Works on ${value()}`} onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)}>
-        on <code>{value()}</code>
+      <span class="cad-editor__on" data-param={props.param} title={props.title(value())} onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)}>
+        {props.prefix ? `${props.prefix} ` : ""}
+        <code>{value()}</code>
       </span>
+    </Show>
+  );
+}
+
+/**
+ * The body the open feature works on, where its faces or edges decide it (research/15,
+ * "Availability"): "on plate". A joint names both of its bodies, the part it moves and what it
+ * mounts it on, "mounts lid on base" (research/27).
+ */
+function OnBody(props: { editor: Editor; entry: FeatureEntry }) {
+  const param = () => Object.entries(schemaOf(props.entry.type).params as Record<string, ParamSpec>).find(([, spec]) => spec.kind === "body" && spec.from)?.[0];
+  return (
+    <Show when={isJoint(props.entry.type)} fallback={<Show when={param()}>{(p) => <BodyName editor={props.editor} entry={props.entry} param={p()} prefix="on" title={(n) => `Works on ${n}`} />}</Show>}>
+      <BodyName editor={props.editor} entry={props.entry} param="part" prefix="mounts" title={(n) => `Moves ${n}`} />
+      <BodyName editor={props.editor} entry={props.entry} param="base" prefix="on" title={(n) => `Mounted on ${n}`} />
     </Show>
   );
 }
@@ -677,6 +1010,9 @@ export function FeatureDialog(props: { editor: Editor; entry: FeatureEntry; onEd
             </div>
           </div>
         )}
+      </Show>
+      <Show when={isJoint(props.entry.type)}>
+        <JointType editor={props.editor} entry={props.entry} disabled={disabled()} />
       </Show>
       <For each={PARAMS[props.entry.type]}>
         {([name, spec]) => (

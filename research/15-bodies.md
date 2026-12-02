@@ -96,7 +96,7 @@ The dialog of a feature with an input body has a "Chain" control, Join or Branch
 
 ## The timeline with lanes
 
-The timeline stays a view of the code: its x-axis is the order of statements, one entry per position. Beneath the entries, each lineage is a lane, as in `git log --graph`: a dot per version (hollow for a sketch), links where lanes fork (solid), copy (dashed), merge and go to the return (dotted).
+The timeline stays a view of the code: its x-axis is the order of statements, one entry per position. Beneath the entries, each lineage is a lane, as in `git log --graph`: a dot per version (hollow for a sketch), links where lanes fork (solid), copy (dashed), merge and go to the return (dotted), and a longer-dashed mount where a sketch lies on a body's face or a joint mounts its part on a body, whose lane carries on ([27](27-assemblies.md#in-the-editor)).
 
 - **Lanes are thin:** 7 px apart. Each position has one entry only, so lanes needn't be as tall as an entry, and a lane's row is reused once its lineage has ended, also in the next column: a lane ends in a merge's bend or a port, so the next one in its row doesn't read as its continuation. The height is that of the most lineages alive at once.
 - **The layout shows the code's order:** whether it groups the features of a body or interleaves unrelated ones.

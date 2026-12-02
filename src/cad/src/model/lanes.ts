@@ -6,6 +6,10 @@
  */
 import type { Graph, Use } from "./deps.ts";
 import type { Timeline } from "./timeline.ts";
+import { JOINT_KINDS } from "@patchwork-cad/features/motion";
+
+/** The parameters by which a feature lies on another body without changing it: a sketch on its face, a joint's part on its base (research/27). */
+const MOUNTS: Record<string, string> = { sketch: "body", ...Object.fromEntries(JOINT_KINDS.map((kind) => [kind, "base"])) };
 
 export interface Version {
   name: string;
@@ -14,9 +18,13 @@ export interface Version {
   kind: "body" | "sketch";
 }
 
-/** How a lane joins another one: a fork or a copy (`move`) starts it, a merge (a tool, a sketch) or an output (the return) ends it. */
+/**
+ * How a lane joins another one: a fork or a copy (`move`) starts it, a merge (a tool, a sketch) or an
+ * output (the return) ends it; a mount goes from a body into a feature that lies on it without
+ * changing it, a sketch on its face or a joint that mounts its part on it, and ends nothing (research/27).
+ */
 export interface Link {
-  kind: "fork" | "copy" | "merge" | "output";
+  kind: "fork" | "copy" | "merge" | "output" | "mount";
   /** The version it leaves from, its lane and column. */
   from: { lane: number; entry: number };
   /** The lane and column it arrives at; an output arrives at the return, column `entries.length`. */
@@ -174,6 +182,15 @@ export function lanes(tl: Timeline, g: Graph): Lanes {
         const target = firstOf(f.owner);
         if (target && laneOf.has(target.name)) links.push({ kind: "merge", from: { lane: index, entry: v.entry }, to: { lane: laneOf.get(target.name)!, entry: f.owner } });
       }
+  }
+
+  // A body a sketch lies on, or a joint mounts its part on, goes into it; its own lane carries on.
+  for (const u of g.uses) {
+    const owner = tl.entries[u.owner];
+    if (u.role !== "read" || owner?.kind !== "feature" || MOUNTS[owner.type] !== u.key) continue;
+    const on = versions.get(u.name);
+    const into = firstOf(u.owner);
+    if (on && into && laneOf.has(on.name) && laneOf.has(into.name)) links.push({ kind: "mount", from: { lane: laneOf.get(on.name)!, entry: on.entry }, to: { lane: laneOf.get(into.name)!, entry: u.owner } });
   }
 
   // A returned version that isn't an open head goes to the return on a lane of its own.

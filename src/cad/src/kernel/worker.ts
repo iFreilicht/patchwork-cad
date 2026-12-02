@@ -5,7 +5,7 @@ import * as replicad from "replicad";
 import { createBuilder } from "replicad-evaluator/builder";
 import { createBrowserCodeEvaluator } from "replicad-evaluator/evaluate/browser";
 import * as features from "@patchwork-cad/features";
-import { beginBuild, stoppedAt, changedVolume, pieceRewrites, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { beginBuild, decalsOf, placementOf, stoppedAt, changedVolume, pieceRewrites, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type Decal, type Joint, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
 import { loadFonts, mayDrawText } from "./fonts.ts";
 import { moduleKey, type Imports } from "./imports.ts";
 import { dataNamespace, evaluate, fileNamespace, lineFromStack, type Namespace } from "./modules.ts";
@@ -13,7 +13,7 @@ import { DERIVED, KEYED, prepare, prepareImported, PrepareError, PROVIDED, type 
 import { analyze } from "../model/analyze.ts";
 import { graph } from "../model/deps.ts";
 import { timeline } from "../model/timeline.ts";
-import type { BuildParams, BuildTimings, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, RefPoints, ShownSketch, SketchRegion, WorkerRequest, WorkerResponse } from "./protocol.ts";
+import type { BuildParams, BuildTimings, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, RefPoints, ShownDecal, ShownJoint, ShownSketch, SketchRegion, WorkerRequest, WorkerResponse } from "./protocol.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -351,7 +351,35 @@ function indices(body: features.Body, faces: MeshedShape["faces"], edges: Meshed
     edgeIndex: edges?.edgeGroups?.map((g) => edgeIds.indexOf(g.edgeId)),
     features: owners(body),
     key: keyOf(body),
+    decals: decalsOf(body).map(shownDecal),
+    joints: placementOf(body)?.joints.map(shownJoint),
   };
+}
+
+/** A joint as data for the view (research/27). */
+function shownJoint(j: Joint): ShownJoint {
+  const v = (x: readonly number[]) => [x[0]!, x[1]!, x[2]!] as [number, number, number];
+  return { name: j.name, kind: j.kind, origin: v(j.origin), axis: v(j.axis), x: v(j.x), values: { ...j.values }, ...(j.ranges ? { ranges: Object.fromEntries(Object.entries(j.ranges).map(([k, r]) => [k, [r[0], r[1]] as [number, number]])) } : {}) };
+}
+
+/** Keys of decals' images (`ShownDecal.key`): bytes by identity, as an import's are the same while its file's version is; an SVG's text by itself. */
+const imageKeys = new WeakMap<Uint8Array, string>();
+const textKeys = new Map<string, string>();
+let imagesKeyed = 0;
+function shownDecal(d: Decal): ShownDecal {
+  const text = typeof d.image === "string";
+  let key = text ? textKeys.get(d.image as string) : imageKeys.get(d.image as Uint8Array);
+  if (key === undefined) {
+    key = `${workerKey}:image:${++imagesKeyed}`;
+    if (text) {
+      // Only the latest texts: an SVG edited in place is a new text in every version.
+      if (textKeys.size > 32) textKeys.delete(textKeys.keys().next().value!);
+      textKeys.set(d.image as string, key);
+    } else imageKeys.set(d.image as Uint8Array, key);
+  }
+  const v = (x: readonly number[]) => [x[0]!, x[1]!, x[2]!] as [number, number, number];
+  const image = text ? new TextEncoder().encode(d.image as string) : (d.image as Uint8Array);
+  return { name: d.name, key, image, mimeType: d.mimeType, center: v(d.center), u: v(d.u), v: v(d.v), normal: v(d.normal), width: d.width, height: d.height };
 }
 
 /** Keys of this worker's bodies (`MeshedShape.key`); a new worker's are new. */

@@ -4,7 +4,8 @@
  */
 
 export type ParamSpec =
-  | { kind: "length" | "number"; label: string; optional?: boolean; default?: number }
+  /** A number: a length in millimetres, an angle in degrees, or a plain number (research/17, "Kinds, units, ranges"). */
+  | { kind: "length" | "angle" | "number"; label: string; optional?: boolean; default?: number }
   | { kind: "choice"; options: readonly string[]; label: string; optional?: boolean; default?: string }
   | { kind: "sketch" | "profile"; label: string; optional?: boolean }
   /** Regions of the sketch in parameter `from`, e.g. `[sketch2.region("a")]`: all of a sketch that has one if left out. */
@@ -20,6 +21,16 @@ export type ParamSpec =
   | { kind: "faces" | "edges"; multi: boolean; label: string; optional?: boolean }
   /** An origin plane (`plane("XY")`) or a planar face reference. */
   | { kind: "plane"; label: string; optional?: boolean }
+  /** A point of a plane, `[x, y]`, e.g. where a decal's middle lies on its face. */
+  | { kind: "point"; label: string; optional?: boolean; default?: readonly [number, number] }
+  /** A file's content, given by an import, e.g. an image's bytes (research/21, "Files as modules"). */
+  | { kind: "file"; label: string; optional?: boolean; accepts: "image" | "step" }
+  /** A face or an edge whose frame a joint places by, its connector (research/27). */
+  | { kind: "connector"; label: string; optional?: boolean }
+  /** A range of a joint's value, `[from, to]`, or one per value it moves by, by name, `{ angle: [from, to], … }` (research/27). */
+  | { kind: "range"; label: string; optional?: boolean; values?: readonly string[] }
+  /** `true` or `false`. */
+  | { kind: "boolean"; label: string; optional?: boolean; default?: boolean }
   /** Code that makes shapes, e.g. a function with replicad calls; edited as code, not in a form. */
   | { kind: "code"; label: string; optional?: boolean };
 
@@ -36,6 +47,17 @@ export interface FeatureSchema {
    */
   hover: "faces" | "difference";
 }
+
+/**
+ * A joint's bodies and connectors (research/27): the part that is mounted first, then what it is
+ * mounted on, as a joint is picked and read, "this part, attached there, to that one, fixed there".
+ */
+const CONNECTORS = {
+  part: { kind: "body", label: "Part", from: "to" },
+  to: { kind: "connector", label: "Attached" },
+  base: { kind: "body", label: "Base", from: "at" },
+  at: { kind: "connector", label: "Fixed" },
+} as const;
 
 export const schemas = {
   sketch: {
@@ -104,6 +126,124 @@ export const schemas = {
       x: { kind: "length", label: "X", optional: true, default: 0 },
       y: { kind: "length", label: "Y", optional: true, default: 0 },
       z: { kind: "length", label: "Z", optional: true, default: 0 },
+    },
+  },
+  decal: {
+    label: "Decal",
+    icon: "Sticker",
+    // It makes no faces: the image lies on the body's.
+    hover: "faces",
+    params: {
+      body: { kind: "body", label: "Body", from: "face" },
+      face: { kind: "faces", label: "Face", multi: false },
+      image: { kind: "file", label: "Image", accepts: "image" },
+      width: { kind: "length", label: "Width" },
+      center: { kind: "point", label: "Center", optional: true, default: [0, 0] },
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
+    },
+  },
+  step: {
+    label: "STEP",
+    icon: "Box",
+    // Its body is new: its faces are all it made.
+    hover: "faces",
+    params: {
+      file: { kind: "file", label: "File", accepts: "step" },
+    },
+  },
+  rigid: {
+    label: "Rigid",
+    icon: "Lock",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      ...CONNECTORS,
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  revolute: {
+    label: "Revolute",
+    icon: "RotateCw",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      ...CONNECTORS,
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      range: { kind: "range", label: "Range", optional: true },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  slider: {
+    label: "Slider",
+    icon: "MoveHorizontal",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      ...CONNECTORS,
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      range: { kind: "range", label: "Range", optional: true },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  cylindrical: {
+    label: "Cylindrical",
+    icon: "Cylinder",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      ...CONNECTORS,
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      range: { kind: "range", label: "Range", optional: true, values: ["angle", "offset"] },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  pinSlot: {
+    label: "Pin-slot",
+    icon: "Pin",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      ...CONNECTORS,
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
+      slide: { kind: "length", label: "Slide", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      range: { kind: "range", label: "Range", optional: true, values: ["angle", "slide"] },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  planar: {
+    label: "Planar",
+    icon: "Square",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      ...CONNECTORS,
+      x: { kind: "length", label: "X", optional: true, default: 0 },
+      y: { kind: "length", label: "Y", optional: true, default: 0 },
+      angle: { kind: "angle", label: "Angle", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      range: { kind: "range", label: "Range", optional: true, values: ["x", "y", "angle"] },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  ball: {
+    label: "Ball",
+    icon: "Globe",
+    // A placed copy: its faces are all it made.
+    hover: "faces",
+    params: {
+      ...CONNECTORS,
+      pitch: { kind: "angle", label: "Pitch", optional: true, default: 0 },
+      yaw: { kind: "angle", label: "Yaw", optional: true, default: 0 },
+      roll: { kind: "angle", label: "Roll", optional: true, default: 0 },
+      offset: { kind: "length", label: "Offset", optional: true, default: 0 },
+      range: { kind: "range", label: "Range", optional: true, values: ["pitch", "yaw", "roll"] },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
     },
   },
   body: {

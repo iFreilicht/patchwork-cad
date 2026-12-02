@@ -104,6 +104,8 @@ test("an SVG dropped on a face is a sketch there; an extrusion picks its profile
   expect(source).toMatch(/import \{ sketch, plane, rect, extrude, svg \} from "@patchwork-cad\/features";/);
   expect(source).toMatch(/const sketch2 = sketch\(\{ plane: plate\.end, body: plate, profile: svg\(logo, \{ width: 100, center: \[-?[\d.]+, -?[\d.]+\] \}\) \}\);/);
   await expect(dialog(page)).toHaveAttribute("data-feature", "sketch2");
+  // In the timeline, the plate's lane goes into the sketch on its face, and carries on (research/27).
+  await expect(page.locator('.cad-editor__lanes path[data-link="mount"]').first()).toBeAttached();
   // A font the editor doesn't have is drawn in one with its metrics, and said so.
   await expect(dialog(page).locator('.cad-editor__problem[data-status="warning"]')).toHaveText(['text1: "Arial" isn\'t available: drawn in Liberation Sans, which has its metrics']);
   await expect(dialog(page).getByLabel("Size", { exact: true })).toHaveValue("width");
@@ -194,7 +196,7 @@ test("an SVG dropped in the view is a sketch on XY once Sketch is chosen, at its
   const box = (await page.locator(".cad-editor__stage").boundingBox())!;
   await drag(page, "plan.svg", { x: box.x + 40, y: box.y + 40 });
   const roles = dialog(page).getByRole("radiogroup", { name: "Use as" }).getByRole("radio");
-  await expect(roles).toHaveText(["Sketch", "Canvas", "Import", "Annotation"]);
+  await expect(roles).toHaveText(["Sketch", "Decal", "Canvas", "Import", "Annotation"]);
   await roles.getByText("Sketch", { exact: true }).click();
 
   // On XY, under the model's centre, in millimetres as drawn: no size of its own to write.

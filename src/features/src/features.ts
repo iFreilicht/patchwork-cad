@@ -5,12 +5,13 @@
  */
 import { Shape as ReplicadShape, type AnyShape } from "replicad";
 import type { BRepAlgoAPI_BuilderAlgo } from "replicad-opencascadejs";
-import { describe, describeFace, dist, dot, scale, sub, unit, type Vec } from "./geom.ts";
+import { add, cross, describe, describeFace, dist, dot, scale, sub, unit, type Vec } from "./geom.ts";
+import { imageInfo } from "./image.ts";
 import { key, piece, type Name } from "./names.ts";
 import { boolean, copyShape, listToArray, oc, progress, ShapeIndex, subShapes, type Shape } from "./oc.ts";
 import type { Ref } from "./refs.ts";
 import { copyOf, propagate, withTopology, type Hist, type History } from "./topo.ts";
-import { Body, defineFeature, FeatureError, markReusable, Sketch, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
+import { Body, decalsOf, defineFeature, FeatureError, markReusable, placementOf, setDecals, setPlacement, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
 import { joinRegions, type RegionRef } from "./profile.ts";
 import { schemas } from "./schema.ts";
 
@@ -70,7 +71,7 @@ const isFrame = (x: unknown): x is Frame => typeof x === "object" && x !== null 
  * Checks that parameter `param` is a body of this library. A replicad shape is the likely mistake:
  * it has no history to name its faces by, and `body()` adopts it (research/11).
  */
-function expectBody(value: unknown, param: string): asserts value is Body {
+export function expectBody(value: unknown, param: string): asserts value is Body {
   if (value instanceof Body) return;
   if (value instanceof ReplicadShape) throw new FeatureError(`${param}: a replicad shape, not a feature body; wrap it with body(…)`);
   throw new FeatureError(`${param}: expected a body, got ${value === undefined ? "nothing" : typeof value}`);
@@ -297,7 +298,10 @@ export const combine = markReusable(defineFeature<{ target: Body; tools: Body[];
       topo = propagate(simplify(bop), [topo, tool.topo], [], bop.Shape(), ctx.name);
     }
     if (topo.faces.length === 0) throw new FeatureError(`the ${operation} leaves nothing`);
-    return new Body(ctx.name, topo);
+    const made = new Body(ctx.name, topo);
+    // A cut keeps the target's decals; the tools' faces it keeps are the target's now, inside it (research/21, "Decal").
+    if (operation === "cut") setDecals(made, decalsOf(target));
+    return made;
   },
 }));
 
@@ -318,8 +322,110 @@ export const move = markReusable(defineFeature<{ body: Body; x?: number; y?: num
     t.SetTranslation(new o.gp_Vec(x, y, z));
     const mk = new o.BRepBuilderAPI_Transform(body.topo.shape, t, true, false);
     if (!mk.IsDone()) throw new FeatureError("the move failed");
-    return new Body(ctx.name, copyOf(propagate(mk as unknown as History, [body.topo], [], mk.Shape(), ctx.name), ctx.name));
+    const made = new Body(ctx.name, copyOf(propagate(mk as unknown as History, [body.topo], [], mk.Shape(), ctx.name), ctx.name));
+    // The copy's decals move with it, and a placed body's copy lies where it was moved (research/27).
+    setDecals(made, decalsOf(body).map((d) => ({ ...d, center: add(d.center, [x, y, z]) })));
+    const placement = placementOf(body);
+    if (placement) setPlacement(made, { ...placement, matrix: placement.matrix.map((v, i) => (i === 3 ? v + x : i === 7 ? v + y : i === 11 ? v + z : v)) });
+    return made;
   },
+}));
+
+// ---------- decals ----------
+
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/**
+ * An image on a planar face of a body (research/21, "Decal"): `width` wide, its height from the
+ * image's aspect, its middle at `center` in the face's sketch frame, turned by `angle` degrees about
+ * the face's normal. It returns a new version of the body that carries the decal, and later features
+ * keep it: the view draws it on the body's faces that lie in the face's plane, within its rectangle.
+ * The image is an import's bytes (PNG, JPEG, GIF, WebP or SVG) or an SVG's text; it is never decoded here.
+ */
+export const decal = markReusable(defineFeature<{ body: Body; face: Ref; image: Uint8Array | string; width: number; center?: [number, number]; angle?: number }, Body>({
+  type: "decal",
+  ...schemas.decal,
+  inputs: ({ body }) => [body],
+  build({ body, face, image, width, center = [0, 0], angle = 0 }, ctx) {
+    expectBody(body, "body");
+    if (!finite(width) || width <= 0) throw new FeatureError(`width: expected a length greater than 0, got ${String(width)}`);
+    if (!Array.isArray(center) || center.length !== 2 || !center.every(finite)) throw new FeatureError(`center: expected [x, y], got ${JSON.stringify(center)}`);
+    if (!finite(angle)) throw new FeatureError(`angle: expected a number of degrees, got ${String(angle)}`);
+    let info;
+    try {
+      info = imageInfo(image);
+    } catch (error) {
+      throw new FeatureError(`image: ${(error as Error).message}`);
+    }
+    const [shape] = ctx.resolve(body, "face", face, false);
+    let frame: Frame;
+    try {
+      frame = frameOnFace(shape!);
+    } catch {
+      throw new FeatureError("face: a decal lies on a planar face, and this one isn't");
+    }
+    const yDir = cross(frame.normal, frame.xDir);
+    const a = (angle * Math.PI) / 180;
+    const u = add(scale(frame.xDir, Math.cos(a)), scale(yDir, Math.sin(a)));
+    const d: Decal = {
+      name: ctx.name,
+      image,
+      mimeType: info.mimeType,
+      center: add(frame.origin, add(scale(frame.xDir, center[0]), scale(yDir, center[1]))),
+      u,
+      v: cross(frame.normal, u),
+      normal: frame.normal,
+      width,
+      height: (width * info.height) / info.width,
+    };
+    const made = new Body(ctx.name, body.topo);
+    setDecals(made, [...decalsOf(body), d]);
+    return made;
+  },
+}));
+
+// ---------- STEP files ----------
+
+let stepFiles = 0;
+
+/**
+ * The shapes of a STEP file's bytes, or its text, read with OCCT's `STEPControl_Reader` as replicad's
+ * `importSTEP` reads them, but synchronously, as the bytes are at hand (research/21, "Files as modules").
+ */
+function readStep(file: Uint8Array | string): Shape {
+  const bytes = typeof file === "string" ? new TextEncoder().encode(file) : file;
+  if (!(bytes instanceof Uint8Array)) throw new FeatureError(`file: expected a STEP file's bytes or text, got ${file === undefined ? "nothing" : typeof file}`);
+  // ISO 10303-21's files start with their magic, after white space or a byte order mark at most.
+  const head = new TextDecoder().decode(bytes.subarray(0, 64)).replace(/^\uFEFF?\s*/, "");
+  if (!head.startsWith("ISO-10303-21")) throw new FeatureError("file: it isn't a STEP file");
+  const o = oc();
+  const fs = (o as unknown as { FS: { writeFile(path: string, data: Uint8Array): void; unlink(path: string): void } }).FS;
+  const path = `/patchwork-cad-${++stepFiles}.step`;
+  fs.writeFile(path, bytes);
+  const reader = new o.STEPControl_Reader();
+  try {
+    if (reader.ReadFile(path) !== o.IFSelect_ReturnStatus.IFSelect_RetDone) throw new FeatureError("file: the STEP file can't be read");
+    reader.TransferRoots(progress());
+    const shape = reader.OneShape();
+    if (shape.IsNull() || subShapes(shape, "face").length === 0) throw new FeatureError("file: the STEP file has no shapes with faces");
+    return shape;
+  } finally {
+    reader.delete();
+    fs.unlink(path);
+  }
+}
+
+/**
+ * A body of a STEP file (research/21, "Files as modules"): `step({ file: bracket })`, where `bracket`
+ * is an import's bytes. All its shapes are one body, its faces named by their centroids, as
+ * `body()` names an adopted shape's (research/11), `step1.faceAt([…])`; it can be joined, cut and
+ * filleted as any other. Model units are millimetres: OCCT converts the file's own units to them.
+ */
+export const step = markReusable(defineFeature<{ file: Uint8Array | string }, Body>({
+  type: "step",
+  ...schemas.step,
+  fallback: (_, name) => emptyBody(name),
+  build: ({ file }, ctx) => adoptShape(readStep(file), ctx.name),
 }));
 
 // ---------- adopting shapes ----------
@@ -342,6 +448,11 @@ const isNamed = (value: unknown): value is Readonly<Record<string, unknown>> => 
 function adoptOne(value: unknown, name: string): Body {
   const shape = value instanceof Body ? value.topo.shape : value instanceof ReplicadShape ? copyShape(value.wrapped as Shape) : undefined;
   if (!shape) throw new FeatureError(`expected a shape, got ${value === undefined ? "nothing" : typeof value}`);
+  return adoptShape(shape, name);
+}
+
+/** A body of an OCCT shape without history, its faces named by their centroids (`adoptOne`). */
+function adoptShape(shape: Shape, name: string): Body {
   const faces = subShapes(shape, "face");
   const hist: Hist[] = faces.map((f) => {
     const n: Name = { t: "at", feature: name, near: describeFace(f).centroid };

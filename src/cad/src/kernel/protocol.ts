@@ -1,6 +1,7 @@
 import type { Owned, PieceRewrite, RefDiagnostic } from "@patchwork-cad/features/runtime";
 import type { ReplicadMeshedEdges, ReplicadMeshedFaces } from "replicad-threejs-helper";
 import type { Imports } from "./imports.ts";
+import type { JointKind } from "@patchwork-cad/features/motion";
 
 /** Milliseconds per phase, measured inside the worker with performance.now(). */
 export interface InitTimings {
@@ -39,6 +40,45 @@ export interface MeshedShape {
    * the shown one is still right by its key (research/23, "The view").
    */
   key: string | undefined;
+  /** The images on its faces (research/21, "Decal"). */
+  decals?: ShownDecal[] | undefined;
+  /** The joints that placed it, from the one nearest the ground to its own (research/27), which a drag moves it by. */
+  joints?: ShownJoint[] | undefined;
+}
+
+/** A joint that placed a body (`Joint` of the feature library's `motion.ts`), in world coordinates as the build placed it. */
+export interface ShownJoint {
+  /** The joint feature's name. */
+  name: string;
+  kind: JointKind;
+  /** Its base's connector, the frame its values are in: about its z a revolute turns, along it a slider moves; `x` is where angle 0 points. */
+  origin: [number, number, number];
+  axis: [number, number, number];
+  x: [number, number, number];
+  /** The values it was built with, by name, angles in degrees. */
+  values: Record<string, number>;
+  /** The ranges of the values it moves its part by, those it has. */
+  ranges?: Record<string, [number, number]> | undefined;
+}
+
+/**
+ * A decal of a body (`Decal` of the feature library): a rectangle in a plane, which the view fills
+ * with the image on the body's faces in that plane.
+ */
+export interface ShownDecal {
+  /** The feature that placed it. */
+  name: string;
+  /** The image's identity in its worker: the same key, the same bytes, so that the view decodes them once. */
+  key: string;
+  image: Uint8Array;
+  mimeType: string;
+  center: [number, number, number];
+  /** Along the image's width, up its height, and out of the faces. */
+  u: [number, number, number];
+  v: [number, number, number];
+  normal: [number, number, number];
+  width: number;
+  height: number;
 }
 
 /** A polyline in world coordinates, e.g. a path of a sketch's profile. */

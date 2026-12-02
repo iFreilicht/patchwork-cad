@@ -9,6 +9,7 @@ import { getCursor, getCursorPosition } from "@automerge/automerge";
 import type { DocHandle } from "@automerge/automerge-repo";
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import { schemas, type FeatureType, type ParamSpec } from "@patchwork-cad/features/schema";
+import { isJointKind, JOINT_KINDS } from "@patchwork-cad/features/motion";
 import { analyze, returnedOutputs, type Analysis, type FeatureCall } from "../../model/analyze.ts";
 import { allowedRange, canMove, graph, inputOf, paramRole, relations, type Graph, type Relation } from "../../model/deps.ts";
 import {
@@ -22,6 +23,7 @@ import {
   ensureImports,
   freshName,
   insertFeatureAt,
+  insertStatementAt,
   lastOf,
   moveEntry,
   removeElement,
@@ -42,6 +44,7 @@ import { lanes as lanesOf, type Lanes } from "../../model/lanes.ts";
 import { deleteScript, rename, renameOutput, unwrapBody, wrapInBody, type Refactoring } from "../../model/refactor.ts";
 import { markerPosition, ownerNames, ownersOf, timeline, type Entry, type FeatureEntry, type Timeline } from "../../model/timeline.ts";
 import { documentStatements, usersOf, type DocumentStatement } from "../../model/documents.ts";
+import { calleeName } from "../../model/nodes.ts";
 import type { CadModelDoc, TimelineMarker } from "../../types.ts";
 import type { Model } from "../createModel.ts";
 import type { UiState } from "../uiState.ts";
@@ -53,9 +56,10 @@ export interface PickTarget {
   /**
    * A face or edge of a body, or a body or sketch as a whole, which is picked as its variable
    * (research/15, "Availability"); `version` is either, e.g. for the return (`param: "return"`);
-   * `region` a region of the open extrusion's sketch (research/21, "Sketch from a drawing").
+   * `region` a region of the open extrusion's sketch (research/21, "Sketch from a drawing");
+   * `connector` a face or an edge, a joint's connector (research/27).
    */
-  kind: EntityKind | "body" | "sketch" | "version" | "region";
+  kind: EntityKind | "body" | "sketch" | "version" | "region" | "connector";
   /** Whether picks are added to a list (edges, tools) or replace the value (a sketch plane, a target). */
   multi: boolean;
 }
@@ -129,9 +133,17 @@ export interface Editor {
   insert(type: InsertableType): void;
   /**
    * Adds a feature of `type` whose call `code` makes, at the marker, and opens it; with `edits` of the
-   * code as it is, e.g. an import the call uses, in the same change.
+   * code as it is, e.g. an import the call uses, in the same change, and the body it `consumes`, if any;
+   * `defaults.body` is the body a new feature works on there.
    */
-  insertCall(type: InsertableType, code: (source: string, analysis: Analysis) => { code: string; edits: Edit[] } | undefined): void;
+  insertCall(type: InsertableType, code: (source: string, analysis: Analysis, defaults: { body: string }) => { code: string; edits: Edit[]; consumes?: string | undefined } | undefined): void;
+  /**
+   * Adds the statement `statement` makes at the marker, which `main` returns `shows` of, with `edits`
+   * of the code as it is, e.g. an import, in one change; nothing is selected (research/27, "Part").
+   */
+  insertStatement(make: (source: string, analysis: Analysis) => { statement: string; edits: Edit[]; shows: string[] } | undefined): void;
+  /** Sets arguments of feature `feature`, which has a variable, to expressions, by name, in one change; says whether it did. */
+  setArguments(feature: string, args: Readonly<Record<string, string>>): boolean;
   deleteOpen(): void;
   /** Fills the pick target with the picked entity's reference, or with its body's variable. */
   pick(entity: Entity): Promise<void>;
@@ -259,17 +271,33 @@ function tryAnalyze(source: string): { analysis?: Analysis; error?: string } {
 /** Features without a form: body() adopts code, so it is written, not added; delay() is for trying out build progress (research/23). */
 export type FormlessType = "body" | "delay";
 export const hasForm = (type: string): boolean => type !== "body" && type !== "delay";
-/** The features the toolbar adds. */
+/** Features that are added at the timeline marker: by the toolbar, or as a document's role. */
 export type InsertableType = Exclude<FeatureType, FormlessType>;
+/** Features made of a document, which a role of "Use as" adds rather than the toolbar (research/21, "Roles"). */
+export const OF_DOCUMENT = ["decal", "step"] as const satisfies readonly InsertableType[];
+export type ToolbarType = Exclude<InsertableType, (typeof OF_DOCUMENT)[number]>;
+export const inToolbar = (type: string): type is ToolbarType => hasForm(type) && !(OF_DOCUMENT as readonly string[]).includes(type);
 
-const DEFAULTS: Record<InsertableType, (d: { sketch: string; body: string }) => string> = {
+const DEFAULTS: Record<ToolbarType, (d: { sketch: string; body: string }) => string> = {
   combine: ({ body }) => `combine({ target: ${body}, tools: [] })`,
   sketch: () => `sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [20, 10] }) })`,
   extrude: ({ sketch }) => `extrude({ sketch: ${sketch}, distance: 10 })`,
   fillet: ({ body }) => `fillet({ body: ${body}, edges: [], radius: 1 })`,
   chamfer: ({ body }) => `chamfer({ body: ${body}, edges: [], distance: 1 })`,
   move: ({ body }) => `move({ body: ${body}, x: 20 })`,
+  // A joint's connectors are picked next, the part's first, as Fusion's first snap is on the part that moves (research/27).
+  rigid: () => `rigid({ angle: 0 })`,
+  revolute: () => `revolute({ angle: 0 })`,
+  slider: () => `slider({ offset: 0 })`,
+  cylindrical: () => `cylindrical({ angle: 0, offset: 0 })`,
+  pinSlot: () => `pinSlot({ angle: 0, slide: 0 })`,
+  planar: () => `planar({ x: 0, y: 0, angle: 0 })`,
+  ball: () => `ball({ pitch: 0, yaw: 0, roll: 0 })`,
 };
+
+/** The joint features (research/27). */
+export const JOINTS = JOINT_KINDS;
+export const isJoint = isJointKind;
 
 /** A marker's `next` when it is before the return, for when its cursor is lost. */
 const RETURN = "return";
@@ -462,10 +490,12 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     const sketch = lastOf(before, "sketch");
     // An extrusion of a sketch on a body's face joins that body, away from the face (research/21, "Sketch from a drawing").
     const onFace = type === "extrude" ? sketchBody(a, sketch) : undefined;
-    const made = custom ? custom(text, a) : { code: onFace ? `extrude({ sketch: ${sketch}, distance: 10, operation: "join", target: ${onFace} })` : DEFAULTS[type]({ sketch: sketch ?? "undefined", body }), edits: [] };
+    // An extrusion of a text extrudes its letters (research/21, "Text"), which are as many profiles as it has outlines.
+    const letters = type === "extrude" && calleeName(a.calls.find((c) => c.variable === sketch)?.props?.find((p) => p.key === "profile")?.node) === "text" ? `regions: ${sketch}.filled, ` : "";
+    const made = custom ? custom(text, a, { body }) : inToolbar(type) ? { code: onFace ? `extrude({ sketch: ${sketch}, ${letters}distance: 10, operation: "join", target: ${onFace} })` : letters ? `extrude({ sketch: ${sketch}, ${letters}distance: 10 })` : DEFAULTS[type]({ sketch: sketch ?? "undefined", body }), edits: [] } : undefined;
     if (!made) return;
     const { code } = made;
-    const consumes = type === "fillet" || type === "chamfer" || type === "combine" ? body : onFace;
+    const consumes = "consumes" in made ? made.consumes : type === "fillet" || type === "chamfer" || type === "combine" ? body : onFace;
     const hides = type === "extrude" ? sketch : undefined;
     apply(handle, [...made.edits, ...insertFeatureAt(text, a, tl, name, code, position, { shows: true, ...(consumes ? { consumes } : {}), ...(hides ? { hides } : {}) })]);
     const after = tryAnalyze(doc().content).analysis;
@@ -479,8 +509,35 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
       setSelection({ kind: "feature", id: cursor, from: "toolbar" });
     });
     // An extrusion of a sketch with several profiles starts with picking them, as Fusion's does (research/21, "Sketch from a drawing").
-    const profiles = type === "extrude" ? (model.trace().find((t) => t.name === sketch)?.regions?.length ?? 0) : 0;
-    setPickTarget(type === "fillet" || type === "chamfer" ? { param: "edges", kind: "edge", multi: true } : type === "combine" ? { param: "tools", kind: "body", multi: true } : profiles > 1 ? { param: "regions", kind: "region", multi: true } : undefined);
+    const profiles = type === "extrude" && !letters ? (model.trace().find((t) => t.name === sketch)?.regions?.length ?? 0) : 0;
+    // A joint picks the connector it lacks, its part's first.
+    const joint = isJoint(type) ? (["to", "at"] as const).find((p) => !entry.call.props?.some((x) => x.key === p)) : undefined;
+    setPickTarget(type === "fillet" || type === "chamfer" ? { param: "edges", kind: "edge", multi: true } : type === "combine" ? { param: "tools", kind: "body", multi: true } : profiles > 1 ? { param: "regions", kind: "region", multi: true } : joint ? { param: joint, kind: "connector", multi: false } : undefined);
+  };
+
+  const insertStatement: Editor["insertStatement"] = (make) => {
+    const text = doc().content;
+    const { analysis: a } = tryAnalyze(text);
+    if (!a) return;
+    const made = make(text, a);
+    if (!made) return;
+    const tl = timeline(text, a, []);
+    batch(() => {
+      apply(handle, [...made.edits, ...insertStatementAt(text, a, tl, markerIn(tl, ui.marker()), made.statement, made.shows)]);
+      select(undefined, "dialog");
+    });
+  };
+
+  const setArguments = (feature: string, args: Readonly<Record<string, string>>): boolean => {
+    const source = doc().content;
+    const { analysis: a } = tryAnalyze(source);
+    if (!a) return false;
+    const entry = timeline(source, a, []).entries.find((e): e is FeatureEntry => e.kind === "feature" && e.name === feature);
+    if (!entry) return false;
+    const edits = Object.entries(args).flatMap(([param, text]) => setProp(entry.call, param, text));
+    if (!edits.length || tryAnalyze(applyToText(source, edits)).error !== undefined) return false;
+    apply(handle, edits);
+    return true;
   };
 
   const deleteOpen = () => {
@@ -513,25 +570,36 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     const bound = boundBody();
     if (bound !== undefined && bound !== entity.body) throw new Error(`${open()?.name ?? "The feature"} works on ${bound}`);
     const { code } = await model.engine.pick(entity.body, entity.kind, entity.index, entity.point);
-    const bodyIsVariable = model.trace().some((t) => t.variable && t.result === entity.body);
+    // Also one of several a destructured body() declares.
+    const bodyIsVariable = model.trace().some((t) => t.variable && (t.result === entity.body || t.names?.includes(entity.body)));
+    // A joint needs the body its connector is on, by its variable (research/27).
+    const needsBody = derivedBody(open()?.type ?? "", target.param);
+    if (needsBody && isJoint(open()!.type) && !bodyIsVariable) throw new Error(`${entity.body} has no variable in the code, so the joint can't name it`);
     editOpen((call, a, text) => {
       const edits: Edit[] = [...ensureImports(a, usedFunctions(code))];
       if (target.multi) {
         const existing = elements(call, target.param).findIndex((s) => text.slice(s.start, s.end) === code);
         edits.push(...(existing >= 0 ? removeElement(call, target.param, existing) : appendElement(call, target.param, code)));
       } else edits.push(...setProp(call, target.param, code));
-      // The feature works on the body the user picked from, as if it had been inserted on it.
+      // The feature works on the body the user picked from, as if it had been inserted on it; a body it only reads, e.g. a joint's base, is just set.
       const bodyParam = derivedBody(call.type, target.param);
       const currentBody = call.props?.find((p) => p.key === bodyParam);
       if (bodyParam && bodyIsVariable && (!currentBody || text.slice(currentBody.value.start, currentBody.value.end) !== entity.body)) {
+        const consumes = paramRole(call.type, bodyParam) === "consume";
         const fresh = timeline(text, a, []);
         const index = fresh.entries.findIndex((e) => e.kind === "feature" && e.name === open()?.name);
-        const moved = currentBody && index >= 0 ? rebody(a, fresh, index, entity.body) : [];
-        edits.push(...(moved.length ? moved : setProp(call, bodyParam, entity.body)));
+        const moved = consumes && currentBody && index >= 0 ? rebody(a, fresh, index, entity.body) : [];
+        // A first body it consumes, e.g. a joint's part, is in the result as the feature now.
+        const shown = consumes && !currentBody && open() ? retarget(a, call, open()!.name, undefined, entity.body) : [];
+        edits.push(...(moved.length ? moved : [...setProp(call, bodyParam, entity.body), ...shown]));
       }
       return edits;
     });
-    if (!target.multi) setPickTarget(undefined);
+    // A joint picks its other connector next, if it has none.
+    const other = target.param === "to" ? "at" : "to";
+    const next = target.kind === "connector" && !current()?.call.props?.some((p) => p.key === other) ? other : undefined;
+    if (next) setPickTarget({ param: next, kind: "connector", multi: false });
+    else if (!target.multi) setPickTarget(undefined);
   };
 
   const g = createMemo(() => {
@@ -764,7 +832,8 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
       const entries = new Set([...(index === undefined ? [] : [index]), ...(pickingVersion() ? [] : crossHovered())]);
       for (const v of l.versions.values()) if (entries.has(v.entry)) out.add(l.laneOf.get(v.name)!);
       for (const link of l.links) {
-        if (link.kind === "merge" && entries.has(link.to.entry)) out.add(link.from.lane);
+        // The body a sketch lies on or a joint mounts its part on, too (research/27).
+        if ((link.kind === "merge" || link.kind === "mount") && entries.has(link.to.entry)) out.add(link.from.lane);
         if (link.kind === "output" && entries.has(link.from.entry)) out.add(link.to.lane);
       }
       if (resultHovered() || (!pickingVersion() && codeOnReturn())) l.lanes.forEach((lane, i) => lane.returned && out.add(i));
@@ -782,7 +851,7 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     // While a version is picked, only what a click would pick.
     if (!pickingVersion()) {
       for (const v of l.lanes[hover.lane]?.versions ?? []) entries.add(v.entry);
-      for (const link of l.links) if (link.kind === "merge" && link.from.lane === hover.lane) entries.add(link.to.entry);
+      for (const link of l.links) if ((link.kind === "merge" || link.kind === "mount") && link.from.lane === hover.lane) entries.add(link.to.entry);
     }
     return { primary, entries };
   });
@@ -946,6 +1015,8 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     editOpen,
     insert: (type: InsertableType) => insert(type),
     insertCall: insert,
+    setArguments,
+    insertStatement,
     deleteOpen,
     pick,
     boundBody,

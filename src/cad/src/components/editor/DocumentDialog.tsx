@@ -500,6 +500,13 @@ export function InsertDialog(props: { inserts: Inserts; pending: PendingInsert; 
     return typeof v?.mimeType === "string" ? v.mimeType : undefined;
   };
   const target = () => props.pending.target;
+  /** The role chosen in the toolbar's Insert menu, and why the document can't be used as it, if it can't. */
+  const intended = () => ROLES.find((r) => r.id === props.pending.role);
+  const unfit = () => {
+    const r = intended();
+    const d = inserted();
+    return r && d?.info.status === "ready" && !r.allows(d.info.value, hasPath()) ? `${title()} isn't ${r.takes}, which ${r.label} takes.` : undefined;
+  };
   /** For a field, what a JS file exports, which it is run for: its numbers are what can be picked. */
   const runs = () => {
     const d = inserted();
@@ -545,7 +552,7 @@ export function InsertDialog(props: { inserts: Inserts; pending: PendingInsert; 
   return (
     <section class="cad-editor__dialog" aria-label={`Insert ${title() || "a document"}`} data-feature="insert" data-insert={props.pending.url ?? ""} data-target={target()?.kind ?? ""}>
       <header class="cad-editor__dialog-header">
-        <strong>Insert</strong> <span>{title()}</span>
+        <strong>Insert{intended() ? ` ${intended()!.label}` : ""}</strong> <span>{title()}</span>
         <button class="cad-editor__link" aria-label="close" onClick={() => props.onClose()}>
           ×
         </button>
@@ -554,6 +561,13 @@ export function InsertDialog(props: { inserts: Inserts; pending: PendingInsert; 
         <p class="cad-editor__problem" data-status="unavailable">
           Unavailable: {inserted()?.info.problem}
         </p>
+      </Show>
+      <Show when={unfit()}>
+        {(why) => (
+          <p class="cad-editor__problem" data-status="unfit">
+            {why()}
+          </p>
+        )}
       </Show>
       <Show when={problem()}>
         {(why) => (
@@ -602,7 +616,7 @@ export function InsertDialog(props: { inserts: Inserts; pending: PendingInsert; 
           <div class="cad-editor__segmented" role="radiogroup" aria-label="Use as">
             <For each={roles()}>
               {(role) => (
-                <button role="radio" class="cad-editor__segment" aria-checked={false} disabled={disabled()} title={role.title} onClick={() => void props.inserts.choose(role.id)}>
+                <button role="radio" class="cad-editor__segment" aria-checked={role.id === props.pending.role} disabled={disabled()} title={role.title} onClick={() => void props.inserts.choose(role.id)}>
                   {role.label}
                 </button>
               )}

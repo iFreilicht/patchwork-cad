@@ -27,6 +27,7 @@ import { createBodies } from "./bodies.ts";
 import { Browser, ResultDialog, ViewDialog, viewItems, type BrowserPeer, type ViewsSection } from "./Browser.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
 import { createConfigurations } from "../configurations.ts";
+import { createJointDrag } from "./jointDrag.ts";
 import { createParams } from "./parameters.ts";
 import { ParamsDialog } from "./ParamsDialog.tsx";
 import { createDocumentInfo } from "../documentInfo.ts";
@@ -75,6 +76,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   const [stopAt, setStopAt] = createSignal<number>();
   const model = createModel(props.handle, params.shown, { writeLocks: true, writePoints: true, stopAt });
   const editor = createEditor(props.handle, model, ui);
+  const joints = createJointDrag(editor, params, model);
   createEffect(() => {
     const entry = ui.buildToMarker() ? editor.timeline().entries[editor.marker()] : undefined;
     setStopAt(entry ? editor.source().slice(0, entry.span.start).split("\n").length : undefined);
@@ -838,7 +840,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
 
   return (
     <div class="cad-model cad-model--editor" classList={{ "cad-model--with-code": codeOpen(), "cad-model--with-browser": ui.browserOpen() }} {...modelAttributes(model)} data-open={editor.open()?.name ?? ""} data-selection={selectionKey()} data-rolled-back={rolledBack() ? "true" : "false"} data-marker={editor.marker()}>
-      <Toolbar editor={editor} codeOpen={codeOpen()} onToggleCode={() => setCodeOpen(!codeOpen())} browserOpen={ui.browserOpen()} onToggleBrowser={() => ui.setBrowserOpen(!ui.browserOpen())} onInsert={() => inserts.begin(undefined, undefined, "toolbar")} />
+      <Toolbar editor={editor} codeOpen={codeOpen()} onToggleCode={() => setCodeOpen(!codeOpen())} browserOpen={ui.browserOpen()} onToggleBrowser={() => ui.setBrowserOpen(!ui.browserOpen())} onInsert={(role) => (role ? inserts.beginAs(role) : inserts.begin(undefined, undefined, "toolbar"))} />
       <Show when={ui.browserOpen()}>
         <Browser
           editor={editor}
@@ -857,7 +859,9 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
         <Viewer
           shapes={rolledBack() || model.shown() ? shown() : undefined}
           stale={stale()}
-          pick={editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" ? undefined : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
+          pick={editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" ? undefined : editor.pickTarget()?.kind === "connector" ? "any" : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
+          drag={rolledBack() ? undefined : joints.drag}
+          pose={joints.pose()}
           onPick={pick}
           hoverHighlight={!editor.pickingVersion()}
           pickable={editor.boundBody() === undefined ? undefined : (body) => body === editor.boundBody()}
@@ -1009,7 +1013,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
           onOpen: () => toggle({ kind: "params" }),
         }}
       />
-      <StatusBar model={model} notice={editor.notice()} action={inserts.status() ?? calibration.status() ?? regionStatus()} problems={[...undialogued(), ...heldBack(), ...params.problems()]} context={shownWith()} reference={selectedName.name() ? { code: selectedName.name()!, selected: true } : hoverName.name() ? { code: hoverName.name()!, selected: false } : undefined} />
+      <StatusBar model={model} notice={editor.notice()} action={inserts.status() ?? calibration.status() ?? regionStatus() ?? joints.status()} problems={[...undialogued(), ...heldBack(), ...params.problems()]} context={shownWith()} reference={selectedName.name() ? { code: selectedName.name()!, selected: true } : hoverName.name() ? { code: hoverName.name()!, selected: false } : undefined} />
     </div>
   );
 }
