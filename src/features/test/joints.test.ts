@@ -4,7 +4,7 @@
  */
 import { drawCircle, drawRectangle, drawRoundedRectangle, makeSphere, measureVolume, type Shape3D } from "replicad";
 import { beforeAll, expect, test } from "vitest";
-import { body, Body, decal, edge, fillet, move, revolute, rigid, slider } from "../src/index.ts";
+import { any, body, Body, circle, decal, edge, extrude, fillet, move, plane, rect, revolute, sketch, rigid, slider } from "../src/index.ts";
 import { beginBuild, compose, currentTrace, keyed, draggedJoint, FeatureCache, motion, pick, placementOf, decalsOf, transformPoint, type Matrix } from "../src/runtime.ts";
 import { Ref } from "../src/refs.ts";
 import { describeEdge, describeFace, type Vec } from "../src/geom.ts";
@@ -263,4 +263,57 @@ test("a joint is reused from the cache while its arguments are the same, and pla
   expect(build(60)).not.toBe(first);
   expect(currentTrace().at(-1)).toMatchObject({ cached: false });
   expect(placementOf(build(60))!.joints[0]!.value).toBe(60);
+});
+
+/** A 40 × 40 × 10 plate with a bore of radius 4 at (20, 20), and a pin of radius 4 and 10 tall at (100, 0). */
+const boredPlate = (slot: "through" | "groove" | "none") => {
+  const plate = extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [40, 40] }) }, { name: "s1" }), distance: 10 }, { name: "plate" });
+  const bore = extrude({ sketch: sketch({ plane: plane("XY"), profile: circle({ center: [20, 20], radius: 4 }) }, { name: "s2" }), operation: "cut", target: plate, extent: "through" }, { name: "bore" });
+  // A slot across the bore splits its cylinder into two halves; a groove in it, as for an O-ring, from 6 to 8 high, into a lower and an upper piece.
+  const cut =
+    slot === "none"
+      ? bore
+      : slot === "through"
+        ? extrude({ sketch: sketch({ plane: plane("XY", 10), profile: rect({ from: [0, 19], to: [40, 21] }) }, { name: "s3" }), operation: "cut", target: bore, distance: -10 }, { name: "slot" })
+        : extrude({ sketch: sketch({ plane: plane("XY", 6), profile: circle({ center: [20, 20], radius: 6 }) }, { name: "s3" }), operation: "cut", target: bore, distance: 2 }, { name: "groove" });
+  const pin = extrude({ sketch: sketch({ plane: plane("XY"), profile: circle({ center: [100, 0], radius: 4 }) }, { name: "s4" }), distance: 10 }, { name: "pin" });
+  return { plate, bore, cut, pin };
+};
+
+test("pieces of a face on one surface are one connector, taken from all of them; pieces that aren't stay ambiguous", () => {
+  beginBuild({ lenient: true });
+  const whole = boredPlate("none");
+  const unsplit = revolute({ base: whole.cut, at: whole.bore.side["c"]!, part: whole.pin, to: whole.pin.side["c"]!, angle: 0 }, { name: "j0", variable: true });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "ok" });
+  const axis0 = axisPoint(unsplit, bores(unsplit).length ? bores(unsplit)[0]! : unsplit.topo.faces.findIndex((_, i) => info(unsplit, i).type === "cylinder"));
+
+  // Two halves of the bore, full height: the same axis, at the same height as the whole bore's.
+  beginBuild({ lenient: true });
+  const halves = boredPlate("through");
+  const placed = revolute({ base: halves.cut, at: halves.bore.side["c"]!, part: halves.pin, to: halves.pin.side["c"]!, angle: 0 }, { name: "j1", variable: true });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "ok" });
+  expect(currentTrace().at(-1)!.refs.find((d) => d.param === "at")).toMatchObject({ status: "ok", matches: [expect.any(Number), expect.any(Number)] });
+  const cylinder = (b: Body) => b.topo.faces.findIndex((_, i) => info(b, i).type === "cylinder");
+  expect(round(axisPoint(placed, cylinder(placed)))).toEqual(round(axis0));
+  expect(round(centroid(placed))).toEqual(round(centroid(unsplit)));
+
+  // A lower and an upper piece: on the bore's axis, at the middle of both by their areas, 4.5 high.
+  beginBuild({ lenient: true });
+  const grooved = boredPlate("groove");
+  const pieces = grooved.cut.topo.faces.map((_, i) => i).filter((i) => info(grooved.cut, i).type === "cylinder" && Math.abs(info(grooved.cut, i).radius! - 4) < 1e-9);
+  expect(pieces).toHaveLength(2);
+  const area = pieces.reduce((a, i) => a + info(grooved.cut, i).area, 0);
+  const middle = pieces.reduce((z, i) => z + info(grooved.cut, i).centroid[2] * info(grooved.cut, i).area, 0) / area;
+  const onGroove = revolute({ base: grooved.cut, at: grooved.bore.side["c"]!, part: grooved.pin, to: grooved.pin.side["c"]!, angle: 0 }, { name: "j2", variable: true });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "ok" });
+  const c = centroid(onGroove);
+  expect(round([c[0], c[1]])).toEqual([20, 20]);
+  // The pin's middle on the connector's origin.
+  expect(middle).toBeCloseTo(4.5, 6);
+  expect(c[2]).toBeCloseTo(middle, 6);
+
+  // The plate's top and bottom are parallel planes, not one: still ambiguous.
+  revolute({ base: halves.cut, at: any(halves.plate.end, halves.plate.start), part: halves.pin, to: halves.pin.side["c"]!, angle: 0 }, { name: "j3", variable: true });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "broken" });
+  expect(currentTrace().at(-1)!.refs.find((d) => d.param === "at")).toMatchObject({ status: "ambiguous" });
 });

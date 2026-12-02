@@ -79,32 +79,83 @@ const xAcross = (z: Vec): Vec => {
   return unit(sub(wx, scale(z, dot(wx, z))));
 };
 
-/**
- * The connector of a face or an edge of a body that lies as `placement` places it, as Fusion's
- * joint origins snap: a planar face's centroid and outward normal; a cylinder's axis, where the
- * face's centroid is along it; a circular edge's centre and axis; a straight edge's middle and
- * direction. Its x is the rule of `xAcross` in the body's own coordinates, so that it turns with a
- * placed body: a chain's second joint measures its angle from the first arm, not from the world.
- */
-function connector(shape: Shape, kind: Kind, placement: Matrix): Frame {
+/** Where a face or an edge would put a connector on its own: the kind of its surface or curve, an origin and a z, and how much of it there is. */
+interface Piece {
+  type: "plane" | "cylinder" | "circle" | "line";
+  origin: Vec;
+  z: Vec;
+  radius: number;
+  size: number;
+}
+
+function pieceOf(shape: Shape, kind: Kind): Piece {
   const info = describe(shape, kind);
-  let origin: Vec;
-  let z: Vec;
-  if (info.kind === "face" && info.type === "plane") [origin, z] = [info.centroid, info.dir!];
-  else if (info.kind === "face" && info.type === "cylinder") {
+  if (info.kind === "face" && info.type === "plane") return { type: "plane", origin: info.centroid, z: unit(info.dir!), radius: 0, size: info.area };
+  if (info.kind === "face" && info.type === "cylinder") {
     const o = oc();
     const ad = new o.BRepAdaptor_Surface(o.TopoDS.Face(shape), true);
     const location = ad.Cylinder().Axis().Location();
     const p: Vec = [location.X(), location.Y(), location.Z()];
     ad.delete();
-    z = unit(info.dir!);
-    origin = add(p, scale(z, dot(sub(info.centroid, p), z)));
-  } else if (info.kind === "edge" && info.type === "circle") [origin, z] = [info.center!, info.dir!];
-  else if (info.kind === "edge" && info.type === "line") [origin, z] = [info.centroid, info.dir!];
-  else throw new FeatureError(`a connector is a planar or cylindrical face or a straight or circular edge, not a ${info.type === "other" ? "free-form" : info.type} ${kind}`);
-  z = unit(z);
+    const z = unit(info.dir!);
+    return { type: "cylinder", origin: add(p, scale(z, dot(sub(info.centroid, p), z))), z, radius: info.radius!, size: info.area };
+  }
+  if (info.kind === "edge" && info.type === "circle") return { type: "circle", origin: info.center!, z: unit(info.dir!), radius: info.radius!, size: info.length };
+  if (info.kind === "edge" && info.type === "line") return { type: "line", origin: info.centroid, z: unit(info.dir!), radius: 0, size: info.length };
+  throw new FeatureError(`a connector is a planar or cylindrical face or a straight or circular edge, not a ${info.type === "other" ? "free-form" : info.type} ${kind}`);
+}
+
+/** Lengths and angles under this are none, as OCCT's confusion and angular precision. */
+const SAME = 1e-6;
+
+/**
+ * Whether pieces of faces or edges lie on one surface or curve, so that they are one connector, as
+ * pieces of a face in one plane are one sketch plane (research/24-piece-names.md): a split face's
+ * pieces in one plane, facing one way, on one cylinder, or a split edge's on one circle or line.
+ */
+function oneSurface(pieces: readonly Piece[]): boolean {
+  const [first, ...rest] = pieces;
+  if (!first) return false;
+  return rest.every((p) => {
+    if (p.type !== first.type || Math.abs(p.radius - first.radius) > SAME) return false;
+    const along = dot(p.z, first.z);
+    if (first.type === "plane" ? along < 1 - SAME : Math.abs(along) < 1 - SAME) return false;
+    const apart = sub(p.origin, first.origin);
+    if (first.type === "plane") return Math.abs(dot(apart, first.z)) < SAME;
+    if (first.type === "circle") return Math.hypot(...apart) < SAME;
+    // On one axis: their origins are apart along it alone.
+    return Math.hypot(...sub(apart, scale(first.z, dot(apart, first.z)))) < SAME;
+  });
+}
+
+/** Whether faces or edges, as a reference resolves to several, are one connector (`oneSurface`). */
+const oneConnector = (kind: Kind) => (shapes: Shape[]) => {
+  try {
+    return oneSurface(shapes.map((s) => pieceOf(s, kind)));
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The connector of faces or edges of a body that lies as `placement` places it, as Fusion's joint
+ * origins snap: a planar face's centroid and outward normal; a cylinder's axis, where the face's
+ * centroid is along it; a circular edge's centre and axis; a straight edge's middle and direction.
+ * Pieces of one surface or curve (`oneSurface`) are one connector, at the middle of all of them by
+ * their areas or lengths, e.g. a bore that a later cut split. Its x is the rule of `xAcross` in the
+ * body's own coordinates, so that it turns with a placed body: a chain's second joint measures its
+ * angle from the first arm, not from the world.
+ */
+function connector(shapes: readonly Shape[], kind: Kind, placement: Matrix): Frame {
+  const pieces = shapes.map((s) => pieceOf(s, kind));
+  const first = pieces[0]!;
+  const total = pieces.reduce((sum, p) => sum + p.size, 0);
+  const middle = total > 0 ? scale(pieces.reduce<Vec>((sum, p) => add(sum, scale(p.origin, p.size)), [0, 0, 0]), 1 / total) : first.origin;
+  // On a plane, the middle stays in it; on an axis or a circle, it is projected back onto it.
+  const origin = first.type === "plane" ? middle : add(first.origin, scale(first.z, dot(sub(middle, first.origin), first.z)));
+  const z = first.z;
   const x = transformDir(placement, xAcross(unit(transformDir(invert(placement), z))));
-  return { origin, z, x };
+  return { origin: first.type === "circle" ? first.origin : origin, z, x };
 }
 
 // ---------- joints ----------
@@ -159,12 +210,13 @@ function joint(kind: Joint["kind"]) {
           if (!Array.isArray(range) || range.length !== 2 || !range.every(finite) || range[0] > range[1]) throw new FeatureError(`range: expected [from, to] with from ≤ to, got ${JSON.stringify(range)}`);
           if (value < range[0] || value > range[1]) throw new FeatureError(`${param}: ${value} is outside its range, ${range[0]} to ${range[1]}`);
         }
-        const [onBase] = ctx.resolve(base, "at", at, false);
-        const [onPart] = ctx.resolve(part, "to", to, false);
+        // Pieces of a face or an edge that a later feature split are one connector, if they lie on one surface or curve.
+        const onBase = ctx.resolve(base, "at", at, oneConnector(at.kind));
+        const onPart = ctx.resolve(part, "to", to, oneConnector(to.kind));
         const basePlacement = placementOf(base);
         const partPlacement = placementOf(part);
-        const fb = connector(onBase!, at.kind, basePlacement?.matrix ?? IDENTITY);
-        const fp = connector(onPart!, to.kind, partPlacement?.matrix ?? IDENTITY);
+        const fb = connector(onBase, at.kind, basePlacement?.matrix ?? IDENTITY);
+        const fp = connector(onPart, to.kind, partPlacement?.matrix ?? IDENTITY);
         const placed: Frame = { origin: add(fb.origin, scale(fb.z, offset)), z: flip ? fb.z : scale(fb.z, -1), x: turned(fb.x, fb.z, angle) };
         const m = compose(frameMatrix(placed), invert(frameMatrix(fp)));
         const o = oc();
