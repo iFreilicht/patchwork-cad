@@ -23,7 +23,7 @@ export type ParamSpec =
   /** A point of a plane, `[x, y]`, e.g. where a decal's middle lies on its face. */
   | { kind: "point"; label: string; optional?: boolean; default?: readonly [number, number] }
   /** A file's content, given by an import, e.g. an image's bytes (research/21, "Files as modules"). */
-  | { kind: "file"; label: string; optional?: boolean; accepts: "image" }
+  | { kind: "file"; label: string; optional?: boolean; accepts: "image" | "step" }
   /** Code that makes shapes, e.g. a function with replicad calls; edited as code, not in a form. */
   | { kind: "code"; label: string; optional?: boolean };
 
@@ -122,6 +122,15 @@ export const schemas = {
       width: { kind: "length", label: "Width" },
       center: { kind: "point", label: "Center", optional: true, default: [0, 0] },
       angle: { kind: "number", label: "Angle", optional: true, default: 0 },
+    },
+  },
+  step: {
+    label: "STEP",
+    icon: "Box",
+    // Its body is new: its faces are all it made.
+    hover: "faces",
+    params: {
+      file: { kind: "file", label: "File", accepts: "step" },
     },
   },
   body: {

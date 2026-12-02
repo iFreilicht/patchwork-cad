@@ -22,6 +22,7 @@ CAD_MEASURE=1 pnpm test:e2e --workers=1 cad-measure-features      # rebuild timi
 ## Layout
 
 - `site/`: a minimal copy of [patchwork.inkandswitch.com](https://github.com/inkandswitch/patchwork.inkandswitch.com). The base modules are served same-origin from `@inkandswitch/patchwork-pkg-base`. The build replaces the remote URLs hardcoded in them (`REMOTE_URLS` in `vite.config.ts`) and fails if one disappears in an upgrade. Both sync-server URLs are compiled in as sentinels (`sentinels.ts`).
+- `e2e/assets/`: files the specs upload. `block.step`, a 40 × 20 × 10 block with a bore of radius 5, is written by OCCT 8.0 through replicad 1.1.0's `blobSTEP`.
 - `e2e/stack.ts`: starts `subduction_cli` and the site server, by default on free ports with fresh storage. It serves a copy of `dist/` with the sentinels replaced by the local Subduction server and by a local sink that counts connections to the classic sync server, which nothing serves.
 - `e2e/server.ts`: the site server, in place of `vite preview`, with the same CORS and immutable-asset headers. It also serves tool packages live as static modules (`/packages/<name>/`, appended to `/modules.json`), so they are installed for every account without pushwork, and it logs every request.
 - `e2e/egress.ts`: an HTTP proxy that records and refuses every request. Each browser context uses it, and loopback bypasses it, so every non-local request from every page and worker ends up here.

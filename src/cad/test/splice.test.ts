@@ -187,4 +187,6 @@ test("generated code imports the library functions it calls, `text` only where i
   // An import's attribute, or a variable named text, is no call.
   expect(usedFunctions('import logo from "automerge:x" with { type: "text" };')).toEqual([]);
   expect(usedFunctions("svg(text)")).toEqual(["svg"]);
+  expect(usedFunctions("step({ file: bracket })")).toEqual(["step"]);
+  expect(usedFunctions("move({ body: b, x: step * 2 })")).toEqual(["move"]);
 });

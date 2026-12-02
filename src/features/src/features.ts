@@ -382,6 +382,50 @@ export const decal = markReusable(defineFeature<{ body: Body; face: Ref; image: 
   },
 }));
 
+// ---------- STEP files ----------
+
+let stepFiles = 0;
+
+/**
+ * The shapes of a STEP file's bytes, or its text, read with OCCT's `STEPControl_Reader` as replicad's
+ * `importSTEP` reads them, but synchronously, as the bytes are at hand (research/21, "Files as modules").
+ */
+function readStep(file: Uint8Array | string): Shape {
+  const bytes = typeof file === "string" ? new TextEncoder().encode(file) : file;
+  if (!(bytes instanceof Uint8Array)) throw new FeatureError(`file: expected a STEP file's bytes or text, got ${file === undefined ? "nothing" : typeof file}`);
+  // ISO 10303-21's files start with their magic, after white space or a byte order mark at most.
+  const head = new TextDecoder().decode(bytes.subarray(0, 64)).replace(/^\uFEFF?\s*/, "");
+  if (!head.startsWith("ISO-10303-21")) throw new FeatureError("file: it isn't a STEP file");
+  const o = oc();
+  const fs = (o as unknown as { FS: { writeFile(path: string, data: Uint8Array): void; unlink(path: string): void } }).FS;
+  const path = `/patchwork-cad-${++stepFiles}.step`;
+  fs.writeFile(path, bytes);
+  const reader = new o.STEPControl_Reader();
+  try {
+    if (reader.ReadFile(path) !== o.IFSelect_ReturnStatus.IFSelect_RetDone) throw new FeatureError("file: the STEP file can't be read");
+    reader.TransferRoots(progress());
+    const shape = reader.OneShape();
+    if (shape.IsNull() || subShapes(shape, "face").length === 0) throw new FeatureError("file: the STEP file has no shapes with faces");
+    return shape;
+  } finally {
+    reader.delete();
+    fs.unlink(path);
+  }
+}
+
+/**
+ * A body of a STEP file (research/21, "Files as modules"): `step({ file: bracket })`, where `bracket`
+ * is an import's bytes. All its shapes are one body, its faces named by their centroids, as
+ * `body()` names an adopted shape's (research/11), `step1.faceAt([…])`; it can be joined, cut and
+ * filleted as any other. Model units are millimetres: OCCT converts the file's own units to them.
+ */
+export const step = markReusable(defineFeature<{ file: Uint8Array | string }, Body>({
+  type: "step",
+  ...schemas.step,
+  fallback: (_, name) => emptyBody(name),
+  build: ({ file }, ctx) => adoptShape(readStep(file), ctx.name),
+}));
+
 // ---------- adopting shapes ----------
 
 type Adoptable = AnyShape | Body;
@@ -402,6 +446,11 @@ const isNamed = (value: unknown): value is Readonly<Record<string, unknown>> => 
 function adoptOne(value: unknown, name: string): Body {
   const shape = value instanceof Body ? value.topo.shape : value instanceof ReplicadShape ? copyShape(value.wrapped as Shape) : undefined;
   if (!shape) throw new FeatureError(`expected a shape, got ${value === undefined ? "nothing" : typeof value}`);
+  return adoptShape(shape, name);
+}
+
+/** A body of an OCCT shape without history, its faces named by their centroids (`adoptOne`). */
+function adoptShape(shape: Shape, name: string): Body {
   const faces = subShapes(shape, "face");
   const hist: Hist[] = faces.map((f) => {
     const n: Name = { t: "at", feature: name, near: describeFace(f).centroid };

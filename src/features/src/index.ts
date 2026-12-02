@@ -10,7 +10,7 @@ export type { TextProfileOptions } from "./lettering.ts";
 export { registerFont } from "./text.ts";
 export type { Curve, Fill, Path, Point, Segment } from "./profile.ts";
 export type { ParamSpec } from "./schema.ts";
-export { plane, rect, circle, polygon, sketch, extrude, fillet, chamfer, combine, move, decal, body, delay } from "./features.ts";
+export { plane, rect, circle, polygon, sketch, extrude, fillet, chamfer, combine, move, decal, step, body, delay } from "./features.ts";
 export type { BodySource } from "./features.ts";
 export { paramSchema } from "./params.ts";
 export type { ParamSchema, ParamsSchema, ParametrizedModel } from "./params.ts";

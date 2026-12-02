@@ -93,6 +93,10 @@ test("an SVG is a sketch where it is dropped on a face, and can be one anywhere"
   const roles = (value: unknown) => ROLES.filter((r) => r.allows(value, false)).map((r) => r.id);
   expect(roles(svgFile)).toEqual(["sketch", "decal", "canvas", "import", "annotation"]);
   expect(roles(png)).toEqual(["decal", "canvas", "import", "annotation"]);
+  // A STEP file is a body, and waits where it is dropped on a face.
+  const stepFile = { ...svgFile, extension: "step", mimeType: "application/octet-stream", content: new TextEncoder().encode("ISO-10303-21;") };
+  expect(roles(stepFile)).toEqual(["body", "canvas", "import", "annotation"]);
+  expect(preselects({ kind: "face" }, stepFile)).toBeUndefined();
   expect(ROLES.find((r) => r.id === "sketch")!.allows(svgFile, true)).toBe(false);
   expect(hasAbsoluteSize('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm">')).toBe(true);
   expect(hasAbsoluteSize("<svg width='2in'>")).toBe(true);

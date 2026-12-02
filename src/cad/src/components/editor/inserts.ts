@@ -38,7 +38,7 @@ import type { Editor, SelectionFrom } from "./state.ts";
  * own preselection rule (`preselects`) and its own fields in the dialog.
  */
 export interface Role {
-  id: "import" | "annotation" | "canvas" | "sketch" | "decal";
+  id: "import" | "annotation" | "canvas" | "sketch" | "decal" | "body";
   label: string;
   title: string;
   allows(value: unknown, path: boolean): boolean;
@@ -47,6 +47,8 @@ export interface Role {
 export const ROLES: readonly Role[] = [
   // The curves of an SVG in a sketch, to extrude (research/21, "Sketch from a drawing").
   { id: "sketch", label: "Sketch", title: "Draw its curves in a sketch, to extrude them", allows: (value, path) => !path && isFile(value) && fileKind(value) === "svg" },
+  // A STEP file's shapes as a body (research/21, "Files as modules").
+  { id: "body", label: "Body", title: "Make a body of its shapes", allows: (value, path) => !path && isFile(value) && fileKind(value) === "step" },
   // An image on a face, part of the product (research/21, "Decal").
   { id: "decal", label: "Decal", title: "Put it on a face, as part of the model", allows: (value, path) => !path && isImage(value) },
   // An image on a plane, drawn in the view only (research/21, "Canvas").
@@ -68,13 +70,14 @@ export type DropTarget =
 /**
  * The role a drop of a document whose value is `value` on a target preselects (research/21,
  * "Dropping, pasting, inserting"): on a face, Sketch for an SVG, nothing for an image, which may be a
- * decal, a canvas or an annotation there, and Annotation for anything else.
+ * decal, a canvas or an annotation there, nor for a STEP file, which is a body of its own, and
+ * Annotation for anything else.
  */
 export const preselects = (target: Pick<DropTarget, "kind">, value: unknown): Role["id"] | undefined => {
   if (target.kind === "import") return "import";
   if (target.kind !== "face") return undefined;
   const kind = isFile(value) ? fileKind(value) : undefined;
-  return kind === "svg" ? "sketch" : kind === "image" ? undefined : "annotation";
+  return kind === "svg" ? "sketch" : kind === "image" || kind === "step" ? undefined : "annotation";
 };
 
 /** Whether an SVG is sized in absolute units (mm, cm, in, pt, pc), which `svg()` keeps; one in pixels or without a size has no size of its own. */
@@ -104,7 +107,7 @@ export function pickProblem(title: string, info: Pick<DocumentInfo, "status" | "
     const kind = fileKind(value);
     if (target.kind === "override") return `${title} is a file, and ${field} can only link to a number in a data document.`;
     // A JS file's numbers are its exports, which the dialog runs it for.
-    if (kind !== "json" && kind !== "js") return `${title} is ${kind === "svg" ? "an SVG" : kind === "image" ? "an image" : fileText(value) === undefined ? "a binary" : "a text"} file, which has no number to use for ${field}.`;
+    if (kind !== "json" && kind !== "js") return `${title} is ${kind === "svg" ? "an SVG" : kind === "image" ? "an image" : kind === "step" ? "a STEP" : fileText(value) === undefined ? "a binary" : "a text"} file, which has no number to use for ${field}.`;
   }
   if (search && search.paths.length === 0 && search.complete) return `${title} has no number to use for ${field}.`;
   return undefined;
@@ -317,6 +320,25 @@ export function createInserts(props: {
     if (role === "annotation") return annotate(d.url, anchor, loaded?.value);
     if (role === "sketch") return sketchOf(d.url, d.name, face, point);
     begin(d.url, undefined, "view", d.name, anchor, face, point);
+  };
+
+  /**
+   * Makes a body of a STEP file at the timeline marker (research/21, "Files as modules"), which the
+   * model returns: imported as bytes, once. The import and the feature are one change, and the
+   * feature is opened.
+   */
+  const bodyOf = async (url: AutomergeUrl, name: string | undefined) => {
+    const loaded = await load(url).catch((error: unknown) => ({ problem: String((error as Error)?.message ?? error) }));
+    if ("problem" in loaded) return editor.setNotice(`${titleOf(url, name)} can't be read: ${loaded.problem}.`);
+    editor.insertCall("step", (source, analysis) => {
+      const statements = documentStatements(source, analysis.program);
+      const existing = statements.find((s) => s.id === documentId(url, "bytes") && s.name)?.name;
+      const local = existing ?? importName(baseName(url, loaded.value, name), namesIn(analysis));
+      const imported = existing ? undefined : defaultImport(url, loaded.value, loaded.heads, local);
+      if (!existing && imported?.type !== "bytes") return undefined;
+      return { code: `step({ file: ${local} })`, edits: imported ? insertImports(source, analysis.program, [imported]) : [] };
+    });
+    editor.setNotice(undefined);
   };
 
   /**
@@ -685,6 +707,7 @@ export function createInserts(props: {
       if (role === "canvas") return canvas(p);
       if (role === "sketch") return sketchOf(p.url, p.name, p.face, p.point);
       if (role === "decal") return decalOf(p.url, p.name, p.face, p.point);
+      if (role === "body") return bodyOf(p.url, p.name);
       await importDocuments([{ url: p.url, ...(p.name ? { name: p.name } : {}) }]);
     },
     async pick(path) {

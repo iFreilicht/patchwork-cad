@@ -3,7 +3,7 @@ import { schemas, type FeatureType } from "@patchwork-cad/features/schema";
 import { inToolbar, type Editor } from "./state.ts";
 
 /**
- * Adds features at the timeline marker, those with a form; body() adopts code, so it is written, not added (research/11), and a decal is a document's role.
+ * Adds features at the timeline marker, those with a form; body() adopts code, so it is written, not added (research/11), and a decal and a STEP body are a document's role.
  * Insert opens the document dialog for a document to insert (research/21, "Dropping, pasting, inserting").
  */
 export function Toolbar(props: { editor: Editor; codeOpen: boolean; onToggleCode: () => void; browserOpen: boolean; onToggleBrowser: () => void; onInsert: () => void }) {
