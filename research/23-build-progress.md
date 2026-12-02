@@ -137,15 +137,30 @@ A new worker until OCCT is ready, warm, median of 5: 111 ms in Chromium, 364 ms 
 
 ### The view
 
-Three layers, cheapest first; the first two are built:
+The view never shows what may still change as if it were built. No face can be told final before the build ends, as a later feature may still cut into it; but a body doesn't change once made ([24](24-feature-caching.md#bodies-dont-change)), so a body that `main` returns is final as soon as the feature that makes it is done. Three layers, cheapest first; the first two are built:
 
-1. **The last result, stale where the build hasn't reached it.** The view keeps the last shapes while building. A face is stale until every feature that created or changed it has run in this build, and shown as it was once they have; the new geometry only arrives with the result. Faces carry the features that made them ([12](12-hover-highlighting.md#design)), but not those that only changed them, e.g. the cut that makes a hole in a face, so a face with a hole whose radius changed would count as up to date while the cut waits. `Topo.faceOps` therefore records, per face, every feature along its history that created, split or modified it ([`topo.ts`](../src/features/src/topo.ts)); `shapers` turns them into the meshes' faces by feature. Building the plate (244 features) in Node took about 3.8 s with and without them, naming 400–660 ms either way, which the host's load (about 15) spread more than any difference. The worker does nothing more while building: the view paints the progress onto the model.
+1. **Each returned body once it is final, the others see-through.** The worker reads from the code which features' variables `main` returns, and as which output (`return { plate: notched }`, `return [a, b]`; [`deps.ts`](../src/cad/src/model/deps.ts)), and once such a feature is done, it sends the body's mesh, or only its key when the view already shows that body (`bodyDone` in [`protocol.ts`](../src/cad/src/kernel/protocol.ts)). The view keeps the last result, replaces each body the build is done with, and draws the others see-through until the result arrives; a body the last result didn't have shows once it is final, so a model's first build, where progress matters most, shows its bodies one by one. The worker meshes the body with replicad-evaluator's options, so the meshing at the end reuses that mesh (`meshable` keeps a body's meshes by their options); sending it costs no measurable time: medians of the worker's build time in Chromium, two runs each alternately, at a host load of 13–40, with every feature rerun:
+
+   | | without | with |
+   |---|---|---|
+   | M4 (two returned bodies), 12 builds | 32.9, 30.7 ms | 31.8, 31.1 ms |
+   | Plate with cuts (244 features), 6 builds | 2,381, 2,397 ms | 2,309, 2,372 ms |
+
+   The page receives a changed body's mesh twice, with the result again, which these times don't include. A returned value that isn't a feature's variable, e.g. a shape that `main` computes in its `return`, and every body of a `main` that returns anywhere but at its end, waits for the result; rolled back to the marker, the view shows every body see-through until the result, as only what `main` returns is reported.
+   - **Features run in code order.** An unchanged body that the code makes after the edited, slow feature stays see-through until the build reaches it: the edit may still change it, e.g. through a parameter or a Custom Script, which only the build tells ([24](24-feature-caching.md#where-an-edit-lands)). With the cache, the build reaches it within milliseconds of the slow feature.
 2. **Changed sketches at once.** A sketch's done message carries its outline, and the view draws the outlines that are new or differ from the last build's, as sketches are drawn, until the result arrives: a new profile shows before the booleans that use it.
 3. **Intermediate bodies, within a budget: not built.** Meshing every feature's result triples a build ([results](#reporting-cost)); within 10 % of the time, the model would grow a few times per second. But it replaces the old result with an unfinished one, e.g. holes without their fillets, which may read as a regression, and it would help most in a model's first build, which no cache speeds up and which meshing slows down most.
 
-#### The look of stale faces
+A model with two slow returned bodies (`cad-progress.spec.ts`), the base made before the peg:
 
-Stale faces have to look inactive next to built ones in both themes, from every angle. Bodies are a grey between background and text ([14](14-edge-contrast.md)), which in dark mode is close to the background, so a darker or less saturated grey hardly shows, and shading changes lightness with the angle anyway. Five looks, compared on M3 paused after its upright, when only the base's bottom face is built (`cad-progress.spec.ts` with a temporary switch):
+| | light | dark |
+|---|---|---|
+| an edit of the peg: the base is final at once, the peg see-through, its new sketch outlined | ![](23-build-progress/view/view-light-edit.png) | ![](23-build-progress/view/view-dark-edit.png) |
+| its first build after a reload: the base once it is final; the peg's sketch outlined | ![](23-build-progress/view/view-light-first.png) | ![](23-build-progress/view/view-dark-first.png) |
+
+#### The look of stale bodies
+
+What may still change has to look inactive next to what is built, in both themes, from every angle. Bodies are a grey between background and text ([14](14-edge-contrast.md)), which in dark mode is close to the background, so a darker or less saturated grey hardly shows, and shading changes lightness with the angle anyway. Five looks, compared on M3 paused after its upright, with every face stale but the base's bottom one:
 
 | | light | dark |
 |---|---|---|
@@ -159,9 +174,9 @@ Stale faces have to look inactive next to built ones in both themes, from every 
 
 - **Flat** is hardly visible in dark mode. **Hatched** is loud in light mode and faint in dark mode, and reads as a texture of the material rather than as inactive.
 - **Edges only** is the strongest, but the old faces vanish, which reads as removed rather than as waiting.
-- **See-through** is clear in both themes whatever the shading: stale faces are those of the bodies that can't be picked (25 % opacity), so inactive looks the same everywhere in the view, as rolled-back and suppressed features are drawn in CAD systems. Edges stay, so the shape stays legible. Hatching adds nothing to it.
+- **See-through** is clear in both themes whatever the shading: stale bodies look as the bodies that can't be picked (25 % opacity), so inactive looks the same everywhere in the view, as rolled-back and suppressed features are drawn in CAD systems. Edges stay, so the shape stays legible. Hatching adds nothing to it.
 
-With per-feature caching ([24](24-feature-caching.md#where-an-edit-lands)), only the features an edit changes and those that use them run; the others are done at once, so the waiting entries and the stale faces are what the edit affects.
+With per-feature caching ([24](24-feature-caching.md#where-an-edit-lands)), only the features an edit changes and those that use them run; the others are done at once, so the waiting timeline entries are what the edit affects, and a returned body that the code makes before them is final at once.
 
 ### Aborting and superseded builds
 
@@ -194,7 +209,7 @@ Typists faster than the pause get the result 0.2–0.45 s sooner and one build i
 1. The hook and the progress message, forwarded by the engine. This alone removes the 10 s limit on builds ([Reporting](#reporting)).
 2. The status bar: "Building…" at once; after a delay the running feature, elapsed time, Abort; the estimate from the previous build, stored per user.
 3. Build states in the timeline and the code pane, with statuses as features finish.
-4. The stale view and changed sketches at once.
+4. The view: each returned body once it is final, the others see-through; changed sketches at once.
 5. Typing pauses for slow models; "Build again" after an abort.
 6. A setting to try with users: building up to the marker.
 
@@ -207,14 +222,14 @@ Steps 1–5 of the [suggested order](#suggested-order):
 - **Progress:** the model turns the events into a progress state ten times a second, once a build has run for 0.5 s, and keeps it at least 0.5 s, full at the end ([`createModel.ts`](../src/cad/src/components/createModel.ts)); estimates, times and texts are in [`progress.ts`](../src/cad/src/components/progress.ts).
 - **Status bar:** "Building…" at once in place of the last build time; from 0.5 s the running feature, the ribbed bar, the elapsed time, from 10 s the remaining time, and Abort; after a slow build its slowest feature, e.g. "build 6.1 s, slowest a 2.0 s" ([`StatusBar.tsx`](../src/cad/src/components/StatusBar.tsx)). Without motion where the user asks for reduced motion.
 - **Timeline and code:** entries and lane nodes get `data-build` (done, running, waiting), statuses as features finish, and their last time in the tooltip ([`Timeline.tsx`](../src/cad/src/components/editor/Timeline.tsx)); the code pane ribs the running feature's line ([`CodeEditor.tsx`](../src/cad/src/components/CodeEditor.tsx)).
-- **View:** `Topo.faceOps` and `shapers` in the library; the meshes' `shapers`; the viewer's `built` (the features done), whose stale faces take the see-through material by their geometry groups, and the outlines of changed sketches from `changedSketches` ([`Viewer.tsx`](../src/cad/src/components/Viewer.tsx), [`progress.ts`](../src/cad/src/components/progress.ts)), in the editor and the viewer.
+- **View:** the worker's `outputsOf` (the returned variables of features, from `analyze`, `timeline` and `graph`), its `bodyDone` messages with `resultMesh`, and the meshes' `key` ([`worker.ts`](../src/cad/src/kernel/worker.ts)); the engine's `body` event; the model's `shown` and `stale` from `whileBuilding`; the viewer's `stale` shapes, which take the see-through material, and the outlines of changed sketches from `changedSketches` ([`Viewer.tsx`](../src/cad/src/components/Viewer.tsx), [`progress.ts`](../src/cad/src/components/progress.ts)), in the editor and the viewer.
 - **Typing pauses:** `edited` in [`createModel.ts`](../src/cad/src/components/createModel.ts), `PAUSE_MS` and `fullTime` in [`progress.ts`](../src/cad/src/components/progress.ts); `cad-pause.spec.ts` checks that two quick edits of a slow model build once, with "Building…" meanwhile, and that a fast model builds on each, in every browser.
 - **Trying it out:** the library's `delay(seconds)` waits as a slow feature would ([`features.ts`](../src/features/src/features.ts)). Like any feature it is reused while its seconds are the same ([24](24-feature-caching.md)), unlike a closure that reads the clock; `delay({ seconds, body })` also waits whenever its body changes and passes the body on, so that it sits in the chain like a slow fillet.
-- **Tests:** `cad-progress.spec.ts` builds three features of 2 s each under a 5 s watchdog in every browser, with the states of the status bar, the timeline and the code pane on the way and an estimate in the second build, aborts a 60 s feature, and pauses M3's build twice, in light and dark mode, for its stale faces and the hole's new outline (screenshots with `CAD_SHOTS`); and checks that `delay()` waits again only when its arguments change; the library's `progress.test.ts` checks that a cut into a face counts among its features.
+- **Tests:** `cad-progress.spec.ts` builds three features of 2 s each under a 5 s watchdog in every browser, with the states of the status bar, the timeline and the code pane on the way and an estimate in the second build, aborts a 60 s feature, builds a model with two slow returned bodies in light and dark mode, where an edit of the second leaves the first final at once and the second see-through with its new sketch, and after a reload the first shows alone with the mesh the result has (screenshots with `CAD_SHOTS`), and checks that `delay()` waits again only when its arguments change; `progress.test.ts` checks `whileBuilding`, and the library's `progress.test.ts` the calls of `onFeature`.
 
 ## Open
 
-- Whether intermediate bodies would communicate progress better than the stale last result; only users can tell, and the first build of a model, where they would help most, is where they cost most.
+- Whether intermediate bodies would communicate progress better than the last result with its final bodies; only users can tell, and the first build of a model, where they would help most, is where they cost most.
 - Progress inside one OCCT operation, and stopping one, which need a `Message_ProgressIndicator` that JS can implement in a custom OCCT build.
 - A cooperative stop between features, which needs a cross-origin-isolated Patchwork; it would keep the feature cache, which an abort loses ([24](24-feature-caching.md#aborting-and-restarts)).
 - Slow typists still build at every key of a slow model; a pause longer than 300 ms would cost every edit more.

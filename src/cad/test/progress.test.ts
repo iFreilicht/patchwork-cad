@@ -1,7 +1,7 @@
-/** Estimating a build's progress from the previous build's feature times (research/23-build-progress.md). */
+/** Estimating a build's progress from the previous build's feature times, and what the view shows meanwhile (research/23-build-progress.md). */
 import { expect, test } from "vitest";
-import { duration, estimate, featureLabel, fullTime, remainingText, timesOf } from "../src/components/progress.ts";
-import type { FeatureTrace } from "../src/kernel/protocol.ts";
+import { duration, estimate, featureLabel, fullTime, remainingText, timesOf, whileBuilding } from "../src/components/progress.ts";
+import type { FeatureTrace, MeshedShape } from "../src/kernel/protocol.ts";
 
 const trace = (name: string, ms: number, cost = ms) => ({ name, ms, cost, cached: cost !== ms }) as FeatureTrace;
 
@@ -51,4 +51,23 @@ test("durations and remaining times in words", () => {
   expect(remainingText(70_000)).toBe("about 2 min left");
   expect(featureLabel({ name: "fillet1", type: "fillet", line: 3, variable: true })).toBe("fillet1");
   expect(featureLabel({ name: "extrude@L12#3", type: "extrude", line: 12, variable: false })).toBe("extrude on line 12");
+});
+
+test("while building, a returned body shows as it will once the build is done with it; the others are stale", () => {
+  const shape = (name: string, key: string | undefined) => ({ name, key }) as MeshedShape;
+  const base = shape("base", "w:1");
+  const peg = shape("peg", "w:2");
+  const text = shape("text", undefined);
+  // Nothing is done yet: everything may change, also a shape that isn't a body.
+  expect(whileBuilding([base, peg, text], new Map()).stale).toEqual(new Set([base, peg, text]));
+  // base is the body shown, peg a new one.
+  const newPeg = shape("peg", "w:3");
+  const both = whileBuilding([base, peg, text], new Map([["base", { key: "w:1", shape: undefined }], ["peg", { key: "w:3", shape: newPeg }]]));
+  expect(both.shapes).toEqual([base, newPeg, text]);
+  expect(both.stale).toEqual(new Set([text]));
+  // Done, but another body than the one shown, without a mesh: it stays stale.
+  expect(whileBuilding([base], new Map([["base", { key: "w:9", shape: undefined }]])).stale).toEqual(new Set([base]));
+  // A first build shows each body once it is done.
+  expect(whileBuilding(undefined, new Map()).shapes).toBeUndefined();
+  expect(whileBuilding(undefined, new Map([["peg", { key: "w:3", shape: newPeg }]])).shapes).toEqual([newPeg]);
 });

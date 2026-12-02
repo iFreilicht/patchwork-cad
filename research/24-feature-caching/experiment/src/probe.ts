@@ -111,23 +111,18 @@ console.log("3. Non-destructive against destructive booleans, over the sweep: fa
             const d = describe(f, "face") as { centroid: readonly number[]; area: number };
             return `${[...b.topo.faceHist[i]!.values()].map(key).sort().join("|")} @${d.centroid.map((x) => x.toFixed(4))} ${d.area.toFixed(4)}`;
           }),
-          ops: b.topo.faces.map((_, i) => [...(b.topo.faceOps?.[i] ?? [])].sort().join(",")),
           edges: b.topo.edges.map((_, i) => [...b.topo.edgeHist[i]!.values()].map(key).sort().join("|")),
         })),
       }));
     };
     const a = destructive(facesOf);
     const b = facesOf();
-    const sorted = (x: typeof a, ops: boolean) => JSON.stringify(x.map((t) => ({ ...t, bodies: t.bodies.map((y) => ({ faces: y.faces.map((f, i) => `${f}${ops ? ` ${y.ops[i]}` : ""}`).sort(), edges: [...y.edges].sort() })) })));
+    const sorted = (x: typeof a) => JSON.stringify(x.map((t) => ({ ...t, bodies: t.bodies.map((y) => ({ faces: [...y.faces].sort(), edges: [...y.edges].sort() })) })));
     if (JSON.stringify(a) === JSON.stringify(b)) same++;
-    else if (sorted(a, false) !== sorted(b, false)) other.push(label(m, p));
-    else {
-      reordered++;
-      if (sorted(a, true) !== sorted(b, true)) other.push(`${label(m, p)} (faceOps only)`);
-    }
+    else if (sorted(a) !== sorted(b)) other.push(label(m, p));
+    else reordered++;
   }
-  const opsOnly = other.filter((o) => o.endsWith("(faceOps only)")).length;
-  console.log(`  ${same + reordered + other.length - opsOnly} builds: ${same} the same, ${reordered} with the same faces and edges in another order, ${other.length - opsOnly} with other faces, edges, statuses or references; faceOps differ in ${opsOnly}, e.g. ${other.slice(0, 3).join(", ")}`);
+  console.log(`  ${same + reordered + other.length} builds: ${same} the same, ${reordered} with the same faces and edges in another order, ${other.length} with other faces, edges, statuses or references, e.g. ${other.slice(0, 3).join(", ")}`);
 }
 
 console.log("4. Meshing a body, as the tool did, against meshing a copy, as it does now");

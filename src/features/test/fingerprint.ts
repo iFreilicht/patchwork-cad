@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { getOC } from "replicad";
 import type { Body, Sketch } from "../src/index.ts";
-import { meshable, owners, shapeOf, shapers, type TraceEntry } from "../src/runtime.ts";
+import { meshable, owners, shapeOf, type TraceEntry } from "../src/runtime.ts";
 
 const MESH = { tolerance: 0.1, angularTolerance: 30 };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
@@ -71,9 +71,7 @@ export interface BodyPrint {
   faceNames: string;
   edgeNames: string;
   edgeFaces: string;
-  faceOps: string;
   owners: string;
-  shapers: string;
   mesh?: { faces: string; edges: string };
 }
 
@@ -87,9 +85,7 @@ export function bodyPrint(body: Body, mesh: boolean): BodyPrint {
     faceNames: keys(t.faceHist),
     edgeNames: keys(t.edgeHist),
     edgeFaces: hash(JSON.stringify(t.edgeFaces)),
-    faceOps: hash(JSON.stringify(t.faceOps?.map((s) => [...s].sort()) ?? null)),
     owners: hash(JSON.stringify(owners(body))),
-    shapers: hash(JSON.stringify(shapers(body))),
     ...(mesh ? { mesh: meshOf(body) } : {}),
   };
 }

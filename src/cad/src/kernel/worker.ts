@@ -5,11 +5,14 @@ import * as replicad from "replicad";
 import { createBuilder } from "replicad-evaluator/builder";
 import { createBrowserCodeEvaluator } from "replicad-evaluator/evaluate/browser";
 import * as features from "@patchwork-cad/features";
-import { beginBuild, changedVolume, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapers, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { beginBuild, changedVolume, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
 import { loadFonts, mayDrawText } from "./fonts.ts";
 import { moduleKey, type Imports } from "./imports.ts";
 import { dataNamespace, evaluate, fileNamespace, lineFromStack, type Namespace } from "./modules.ts";
 import { DERIVED, KEYED, prepare, prepareImported, PrepareError, PROVIDED, type Resolve } from "./prepare.ts";
+import { analyze } from "../model/analyze.ts";
+import { graph } from "../model/deps.ts";
+import { timeline } from "../model/timeline.ts";
 import type { BuildParams, BuildTimings, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, ShownSketch, SketchRegion, WorkerRequest, WorkerResponse } from "./protocol.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -327,8 +330,64 @@ function indices(body: features.Body, faces: MeshedShape["faces"], edges: Meshed
     faceIndex: faces.faceGroups?.map((g) => faceIds.indexOf(g.faceId)),
     edgeIndex: edges?.edgeGroups?.map((g) => edgeIds.indexOf(g.edgeId)),
     features: owners(body),
-    shapers: shapers(body),
+    key: keyOf(body),
   };
+}
+
+/** Keys of this worker's bodies (`MeshedShape.key`); a new worker's are new. */
+const workerKey = Math.random().toString(36).slice(2, 10);
+const bodyKeys = new WeakMap<features.Body, string>();
+let bodiesKeyed = 0;
+function keyOf(body: features.Body): string {
+  let key = bodyKeys.get(body);
+  if (key === undefined) bodyKeys.set(body, (key = `${workerKey}:${++bodiesKeyed}`));
+  return key;
+}
+
+/**
+ * A returned body's mesh as the build's result will have it, with replicad-evaluator's options, so
+ * that its meshing at the end reuses this one (`meshable`).
+ */
+function resultMesh(body: features.Body, name: string): MeshedShape {
+  const shape = meshable(body).meshes as unknown as { mesh(o: object): MeshedShape["faces"]; meshEdges(o: object): NonNullable<MeshedShape["edges"]> };
+  const faces = shape.mesh(MESH);
+  const edges = shape.meshEdges({ tolerance: MESH.tolerance, keepMesh: true });
+  return { name, color: undefined, opacity: undefined, faces, edges, ...indices(body, faces, edges) };
+}
+
+/** The returned bodies the last build showed, by output: a body that is done and is one of them needs no new mesh. */
+let shown = new Map<string, features.Body>();
+
+/** How many `return` statements a node has, outside the functions in it. */
+function returns(node: unknown): number {
+  if (Array.isArray(node)) return node.reduce((n: number, child) => n + returns(child), 0);
+  if (!node || typeof node !== "object" || typeof (node as { type?: unknown }).type !== "string") return 0;
+  const type = (node as { type: string }).type;
+  if (type.includes("Function")) return 0;
+  return (type === "ReturnStatement" ? 1 : 0) + Object.entries(node).reduce((n, [k, v]) => (k === "loc" ? n : n + returns(v)), 0);
+}
+
+/**
+ * The outputs that `main` returns each feature's variable as, e.g. `notched` as `plate` in
+ * `return { plate: notched }`, or as itself in `return [a, b]` (research/23, "The view"). A body
+ * doesn't change once made (research/24), so a returned one is final as soon as its feature is
+ * done. Only variables of features count, and only when `main` returns at its end alone.
+ */
+function outputsOf(source: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  try {
+    const analysis = analyze(source);
+    if (returns(analysis.main?.statements ?? []) !== 1) return out;
+    const tl = timeline(source, analysis, []);
+    const g = graph(analysis, tl);
+    for (const u of g.uses) {
+      if (u.role !== "return" || tl.entries[g.declaredBy.get(u.name) ?? -1]?.kind !== "feature") continue;
+      out.set(u.name, [...(out.get(u.name) ?? []), u.output?.key ?? u.name]);
+    }
+  } catch {
+    // The build reports what doesn't parse.
+  }
+  return out;
 }
 
 async function build(id: number, source: string, buildParams: BuildParams | undefined, imports: Imports): Promise<void> {
@@ -351,11 +410,17 @@ async function build(id: number, source: string, buildParams: BuildParams | unde
   const t1 = performance.now();
   buildModule = undefined;
   returned = undefined;
-  // A message per feature, which also tells the engine's watchdog that the build is alive (research/23).
+  const outputs = outputsOf(source);
+  // A message per feature, which also tells the engine's watchdog that the build is alive, and one per returned body once it is final (research/23).
   beginBuild({
     lenient: true,
     cache,
-    onFeature: (t, done) => post(done ? { type: "featureDone", id, feature: brief(t) } : { type: "featureStarted", id, name: t.name, featureType: t.type, line: t.line, variable: t.variable }),
+    onFeature: (t, done) => {
+      post(done ? { type: "featureDone", id, feature: brief(t) } : { type: "featureStarted", id, name: t.name, featureType: t.type, line: t.line, variable: t.variable });
+      if (!done || t.status !== "ok") return;
+      for (const body of t.results)
+        for (const output of outputs.get(body.name) ?? []) if (body.topo.faces.length > 0) post({ type: "bodyDone", id, output, key: keyOf(body), shape: shown.get(output) === body ? undefined : resultMesh(body, output) });
+    },
   });
   const result = (await builder.buildShapesFromCode(source).finally(() => (buildModule = undefined))) as
     | BuiltShape[]
@@ -373,14 +438,17 @@ async function build(id: number, source: string, buildParams: BuildParams | unde
   // the returned one with the entry's shape.
   const kept = builder.getShapeEntries() as { shape: unknown }[];
   const bodies = new Map(values.flatMap((v) => (v instanceof features.Body ? [[meshable(v).meshes as unknown, v] as const] : [])));
+  const showing = new Map<string, features.Body>();
   const shapes: MeshedShape[] = result.flatMap((shape, i) => {
     if (shape.format === "svg" || !shape.mesh) return [];
     const body = bodies.get(kept[i]?.shape);
+    if (body) showing.set(shape.name, body);
     const edges = shape.edges ?? undefined;
-    const pickable = body ? indices(body, shape.mesh, edges) : { body: undefined, faceIndex: undefined, edgeIndex: undefined, features: undefined, shapers: undefined };
+    const pickable = body ? indices(body, shape.mesh, edges) : { body: undefined, faceIndex: undefined, edgeIndex: undefined, features: undefined, key: undefined };
     return [{ name: shape.name, color: shape.color, opacity: shape.opacity, faces: shape.mesh, edges, ...pickable }];
   });
   lastTrace = [...currentTrace()];
+  shown = showing;
   const timings: BuildTimings = { build: t2 - t1, total: performance.now() - t0 };
   const sketches = values.flatMap((v) => (v instanceof features.Sketch ? shownSketch(v) : []));
   const dropped = values.filter((v) => !(v instanceof features.Sketch)).length - kept.length;
@@ -435,7 +503,7 @@ function answer(request: Exclude<WorkerRequest, { type: "build" | "check" | "exp
       id: request.id,
       shapes: shapes.map((shape, i) => {
         const meshable = shape as unknown as { mesh(o: typeof MESH): MeshedShape["faces"]; meshEdges(o: typeof MESH): NonNullable<MeshedShape["edges"]> };
-        return { name: `${request.feature}:changed:${i}`, color: undefined, opacity: undefined, faces: meshable.mesh(MESH), edges: meshable.meshEdges(MESH), body: undefined, faceIndex: undefined, edgeIndex: undefined, features: undefined, shapers: undefined };
+        return { name: `${request.feature}:changed:${i}`, color: undefined, opacity: undefined, faces: meshable.mesh(MESH), edges: meshable.meshEdges(MESH), body: undefined, faceIndex: undefined, edgeIndex: undefined, features: undefined, key: undefined };
       }),
     });
   } else if (request.type === "refs") {

@@ -1,11 +1,11 @@
 /**
  * Build progress (research/23-build-progress.md): a slow build reports each feature, so the kernel's
  * watchdog limits one feature, not the build; after a delay the status bar shows the running feature,
- * a bar and Abort, the timeline and the code pane what the build is doing, the view which faces it
- * hasn't reached and the sketches it changed, and Abort stops it.
+ * a bar and Abort, the timeline and the code pane what the build is doing, the view the bodies it
+ * is done with and the sketches it changed, and Abort stops it.
  */
 import type { Page } from "@playwright/test";
-import { CAD_MODULES, cadView, createModel, exampleSource, openCode, setModelSource, timelineEntry, vertices } from "../cad.ts";
+import { CAD_MODULES, cadView, createModel, openCode, setModelSource, timelineEntry, vertices } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
 import { bootToFrame } from "../ui.ts";
 
@@ -119,52 +119,63 @@ test("Abort stops a slow build and keeps the last result", async ({ users }) => 
   await expect(timelineEntry(page, "c")).toHaveAttribute("data-status", "ok");
 });
 
-/** M3 busy for `ms` after the upright and after the hole's sketch, with the hole's radius `r`. */
-const slowM3 = (ms: number, r: number) =>
-  exampleSource("m3", [
-    ["export default function", `const busy = (ms) => {\n  const end = performance.now() + ms;\n  while (performance.now() < end);\n};\n\nexport default function`],
-    ["  let body = upright;", `  busy(${ms});\n  let body = upright;`],
-    ["radius: 4 }) });", `radius: ${r} }) });\n  busy(${ms});`],
-  ]);
+/** Two returned bodies, each waiting `seconds` once it is made: the base, then the peg with radius `r`. */
+const twoBodies = (r: number, seconds: number) => `import { circle, delay, extrude, plane, rect, sketch } from "@patchwork-cad/features";
 
-// The view: faces the build hasn't reached, i.e. whose features (also those that only changed them,
-// as the hole changes the back face) haven't all run again, are see-through; a sketch that changed
-// shows at once. Screenshots to `CAD_SHOTS`, if set, in light and dark mode.
+export default function main() {
+  const sketch1 = sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [20, 10] }) });
+  const base = extrude({ sketch: sketch1, distance: 4 });
+  const slowBase = delay({ seconds: ${seconds}, body: base });
+  const sketch2 = sketch({ plane: plane("XY"), profile: circle({ center: [40, 5], radius: ${r} }) });
+  const peg = extrude({ sketch: sketch2, distance: 8 });
+  const slowPeg = delay({ seconds: ${seconds}, body: peg });
+  return { base: slowBase, peg: slowPeg };
+}
+`;
+
+// The view (research/23, "The view"): while a slow build runs, a returned body shows as it will be
+// once the build is done with it, and the others see-through, as they may still change; a sketch that
+// changed shows at once; a first build shows each body once it is final. Screenshots to `CAD_SHOTS`,
+// if set, in light and dark mode.
 for (const colorScheme of ["light", "dark"] as const)
   test.describe(colorScheme, () => {
     test.use({ colorScheme });
-    test("a slow build shows the faces it hasn't reached as stale, and changed sketches at once", async ({ users }) => {
+    test("a slow build shows each returned body once it is final, the others see-through", async ({ users }) => {
       test.setTimeout(120_000);
       const [user] = await users(1);
       const { page } = user!;
       await openModel(page);
       const viewer = page.locator(".cad-model__viewer").first();
-      const stale = async () => Number(await viewer.getAttribute("data-stale"));
+      /** The shown shapes by name, with their vertex counts. */
+      const shapes = async () => Object.fromEntries(((await viewer.getAttribute("data-shapes")) ?? "").split(" ").filter(Boolean).map((s) => s.split(":") as [string, string]));
       const shot = async (name: string) => {
         const shots = process.env["CAD_SHOTS"];
-        if (shots) await viewer.screenshot({ path: `${shots}/stale-${colorScheme}-${name}.png` });
+        if (shots) await viewer.screenshot({ path: `${shots}/view-${colorScheme}-${name}.png` });
       };
-      await setModelSource(page, slowM3(0, 4));
-      await expect(timelineEntry(page, "extrude1")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
-      await expect(cadView(page)).toHaveAttribute("data-state", "ready");
-      expect(await stale()).toBe(0);
-
-      await setModelSource(page, slowM3(2000, 7));
-      // Base and upright have run; the ribs, fillet, chamfer and hole haven't.
-      await expect(timelineEntry(page, "upright")).toHaveAttribute("data-build", "done");
-      await expect.poll(stale).toBeGreaterThan(0);
-      const early = await stale();
-      await shot("1");
-      // The hole's new sketch has run, its cut hasn't: only the faces the cut makes or changes are stale.
-      await expect(timelineEntry(page, "sketch3")).toHaveAttribute("data-build", "done", { timeout: 10_000 });
-      await expect(viewer).toHaveAttribute("data-sketches", /\bsketch3\b/);
-      await expect.poll(stale).toBeLessThan(early);
-      expect(await stale()).toBeGreaterThan(0);
-      await shot("2");
-
+      await setModelSource(page, twoBodies(3, 2));
       await expect(cadView(page)).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
-      expect(await stale()).toBe(0);
-      await expect(viewer).not.toHaveAttribute("data-sketches", /\bsketch3\b/);
+      await expect(viewer).toHaveAttribute("data-shapes", /^base:\d+ peg:\d+$/);
+      await expect(viewer).toHaveAttribute("data-stale", "");
+
+      // An edit of the peg: the base is the body shown, done at once; the peg waits, see-through, and its new sketch shows.
+      await setModelSource(page, twoBodies(5, 2));
+      await expect(timelineEntry(page, "slowPeg")).toHaveAttribute("data-build", "running");
+      await expect(viewer).toHaveAttribute("data-stale", "peg");
+      await expect(viewer).toHaveAttribute("data-sketches", /\bsketch2\b/);
+      await shot("edit");
+      await expect(cadView(page)).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
+      await expect(viewer).toHaveAttribute("data-stale", "");
+      await expect(viewer).not.toHaveAttribute("data-sketches", /\bsketch2\b/);
+      const built = await shapes();
+
+      // A first build, after a reload: the base shows once it is done, as the result will have it, while the peg still waits.
+      await page.reload();
+      await expect(viewer).toHaveAttribute("data-shapes", /^base:\d+$/, { timeout: 60_000 });
+      await expect(cadView(page)).toHaveAttribute("data-state", "building");
+      expect((await shapes())["base"]).toBe(built["base"]);
+      await shot("first");
+      await expect(cadView(page)).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
+      expect(await shapes()).toEqual(built);
     });
   });
 

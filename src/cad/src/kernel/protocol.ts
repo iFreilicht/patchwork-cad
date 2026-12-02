@@ -33,8 +33,12 @@ export interface MeshedShape {
   edgeIndex: number[] | undefined;
   /** The body's faces and edges by the feature that created or split them (research/12). */
   features: Owned | undefined;
-  /** The body's faces by every feature that created or changed them; a running build shows them stale until all of these ran (research/23). */
-  shapers: Record<string, number[]> | undefined;
+  /**
+   * The body's identity in its worker: the same key, the same body, so the same geometry. Bodies don't
+   * change (research/24), so a running build that is done with a returned body tells the view whether
+   * the shown one is still right by its key (research/23, "The view").
+   */
+  key: string | undefined;
 }
 
 /** A polyline in world coordinates, e.g. a path of a sketch's profile. */
@@ -157,6 +161,12 @@ export type WorkerResponse =
   | { type: "featureStarted"; id: number; name: string; featureType: string; line: number | undefined; variable: boolean }
   /** A feature of build `id` is done: its trace without a sketch's regions and size, and without `unused`, which only the whole build tells. */
   | { type: "featureDone"; id: number; feature: FeatureTrace }
+  /**
+   * A body that build `id` returns as output `output` is done, as no later feature changes it
+   * (research/23, "The view"): `shape` is its mesh, or undefined when it is the body the last build
+   * showed there, which has key `key`.
+   */
+  | { type: "bodyDone"; id: number; output: string; key: string; shape: MeshedShape | undefined }
   | { type: "built"; id: number; shapes: MeshedShape[]; sketches: ShownSketch[]; dropped: number; trace: FeatureTrace[]; timings: BuildTimings; heapBytes: number; paramValues: ParamValues }
   | { type: "failed"; id: number; error: ModelError; trace: FeatureTrace[]; timings: BuildTimings; heapBytes: number }
   | { type: "rolledBack"; id: number; shapes: MeshedShape[]; sketches: ShownSketch[] }

@@ -3,7 +3,7 @@
  * how far the running build is. The status bar and the timeline show it once a build has run for a while.
  */
 import type { AutomergeUrl } from "@automerge/automerge-repo";
-import type { FeatureTrace, ShownSketch } from "../kernel/protocol.ts";
+import type { FeatureTrace, MeshedShape, ShownSketch } from "../kernel/protocol.ts";
 
 /** How long a build runs before its progress shows, and how long progress shows at least, so that it doesn't flash. */
 export const PROGRESS_DELAY_MS = 500;
@@ -109,6 +109,30 @@ export function changedSketches(done: ReadonlyMap<string, FeatureTrace>, trace: 
     if (differs) out.push({ name: t.name, outline: t.outline });
   }
   return out;
+}
+
+/** A returned body that a running build is done with: its mesh, or none when the shown one with `key` is still right. */
+export interface FinalBody {
+  key: string;
+  shape: MeshedShape | undefined;
+}
+
+/**
+ * What the view shows while a build's progress shows (research/23, "The view"): the last result
+ * (`shapes`), each body the build is done with as it will be in the new one, and the others stale,
+ * as they may still change; bodies the last result didn't have show once they are done, so that a
+ * model's first build shows each body as soon as it is final.
+ */
+export function whileBuilding(shapes: readonly MeshedShape[] | undefined, bodies: ReadonlyMap<string, FinalBody>): { shapes: MeshedShape[] | undefined; stale: Set<MeshedShape> } {
+  const stale = new Set<MeshedShape>();
+  const out = (shapes ?? []).map((s) => {
+    const done = bodies.get(s.name);
+    if (done?.shape) return done.shape;
+    if (done?.key !== s.key || s.key === undefined) stale.add(s);
+    return s;
+  });
+  for (const [name, done] of bodies) if (done.shape && !out.some((s) => s.name === name)) out.push(done.shape);
+  return { shapes: shapes || out.length ? out : undefined, stale };
 }
 
 /** A feature's name, or for one without a variable its type and line. */

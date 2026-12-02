@@ -280,7 +280,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
    */
   const built = () => {
     const shapes = rolledBack();
-    if (!shapes) return model.shapes() ?? [];
+    if (!shapes) return model.shown() ?? [];
     const consumed = consumedHere().flatMap((name) => meshes().get(name) ?? []);
     return consumed.length ? [...shapes, ...consumed] : shapes;
   };
@@ -322,6 +322,11 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   const shown = createMemo(() => built().filter((s) => !s.body || bodies.shows(s.body)), [], { equals: sameShapes });
   /** Bodies the view would show but this user hid: collaborators' highlights on them show as ghosts. */
   const hidden = createMemo(() => built().filter((s) => s.body && !bodies.shows(s.body)), [], { equals: sameShapes });
+  /**
+   * While a slow build's progress shows, the shown shapes that may still change (research/23, "The
+   * view"); rolled back, all of them, as the build tells only when what main returns is final.
+   */
+  const stale = createMemo(() => (!model.buildStates() ? undefined : rolledBack() ? new Set(shown()) : model.stale()));
   /** While a slow build runs, the outlines of the sketches it changed, shown before the features that use them have run (research/23). */
   const builtSketches = createMemo(() => {
     const states = model.buildStates();
@@ -842,8 +847,8 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
       </Show>
       <div class="cad-editor__stage" ref={stage} tabindex="-1" data-drop="insert">
         <Viewer
-          shapes={rolledBack() || model.shapes() ? shown() : undefined}
-          built={model.buildStates()?.done}
+          shapes={rolledBack() || model.shown() ? shown() : undefined}
+          stale={stale()}
           pick={editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" ? undefined : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
           onPick={pick}
           hoverHighlight={!editor.pickingVersion()}

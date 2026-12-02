@@ -7,17 +7,16 @@ export { resolve, capture } from "./refs.ts";
 export type { Resolution } from "./refs.ts";
 export type { Topo } from "./topo.ts";
 export { describe } from "./geom.ts";
-import { body, chamfer, combine, extrude, fillet, move, sketch } from "./features.ts";
+import { body, chamfer, combine, delay, extrude, fillet, move, sketch } from "./features.ts";
 import { pick as pickRef, type Body, type TraceEntry } from "./feature.ts";
 import { owningFeatures, refForm, withFeaturePrinter, type Name, type Vec } from "./names.ts";
 import { Ref, resolve } from "./refs.ts";
 import { cast, type AnyShape } from "replicad";
 import { boolean, copyShape, oc, subShapes, type Kind } from "./oc.ts";
-import { entities, opsOf } from "./topo.ts";
+import { entities } from "./topo.ts";
 
 /** The built-in features by function name, for recognizing calls and rendering their forms. */
-export const builtins = { sketch, extrude, fillet, chamfer, combine, move, body } as const;
-
+export const builtins = { sketch, extrude, fillet, chamfer, combine, move, body, delay } as const;
 
 /** A shape's triangles and its edges' polylines, as replicad's `mesh` and `meshEdges` give them. */
 interface Meshes {
@@ -100,18 +99,6 @@ export function owners(b: Body): Owned {
     const faces = new Set(owned.faces);
     edgeFaces.forEach((adjacent, edge) => adjacent.some((f) => faces.has(f)) && owned.edges.push(edge));
   }
-  return out;
-}
-
-/**
- * Indices of a body's faces by every feature that created or changed them, also by only modifying
- * them (`Topo.faceOps`): a face shows as it will until all of them have run again (research/23).
- */
-export function shapers(b: Body): Record<string, number[]> {
-  const out: Record<string, number[]> = {};
-  b.topo.faces.forEach((_, face) => {
-    for (const feature of opsOf(b.topo, face)) (out[feature] ??= []).push(face);
-  });
   return out;
 }
 

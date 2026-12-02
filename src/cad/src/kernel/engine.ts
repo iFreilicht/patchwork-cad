@@ -8,7 +8,13 @@ export type BuildResult =
   | { ok: false; source: string; params: BuildParams | undefined; imports: Imports; error: ModelError; trace: FeatureTrace[]; timings: BuildTimings; aborted?: true };
 
 /** What the running build is doing (research/23): it started, one of its features started or is done, or it ended, before the next one starts. */
-export type BuildEvent = { kind: "build" } | { kind: "ended" } | { kind: "started"; name: string; type: string; line: number | undefined; variable: boolean } | { kind: "done"; feature: FeatureTrace };
+export type BuildEvent =
+  | { kind: "build" }
+  | { kind: "ended" }
+  | { kind: "started"; name: string; type: string; line: number | undefined; variable: boolean }
+  | { kind: "done"; feature: FeatureTrace }
+  /** A returned body is final: its mesh, or none when the shown one with `key` is still right. */
+  | { kind: "body"; output: string; key: string; shape: MeshedShape | undefined };
 
 /** The build the worker runs: what it was asked, the features that are done and the one that runs. */
 interface Running {
@@ -186,7 +192,7 @@ export class Engine {
         this.#pending.delete(message.id);
         if (message.type === "requestFailed") pending?.reject(new Error(message.message));
         else pending?.resolve(message);
-      } else if (message.type === "featureStarted" || message.type === "featureDone") this.#progress(message);
+      } else if (message.type === "featureStarted" || message.type === "featureDone" || message.type === "bodyDone") this.#progress(message);
       else this.#finished(message);
       this.#watch();
     });
@@ -235,10 +241,11 @@ export class Engine {
     this.#callbacks.onResult({ ok: false, source: running.source, params: running.params, imports: running.imports, error, trace: running.done, timings: { build: ms, total: ms }, ...(aborted ? { aborted } : {}) });
   }
 
-  #progress(message: Extract<WorkerResponse, { type: "featureStarted" | "featureDone" }>): void {
+  #progress(message: Extract<WorkerResponse, { type: "featureStarted" | "featureDone" | "bodyDone" }>): void {
     const running = this.#running;
     if (!running || running.id !== message.id) return;
-    if (message.type === "featureStarted") {
+    if (message.type === "bodyDone") this.#callbacks.onProgress?.({ kind: "body", output: message.output, key: message.key, shape: message.shape });
+    else if (message.type === "featureStarted") {
       running.feature = message.name;
       this.#callbacks.onProgress?.({ kind: "started", name: message.name, type: message.featureType, line: message.line, variable: message.variable });
     } else {

@@ -1,7 +1,7 @@
-import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import type { DocHandle, UrlHeads } from "@automerge/automerge-repo";
 import { Engine, type BuildEvent, type BuildResult } from "../kernel/engine.ts";
-import { estimate, fullTime, loadTimes, PAUSE_MS, PROGRESS_DELAY_MS, PROGRESS_MIN_MS, SLOW_BUILD_MS, storeTimes, timesOf, type FeatureTimes, type RunningFeature } from "./progress.ts";
+import { estimate, fullTime, loadTimes, PAUSE_MS, PROGRESS_DELAY_MS, PROGRESS_MIN_MS, SLOW_BUILD_MS, storeTimes, timesOf, whileBuilding, type FeatureTimes, type FinalBody, type RunningFeature } from "./progress.ts";
 import type { Imports } from "../kernel/imports.ts";
 import { createImports, headsOf, type ImportedDocument, type ReadImports } from "./imports.ts";
 import type { BuildParams, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, ShownSketch } from "../kernel/protocol.ts";
@@ -42,6 +42,8 @@ export interface BuildStates {
   running: RunningFeature | undefined;
   /** Features that are done in this build, with their new status. */
   done: ReadonlyMap<string, FeatureTrace>;
+  /** The returned bodies it is done with, by output (`whileBuilding`). */
+  bodies: ReadonlyMap<string, FinalBody>;
 }
 
 /** A model document built by one kernel worker: the shared core of every tool that shows the model. */
@@ -49,6 +51,10 @@ export interface Model {
   engine: Engine;
   /** The shapes of the last successful build; they stay while later builds fail. */
   shapes: Accessor<MeshedShape[] | undefined>;
+  /** What the view shows: `shapes`, and while a build's progress shows, the bodies it is done with in their place (`whileBuilding`). */
+  shown: Accessor<MeshedShape[] | undefined>;
+  /** While a build's progress shows, the shown shapes that may still change. */
+  stale: Accessor<ReadonlySet<MeshedShape> | undefined>;
   /** The sketches main returned in the last successful build. */
   sketches: Accessor<ShownSketch[]>;
   error: Accessor<ModelError | undefined>;
@@ -74,6 +80,9 @@ export interface Model {
   /** The followed documents held back at their locks. */
   held: Accessor<HeldDocument[]>;
 }
+
+/** The same shapes in the same order, so that the view keeps what it drew. */
+const sameShapes = (a: readonly MeshedShape[] | undefined, b: readonly MeshedShape[] | undefined) => a === b || (!!a && !!b && a.length === b.length && a.every((s, i) => s === b[i]));
 
 /** The same values of parameters, whichever order their keys are in. */
 const paramsKey = (params: BuildParams | undefined) => (params ? JSON.stringify(Object.entries(params).sort(([a], [b]) => (a < b ? -1 : 1))) : "");
@@ -140,7 +149,7 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   const [buildStates, setBuildStates] = createSignal<BuildStates>();
 
   // Progress (research/23): the running build, its features, and the last build's feature times.
-  let run: { started: number; done: Map<string, FeatureTrace>; running: (RunningFeature & { since: number }) | undefined; last: RunningFeature | undefined; fraction: number; changed: boolean } | undefined;
+  let run: { started: number; done: Map<string, FeatureTrace>; bodies: Map<string, FinalBody>; running: (RunningFeature & { since: number }) | undefined; last: RunningFeature | undefined; fraction: number; changed: boolean } | undefined;
   /** When progress started to show, until it is hidden again. */
   let shownAt: number | undefined;
   let times: FeatureTimes | undefined = loadTimes(handle.url);
@@ -161,26 +170,27 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
     const estimated = times && estimate(times, run.done, run.running, elapsed);
     if (estimated) run.fraction = Math.max(run.fraction, estimated.fraction);
     setProgress({ elapsed, fraction: estimated && run.fraction, remaining: estimated?.remaining, running: run.last, finished: false });
-    if (run.changed || !buildStates()) setBuildStates({ running: run.running && run.last, done: new Map(run.done) });
+    if (run.changed || !buildStates()) setBuildStates({ running: run.running && run.last, done: new Map(run.done), bodies: new Map(run.bodies) });
     run.changed = false;
   };
   const onProgress = (event: BuildEvent) => {
     const now = performance.now();
     if (event.kind === "build") {
-      run = { started: now, done: new Map(), running: undefined, last: undefined, fraction: 0, changed: true };
+      run = { started: now, done: new Map(), bodies: new Map(), running: undefined, last: undefined, fraction: 0, changed: true };
+      // A build that waited starts before the last one's result: the view shows that result until this one's progress shows.
+      setBuildStates(undefined);
       ticker ??= setInterval(tick, 100);
     } else if (!run) return;
     else if (event.kind === "ended") {
-      // Before the result: a waiting build may start right after.
+      // Before the result: a waiting build may start right after. The build states stay until the result shows.
       run = undefined;
-      setBuildStates(undefined);
       const shown = progress();
       if (shown) setProgress({ ...shown, fraction: shown.fraction === undefined ? undefined : 1, remaining: 0, finished: true });
       tick();
     } else if (event.kind === "started") {
       run.last = { name: event.name, type: event.type, line: event.line, variable: event.variable };
       run.running = { ...run.last, since: now - run.started };
-    }
+    } else if (event.kind === "body") run.bodies.set(event.output, { key: event.key, shape: event.shape });
     else {
       run.done.set(event.feature.name, event.feature);
       run.running = undefined;
@@ -204,17 +214,28 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   let current: Plan | undefined;
   const plans = new WeakMap<Imports, Plan>();
 
-  const show = (result: BuildResult) => {
-    setLast(result);
-    setTrace(result.trace);
-    if (result.ok) {
-      setShapes(result.shapes);
-      setSketches(result.sketches);
-      setError(undefined);
-    } else setError(result.error);
-    const plan = plans.get(result.imports);
-    if (plan) setDocuments((plan.locked?.imports === result.imports ? plan.locked : plan.latest).documents);
-  };
+  // In one batch with the build states, so that the view goes from the build's progress to its result at once.
+  const show = (result: BuildResult) =>
+    batch(() => {
+      setLast(result);
+      setTrace(result.trace);
+      setBuildStates(undefined);
+      if (result.ok) {
+        setShapes(result.shapes);
+        setSketches(result.sketches);
+        setError(undefined);
+      } else setError(result.error);
+      const plan = plans.get(result.imports);
+      if (plan) setDocuments((plan.locked?.imports === result.imports ? plan.locked : plan.latest).documents);
+    });
+  const view = createMemo(
+    () => {
+      const states = buildStates();
+      return states ? whileBuilding(shapes(), states.bodies) : { shapes: shapes(), stale: undefined };
+    },
+    undefined,
+    { equals: (a, b) => !!a && !!b && sameShapes(a.shapes, b.shapes) && sameShapes(a.stale && [...a.stale], b.stale && [...b.stale]) },
+  );
   /** Shows what was decided for the current plan, and writes its locks. */
   const finish = (plan: Plan, result: BuildResult, decision: Decision, texts: Record<string, string> = {}) => {
     show(result);
@@ -367,7 +388,7 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
     const at = Object.fromEntries(held().map((h) => [h.doc, h.locked]));
     return (await imports.read(source, at)).imports;
   };
-  const model: Model = { engine, shapes, sketches, error, trace, init, initError, last, building, progress, buildStates, abort: () => engine.abort(), status, params: () => params?.(), paramValues, imports: shownImports, documents, held };
+  const model: Model = { engine, shapes, shown: () => view().shapes, stale: () => view().stale, sketches, error, trace, init, initError, last, building, progress, buildStates, abort: () => engine.abort(), status, params: () => params?.(), paramValues, imports: shownImports, documents, held };
   return model;
 }
 

@@ -141,11 +141,8 @@ export interface ViewerProps {
   /** A right click, not a drag, which pans: the face or edge of a feature-library body under the pointer, if any, and where it was. */
   onContextMenu?: (entity: Entity | undefined, at: { x: number; y: number }) => void;
   highlight?: Highlight[] | undefined;
-  /**
-   * While a build's progress shows, the features it is done with (research/23, "The view"): faces of
-   * the shown shapes whose owning features aren't all done are drawn stale.
-   */
-  built?: { has(feature: string): boolean } | undefined;
+  /** While a build's progress shows, the shapes that may still change (research/23, "The view"): they are drawn see-through. */
+  stale?: ReadonlySet<MeshedShape> | undefined;
   /** Outlines drawn over the model, e.g. of the open sketch, as a hovered edge is. */
   overlays?: Overlay[] | undefined;
   /** The sketches the model shows, drawn as lines on it. */
@@ -1102,6 +1099,7 @@ export function Viewer(props: ViewerProps) {
         return { shape, id: shape.body ?? `#${i}`, mesh, lines, wide };
       });
       container.dataset["vertices"] = String(vertices);
+      container.dataset["shapes"] = shapes.map((s) => `${s.name}:${s.faces.vertices.length / 3}`).join(" ");
       // Indices may name other entities in the new shapes.
       setHovered(undefined);
       setSelected(undefined);
@@ -1120,25 +1118,22 @@ export function Viewer(props: ViewerProps) {
       renders();
       for (const r of rendered) {
         const faded = !pickableShape(r);
-        // Groups of stale faces take the second material (see below).
+        // A stale shape's groups take the second material (see below).
         r.mesh.material = [faded ? fadedFaceMaterial : faceMaterial, staleMaterial];
         if (r.wide) r.wide.material = faded ? fadedEdgeMaterial : edgeMaterial;
       }
       container.dataset["faded"] = rendered.filter((r) => !pickableShape(r)).map((r) => r.id).join(" ");
     });
 
-    // A running build's stale faces (research/23, "The view"): a face is stale until every feature that created or changed it has run again.
+    // A running build's stale shapes (research/23, "The view"): those it isn't done with, which may still change.
     createEffect(() => {
       renders();
-      const built = props.built;
-      let stale = 0;
+      const stale = props.stale;
       for (const r of rendered) {
-        const faces = new Set<number>();
-        if (built) for (const [feature, shaped] of Object.entries(r.shape.shapers ?? {})) if (!built.has(feature)) for (const face of shaped) faces.add(face);
-        r.mesh.geometry.groups.forEach((g, gi) => (g.materialIndex = faces.has(groupEntity(r.shape.faceIndex, gi)) ? 1 : 0));
-        stale += faces.size;
+        const index = stale?.has(r.shape) ? 1 : 0;
+        for (const g of r.mesh.geometry.groups) g.materialIndex = index;
       }
-      container.dataset["stale"] = String(stale);
+      container.dataset["stale"] = rendered.filter((r) => stale?.has(r.shape)).map((r) => r.shape.name).join(" ");
     });
 
     /** The highlighted entities by style, for tests. */
