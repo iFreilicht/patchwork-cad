@@ -123,6 +123,10 @@ export interface FeatureTrace {
   size?: [number, number] | undefined;
   /** A sketch's regions, which an extrusion picks (research/21, "Sketch from a drawing"). */
   regions?: SketchRegion[] | undefined;
+  /** The ids of a sketch's straight segments, which a revolution turns about (`sketch1.line("left")`). */
+  lines?: string[] | undefined;
+  /** The ids of a sketch's paths, which a sweep goes along (`sketch2.path("route")`), open ones first. */
+  paths?: string[] | undefined;
   /** The feature's body or sketch is used by no later feature and not returned by main, so it doesn't show. */
   unused: boolean;
   /** Milliseconds the feature took, and the part spent naming faces and edges. */

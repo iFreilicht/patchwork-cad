@@ -19,6 +19,8 @@ export type Name =
   | ({ t: "blend"; feature: string; edge: Name[] } & Via)
   /** A face a fillet or chamfer creates at a vertex: `fillet1.corner`. */
   | ({ t: "corner"; feature: string } & Via)
+  /** The face a shell or thickening creates as the offset of a face, given as the face's names: `shell1.offset(extrude1.side.front)`. */
+  | ({ t: "offset"; feature: string; face: Name[] } & Via)
   /**
    * An edge without history, named by the names of its adjacent faces (one side for seams); `n`
    * tells apart several edges between the same faces, in OCCT's order, and is 0 in a reference
@@ -75,7 +77,7 @@ const printSegment = (seg: string) => (IDENT.test(seg) ? `.${seg}` : `[${JSON.st
  * Properties of a body and of a feature's names (`Named`), and of every object: a copied feature
  * of such a name, or of one that isn't an identifier, is reached through `of`, `lid.of("end").side.front`.
  */
-export const RESERVED: ReadonlySet<string> = new Set(["side", "start", "end", "corner", "face", "faceAt", "of", "name", "via", "shape", "topo", "then", ...Object.getOwnPropertyNames(Object.prototype)]);
+export const RESERVED: ReadonlySet<string> = new Set(["side", "start", "end", "corner", "face", "offset", "faceAt", "of", "name", "via", "shape", "topo", "then", ...Object.getOwnPropertyNames(Object.prototype)]);
 
 /** A copied feature in a copy's names: `.plate`, or `.of("end")`. */
 export const printCopied = (feature: string) => (IDENT.test(feature) && !RESERVED.has(feature) ? `.${feature}` : `.of(${JSON.stringify(feature)})`);
@@ -131,6 +133,8 @@ export function print(n: Name, hint?: Vec): string {
       return `${printRoot(n)}.face(${printSet(n.edge)})`;
     case "corner":
       return `${printRoot(n)}.corner`;
+    case "offset":
+      return `${printRoot(n)}.offset(${printSet(n.face)})`;
     case "edge": {
       const sides = n.sides.map(printSet).sort();
       return `edge(${sides.join(", ")})${n.n > 1 ? `.nth(${n.n})` : ""}`;
@@ -188,6 +192,9 @@ export function plain(n: Name): Name {
     case "blend":
       out = { ...n, edge: n.edge.map(plain) };
       break;
+    case "offset":
+      out = { ...n, face: n.face.map(plain) };
+      break;
     default:
       out = n;
   }
@@ -222,6 +229,7 @@ function sameBase(a: Name, b: Name): boolean {
     return (someMatch(a0!, b0!) && someMatch(a1, b1)) || (someMatch(a0!, b1) && someMatch(a1, b0!));
   }
   if (a.t === "blend" && b.t === "blend") return rootKey(a) === rootKey(b) && someMatch(a.edge, b.edge);
+  if (a.t === "offset" && b.t === "offset") return rootKey(a) === rootKey(b) && someMatch(a.face, b.face);
   return key(a) === key(b);
 }
 

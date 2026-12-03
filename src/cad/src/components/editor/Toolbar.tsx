@@ -4,17 +4,32 @@ import { ROLES, type Role } from "./inserts.ts";
 import { Menu, type MenuItem } from "./Menu.tsx";
 import type { Editor, ToolbarType } from "./state.ts";
 
-/** The toolbar's groups, as Fusion's Solid tab has them: what makes bodies, what changes them, what comes from documents, what places parts. */
-type Group = "Create" | "Modify" | "Insert" | "Assemble";
+/** The toolbar's groups, as Fusion's Solid tab has them: what makes bodies, what changes them, planes and axes to place them by, what comes from documents, what places parts. */
+type Group = "Create" | "Modify" | "Construct" | "Insert" | "Assemble";
 
 /** The group of each feature the toolbar adds; every one has one. A move makes a copy, but is in Modify, where Fusion has Move/Copy. */
 const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
   sketch: "Create",
   extrude: "Create",
+  revolve: "Create",
+  sweep: "Create",
+  loft: "Create",
   fillet: "Modify",
   chamfer: "Modify",
+  shell: "Modify",
+  draft: "Modify",
   combine: "Modify",
   move: "Modify",
+  rotate: "Modify",
+  // Fusion has them in Create: they make new material.
+  mirror: "Create",
+  linearPattern: "Create",
+  circularPattern: "Create",
+  offsetPlane: "Construct",
+  anglePlane: "Construct",
+  pointsPlane: "Construct",
+  pointsAxis: "Construct",
+  planesAxis: "Construct",
   rigid: "Assemble",
   revolute: "Assemble",
   slider: "Assemble",
@@ -24,7 +39,7 @@ const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
   ball: "Assemble",
 };
 
-const GROUPS: readonly Group[] = ["Create", "Modify", "Insert", "Assemble"];
+const GROUPS: readonly Group[] = ["Create", "Modify", "Construct", "Insert", "Assemble"];
 
 /**
  * Adds features at the timeline marker, from a menu per group, those with a form; body() adopts

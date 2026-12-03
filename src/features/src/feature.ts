@@ -2,13 +2,13 @@
  * Feature types (research/02, "Feature types"): a build function wrapped with a parameter schema
  * and metadata. Calling a feature runs it, records it in the current build's trace and names it.
  */
-import { cast, type AnyShape } from "replicad";
+import { cast, Shape as ReplicadShape, type AnyShape } from "replicad";
 import { refForm, setFeaturePrinter, type Vec } from "./names.ts";
 import type { Joint, Matrix } from "./motion.ts";
-import type { Kind, Shape } from "./oc.ts";
+import { oc, type Kind, type Shape } from "./oc.ts";
 import { argsKey, type FeatureCache, type Outcome } from "./cache.ts";
 import { capture, Named, Ref, resolveAll, weighted } from "./refs.ts";
-import { entities, indexOf, namingTime, type Topo } from "./topo.ts";
+import { entities, indexOf, namingTime, withTopology, type Topo } from "./topo.ts";
 import { arrange, extentOf, RegionRef, regionCode, regionRef, resolveRegion, samplePath, type Arrangement, type Fill, type Frame, type Path, type Region } from "./profile.ts";
 
 import type { ParamSpec } from "./schema.ts";
@@ -72,6 +72,26 @@ export class Body extends Named {
     Object.defineProperty(this, "shape", { get: () => (expose(this), shape), enumerable: true });
     Object.freeze(this);
   }
+}
+
+/**
+ * Checks that parameter `param` is a body of this library. A replicad shape is the likely mistake:
+ * it has no history to name its faces by, and `body()` adopts it (research/11).
+ */
+export function expectBody(value: unknown, param: string): asserts value is Body {
+  if (value instanceof Body) return;
+  if (value instanceof ReplicadShape) throw new FeatureError(`${param}: a replicad shape, not a feature body; wrap it with body(…)`);
+  throw new FeatureError(`${param}: expected a body, got ${value === undefined ? "nothing" : typeof value}`);
+}
+
+/** A body without faces: what a feature that made no body gives in a lenient build, so that the build goes on. */
+export function emptyBody(name: string): Body {
+  const o = oc();
+  const compound = new o.TopoDS_Compound();
+  const builder = new o.TopoDS_Builder();
+  builder.MakeCompound(compound);
+  builder.delete();
+  return new Body(name, withTopology(compound, [], []));
 }
 
 /**
@@ -150,6 +170,26 @@ function frozen<T>(value: T): T {
   return value;
 }
 
+/**
+ * A construction plane or axis that a feature made (research/26, "Construction geometry"), as the
+ * plain data an origin plane or axis is: a plane's frame, an axis's origin and direction. One that
+ * failed is broken, and features that use it fail.
+ */
+export type Datum =
+  | { readonly kind: "plane"; readonly origin: Vec; readonly normal: Vec; readonly xDir: Vec }
+  | { readonly kind: "axis"; readonly origin: Vec; readonly dir: Vec }
+  | { readonly kind: "plane" | "axis"; readonly name: string; readonly broken: string };
+
+const datums = new WeakSet<object>();
+
+/** Marks what a construction feature returns as its result, frozen, which the trace then has (`TraceEntry.datum`). */
+export function markDatum<D extends Datum>(d: D): D {
+  datums.add(d);
+  return Object.freeze(d);
+}
+
+export const isDatum = (x: unknown): x is Datum => typeof x === "object" && x !== null && datums.has(x);
+
 /** Each sketch's regions, computed when they are first asked for. */
 const arrangements = new WeakMap<Sketch, Arrangement>();
 
@@ -198,6 +238,16 @@ export class Sketch {
   /** Every region that a fill of the profile covers, e.g. the letters of a text without their holes. */
   get filled(): RegionRef {
     return new RegionRef(this.name, "filled");
+  }
+
+  /** Its path `id` as a path to sweep along, from its start to its end, e.g. `sketch2.path("route")`. */
+  path(id: string): { readonly sketch: Sketch; readonly path: string } {
+    return Object.freeze({ sketch: this, path: id });
+  }
+
+  /** Its straight segment `id` as an axis, from its start to its end, e.g. `sketch1.line("left")` to revolve about. */
+  line(id: string): { readonly sketch: Sketch; readonly line: string } {
+    return Object.freeze({ sketch: this, line: id });
   }
 }
 
@@ -291,6 +341,8 @@ export interface TraceEntry {
   names?: string[];
   /** The feature's result, if it is a sketch. */
   sketch?: Sketch;
+  /** The feature's result, if it is a construction plane or axis. */
+  datum?: Datum;
   /** What of its input it couldn't use, e.g. an SVG's elements that aren't drawn. */
   warnings?: string[];
   /** Milliseconds the feature took, and how many of them went into naming its result's faces and edges. */
@@ -543,7 +595,7 @@ export interface FeatureDefinition<P extends Record<string, unknown>, R> {
 
 export type Feature<P extends Record<string, unknown>, R> = ((params: P, meta?: FeatureMeta) => R) & { readonly definition: FeatureDefinition<P, R> };
 
-export function defineFeature<P extends Record<string, unknown>, R extends Body | Sketch | Record<string, Body>>(def: FeatureDefinition<P, R>): Feature<P, R> {
+export function defineFeature<P extends Record<string, unknown>, R extends Body | Sketch | Record<string, Body> | Datum>(def: FeatureDefinition<P, R>): Feature<P, R> {
   const call = (params: P, given: FeatureMeta = {}): R => {
     const meta = given.imported && !context.apart ? {} : given;
     if (context.stopAt !== undefined && meta.line !== undefined && meta.line >= context.stopAt) {
@@ -634,6 +686,12 @@ function finish(entry: TraceEntry, outcome: Outcome, uses: Set<Body | Sketch> | 
   if (outcome.failed) {
     entry.status = outcome.status;
     if (outcome.message !== undefined) entry.message = outcome.message;
+    entry.after = [...context.live];
+    onFeature?.(entry, true);
+    return outcome.value;
+  }
+  if (isDatum(outcome.value)) {
+    entry.datum = outcome.value;
     entry.after = [...context.live];
     onFeature?.(entry, true);
     return outcome.value;

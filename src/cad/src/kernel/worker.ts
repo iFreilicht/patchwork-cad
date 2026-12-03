@@ -5,7 +5,7 @@ import * as replicad from "replicad";
 import { createBuilder } from "replicad-evaluator/builder";
 import { createBrowserCodeEvaluator } from "replicad-evaluator/evaluate/browser";
 import * as features from "@patchwork-cad/features";
-import { beginBuild, decalsOf, placementOf, stoppedAt, changedVolume, pieceRewrites, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type Decal, type Joint, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { beginBuild, decalsOf, placementOf, stoppedAt, changedVolume, pieceRewrites, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, sketchLines, datumOutline, type Decal, type Joint, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
 import { loadFonts, mayDrawText } from "./fonts.ts";
 import { moduleKey, type Imports } from "./imports.ts";
 import { dataNamespace, evaluate, fileNamespace, lineFromStack, type Namespace } from "./modules.ts";
@@ -266,6 +266,16 @@ function liveSketches(trace: readonly TraceEntry[], end: number): ShownSketch[] 
   return ran.flatMap((t) => (t.sketch && !used.has(t.sketch) ? shownSketch(t.sketch) : []));
 }
 
+/** How large a construction plane or axis is drawn: as large as the bodies before it, at least 20. */
+function datumSize(t: TraceEntry): number {
+  const o = replicad.getOC();
+  const box = new o.Bnd_Box();
+  for (const b of t.before) o.BRepBndLib.Add(b.topo.shape, box, true);
+  const size = box.IsVoid() ? 0 : Math.sqrt(box.SquareExtent());
+  box.delete();
+  return Math.max(20, size);
+}
+
 /** A trace entry as a feature's progress message sends it: a sketch's outline, which the view shows early, but not its regions; not unused, which only the whole build tells. */
 const brief = (t: TraceEntry): FeatureTrace => ({
   name: t.name,
@@ -280,7 +290,7 @@ const brief = (t: TraceEntry): FeatureTrace => ({
   result: t.result?.name,
   results: t.results.map((b) => b.name),
   names: t.names,
-  outline: t.sketch && !t.sketch.broken ? outline(t.sketch) : undefined,
+  outline: t.sketch && !t.sketch.broken ? outline(t.sketch) : t.datum ? datumOutline(t.datum, datumSize(t)) : undefined,
   warnings: t.warnings,
   unused: false,
   ms: t.ms,
@@ -294,6 +304,8 @@ const serialize = (trace: readonly TraceEntry[], unused: Set<features.Body | fea
   trace.map((t) => ({
     ...brief(t),
     regions: t.sketch && !t.sketch.broken ? regionsOf(t.sketch) : undefined,
+    lines: t.sketch && !t.sketch.broken ? [...sketchLines(t.sketch).keys()] : undefined,
+    paths: t.sketch && !t.sketch.broken ? [...pathsOf(t.sketch.profile).paths].sort((a, b) => Number(a.closed) - Number(b.closed)).map((p) => p.id) : undefined,
     size: t.sketch && !t.sketch.broken ? sizeOf(t.sketch) : undefined,
     unused: t.sketch ? unused.has(t.sketch) : t.results.length > 0 && t.results.every((b) => unused.has(b)),
   }));

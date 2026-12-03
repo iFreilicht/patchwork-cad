@@ -4,31 +4,19 @@
  * replicad doesn't expose OCCT's history. And `body`, which adopts shapes made with replicad (research/11).
  */
 import { Shape as ReplicadShape, type AnyShape } from "replicad";
-import type { BRepAlgoAPI_BuilderAlgo } from "replicad-opencascadejs";
-import { add, cross, describe, describeFace, dist, dot, scale, sub, unit, type Vec } from "./geom.ts";
+import { add, cross, describeEdge, describeFace, dot, scale, sub, type Vec } from "./geom.ts";
 import { imageInfo } from "./image.ts";
-import { key, piece, type Name } from "./names.ts";
-import { boolean, copyShape, listToArray, oc, progress, ShapeIndex, subShapes, type Shape } from "./oc.ts";
+import { key, type Name } from "./names.ts";
+import { boolean, copyShape, listToArray, oc, progress, subShapes, type Shape } from "./oc.ts";
 import type { Ref } from "./refs.ts";
-import { copyOf, propagate, withTopology, type Hist, type History } from "./topo.ts";
-import { Body, buildApart, decalsOf, defineFeature, FeatureError, markReusable, placementOf, setDecals, setPlacement, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
-import { joinRegions, type RegionRef } from "./profile.ts";
+import { copyOf, propagate, withTopology, type Hist, type History, type Topo } from "./topo.ts";
+import { Body, buildApart, decalsOf, defineFeature, emptyBody, expectBody, FeatureError, isDatum, markReusable, placementOf, setDecals, setPlacement, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
+import type { RegionRef } from "./profile.ts";
+import { checkOperation, modification, moveFace, operate, profileFace, simplify, sweepTopo, ZERO_LENGTH, type Operation } from "./ops.ts";
+import { frameOnFace, isFrame, resolvePlane, XY } from "./datums.ts";
 import { schemas } from "./schema.ts";
 
-// ---------- planes and profiles ----------
-
-const PLANES: Record<string, Frame> = {
-  XY: { origin: [0, 0, 0], normal: [0, 0, 1], xDir: [1, 0, 0] },
-  XZ: { origin: [0, 0, 0], normal: [0, -1, 0], xDir: [1, 0, 0] },
-  YZ: { origin: [0, 0, 0], normal: [1, 0, 0], xDir: [0, 1, 0] },
-};
-
-/** An origin plane, moved by `offset` along its normal. XZ faces -Y, so its sketch y axis is +Z. */
-export function plane(name: "XY" | "XZ" | "YZ", offset = 0): Frame {
-  const p = PLANES[name];
-  if (!p) throw new Error(`plane(): unknown plane ${JSON.stringify(name)}`);
-  return { ...p, origin: scale(p.normal, offset) };
-}
+// ---------- profiles ----------
 
 /** An axis-aligned rectangle with segments front (from y0), right, back and left. */
 export function rect({ from, to }: { from: [number, number]; to: [number, number] }): Profile {
@@ -41,56 +29,31 @@ export function circle({ center, radius, id = "c" }: { center: [number, number];
   return { kind: "circle", center, radius, id };
 }
 
+/**
+ * An open path of lines, e.g. to sweep along (`sketch2.path("polyline")`): each key but the last is
+ * a segment id, its value the segment's start point; the last key's point is where it ends.
+ */
+export function polyline(points: Record<string, [number, number]>): Profile {
+  const ids = Object.keys(points);
+  const at = Object.values(points);
+  if (at.length < 2) throw new Error("polyline(): expected at least two points");
+  return {
+    kind: "paths",
+    paths: [{ id: "polyline", start: at[0]!, closed: false, segments: at.slice(1).map((to, i) => ({ id: ids[i]!, curve: { kind: "line" as const, to } })) }],
+    fills: [],
+    warnings: [],
+  };
+}
+
 /** A closed polygon: each key is a segment id, its value the segment's start point; the last segment closes the loop. */
 export function polygon(segments: Record<string, [number, number]>): Profile {
   return { kind: "polygon", points: Object.values(segments), ids: Object.keys(segments) };
 }
 
-/**
- * Sketch frame on a planar face: the origin is the world origin projected onto the plane, x is
- * world X projected (world Y if X is normal to the face). Independent of the face's extent.
- */
-function frameOnFace(face: Shape): Frame {
-  const o = oc();
-  const ad = new o.BRepAdaptor_Surface(o.TopoDS.Face(face), true);
-  if (ad.GetType() !== o.GeomAbs_SurfaceType.GeomAbs_Plane) throw new FeatureError("the sketch plane is not a planar face");
-  const ax = ad.Plane().Axis();
-  let n: Vec = [ax.Direction().X(), ax.Direction().Y(), ax.Direction().Z()];
-  if (face.Orientation() === o.TopAbs_Orientation.TopAbs_REVERSED) n = scale(n, -1);
-  const loc: Vec = [ax.Location().X(), ax.Location().Y(), ax.Location().Z()];
-  ad.delete();
-  const origin = scale(n, dot(n, loc));
-  const wx: Vec = Math.abs(n[0]) > 0.9 ? [0, 1, 0] : [1, 0, 0];
-  const xDir = unit(sub(wx, scale(n, dot(wx, n))));
-  return { origin, normal: n, xDir };
-}
-
-const isFrame = (x: unknown): x is Frame => typeof x === "object" && x !== null && "normal" in x && "xDir" in x;
-
-/**
- * Checks that parameter `param` is a body of this library. A replicad shape is the likely mistake:
- * it has no history to name its faces by, and `body()` adopts it (research/11).
- */
-export function expectBody(value: unknown, param: string): asserts value is Body {
-  if (value instanceof Body) return;
-  if (value instanceof ReplicadShape) throw new FeatureError(`${param}: a replicad shape, not a feature body; wrap it with body(…)`);
-  throw new FeatureError(`${param}: expected a body, got ${value === undefined ? "nothing" : typeof value}`);
-}
-
-/** A body without faces: what a feature that made no body gives in a lenient build, so that the build goes on. */
-export function emptyBody(name: string): Body {
-  const o = oc();
-  const compound = new o.TopoDS_Compound();
-  const builder = new o.TopoDS_Builder();
-  builder.MakeCompound(compound);
-  builder.delete();
-  return new Body(name, withTopology(compound, [], []));
-}
-
 export const sketch = markReusable(defineFeature<{ plane: Frame | Ref; profile: Profile; body?: Body }, Sketch>({
   type: "sketch",
   ...schemas.sketch,
-  fallback: (p, name, message) => new Sketch(name, PLANES["XY"]!, p.profile, message),
+  fallback: (p, name, message) => new Sketch(name, XY, p.profile, message),
   build({ plane, profile, body }, ctx) {
     if (profile?.kind === "paths" && profile.error) throw new FeatureError(profile.error);
     const placed = (frame: Frame) => {
@@ -100,78 +63,47 @@ export const sketch = markReusable(defineFeature<{ plane: Frame | Ref; profile: 
       return made;
     };
     if (isFrame(plane)) return placed(plane);
-    if (body === undefined) throw new FeatureError("a sketch on a face needs the face's body");
-    expectBody(body, "body");
+    if (body === undefined && !isDatum(plane)) throw new FeatureError("a sketch on a face needs the face's body");
     // Pieces of a face in one plane give one sketch plane (research/24-piece-names.md).
-    const frames = (faces: Shape[]) => faces.map(frameOnFace);
-    const same = (a: Frame, b: Frame) => dist(a.origin, b.origin) < 1e-6 && dist(a.normal, b.normal) < 1e-9;
-    const [face] = ctx.resolve(body, "plane", plane, (faces) => {
-      try {
-        const [first, ...rest] = frames(faces);
-        return rest.every((f) => same(first!, f));
-      } catch {
-        return false;
-      }
-    });
-    return placed(frameOnFace(face!));
+    return placed(resolvePlane(plane, body, "plane", "body", ctx));
   },
 }));
 
-/** A copy of a face, moved by `v`: its edges and geometry are new, so the face is left as it was. */
-function moveFace(face: Shape, v: Vec): Shape {
+/** An infinite plane as a half-space: the side of it that `inside` lies on, which a common with it keeps. */
+function halfSpace(frame: Frame, inside: Vec): Shape {
   const o = oc();
-  const t = new o.gp_Trsf();
-  t.SetTranslation(new o.gp_Vec(v[0], v[1], v[2]));
-  return new o.BRepBuilderAPI_Transform(face, t, true, false).Shape();
+  const pln = new o.gp_Pln(new o.gp_Pnt(...frame.origin), new o.gp_Dir(...frame.normal));
+  const face = new o.BRepBuilderAPI_MakeFace(pln).Face();
+  return new o.BRepPrimAPI_MakeHalfSpace(face, new o.gp_Pnt(...inside)).Solid();
 }
 
-type Operation = "new" | "join" | "cut";
+type Direction = "one" | "two" | "symmetric";
+const DIRECTIONS: readonly Direction[] = ["one", "two", "symmetric"];
+type Extent = "distance" | "through" | "to";
+const EXTENTS: readonly Extent[] = ["distance", "through", "to"];
 
-/** Shapes as the list type of OCCT's history. */
-const listOf = (shapes: Shape[]) => ({ Size: () => shapes.length, First: () => shapes[0]!, RemoveFirst: () => void shapes.shift() });
+const finiteLength = (v: unknown, param: string, zero = false): number => {
+  if (typeof v !== "number" || !Number.isFinite(v) || (!zero && Math.abs(v) < ZERO_LENGTH)) throw new FeatureError(`${param}: expected a finite length${zero ? "" : " other than 0"}, got ${String(v)}`);
+  return v;
+};
 
-/** Faces or edges ordered by centroid, then by area or length; differences under 1e-6 count as none. */
-function byPosition(shapes: Shape[]): Shape[] {
-  if (shapes.length < 2) return shapes;
-  const kind = shapes[0]!.ShapeType() === oc().TopAbs_ShapeEnum.TopAbs_FACE ? "face" : "edge";
-  const keys = shapes.map((s) => {
-    const info = describe(s, kind);
-    return [...info.centroid, info.kind === "face" ? info.area : info.length];
+/** The points of a face's edges, sampled, e.g. to find how far a profile is from a plane. */
+const facePoints = (face: Shape): Vec[] =>
+  subShapes(face, "edge").flatMap((e) => {
+    const info = describeEdge(e);
+    return [...info.ends, info.centroid];
   });
-  const compare = (a: number, b: number) => keys[a]!.map((x, j) => x - keys[b]![j]!).find((d) => Math.abs(d) > 1e-6) ?? 0;
-  return shapes.map((_, i) => i).sort(compare).map((i) => shapes[i]!);
-}
-
-/**
- * Unifies same-domain faces and edges after a boolean, as replicad does after every one
- * (fuseShapes/cutShape), and gives the boolean's history in an order that is the same in every
- * build. OCCT merges the unifier's history into the boolean's by appending the pieces the unifier
- * rebuilt in the order of a map hashed by address, so piece indices changed from build to build
- * (research/03, kernel findings). Pieces it kept stay in the boolean's order; rebuilt ones follow, by position.
- */
-function simplify(bop: BRepAlgoAPI_BuilderAlgo): History {
-  const before = new ShapeIndex([...subShapes(bop.Shape(), "face"), ...subShapes(bop.Shape(), "edge")]);
-  bop.SimplifyResult(true, true, 1e-3);
-  return {
-    Generated: (s) => bop.Generated(s),
-    IsDeleted: (s) => bop.IsDeleted(s),
-    Modified(s) {
-      const mods = listToArray(bop.Modified(s));
-      return listOf([...mods.filter((m) => before.indexOf(m) >= 0), ...byPosition(mods.filter((m) => before.indexOf(m) < 0))]);
-    },
-  };
-}
-
-/** OCCT's Precision::Confusion(): shorter lengths are zero. */
-const ZERO_LENGTH = 1e-7;
 
 /**
  * Extrudes regions of a sketch (`regions`, all of a sketch with one), joined where they touch. A
  * side face is named by the segment it was swept from; a segment, or a cap, that gives several
- * faces names each a piece, `extrude1.side["leaf.3"].piece(extrude1, 2)`.
+ * faces names each a piece, `extrude1.side["leaf.3"].piece(extrude1, 2)`. It goes `distance` along
+ * the sketch's normal, to one side; with `direction: "two"` also `distance2` against it, with
+ * `"symmetric"` `distance` to each; `extent: "through"` far to both, `"to"` up to the plane of face
+ * `to` of `toBody`. `taper` tilts its sides by degrees, outwards for a positive angle.
  */
 export const extrude = markReusable(defineFeature<
-  { sketch: Sketch; regions?: RegionRef | RegionRef[]; distance?: number; operation?: Operation; target?: Body; extent?: "distance" | "through" },
+  { sketch: Sketch; regions?: RegionRef | RegionRef[]; distance?: number; operation?: Operation; target?: Body; extent?: Extent; to?: Ref; toBody?: Body; direction?: Direction; distance2?: number; taper?: number },
   Body
 >({
   type: "extrude",
@@ -179,70 +111,91 @@ export const extrude = markReusable(defineFeature<
   inputs: ({ target, operation }) => (operation && operation !== "new" ? [target] : []),
   // A join or cut without a valid target has nothing to pass through: it gives an empty body, so that only it and its users fail.
   fallback: (_, name) => emptyBody(name),
-  build({ sketch: sk, regions, distance = 10, operation = "new", target, extent = "distance" }, ctx) {
-    if (!(sk instanceof Sketch)) throw new FeatureError("sketch: expected a sketch");
-    if (sk.broken) throw new FeatureError(`sketch ${sk.name} is broken: ${sk.broken}`);
-    if (operation !== "new") {
-      if (target === undefined) throw new FeatureError(`a ${operation} needs a target body`);
-      expectBody(target, "target");
+  build({ sketch: given, regions, distance = 10, operation = "new", target, extent = "distance", to, toBody, direction = "one", distance2, taper = 0 }, ctx) {
+    const { sketch: sk, face, edges } = profileFace(given, regions, ctx);
+    checkOperation(operation, target);
+    if (!EXTENTS.includes(extent)) throw new FeatureError(`extent: expected ${EXTENTS.join(", ")}, got ${String(extent)}`);
+    if (!DIRECTIONS.includes(direction)) throw new FeatureError(`direction: expected ${DIRECTIONS.join(", ")}, got ${String(direction)}`);
+    if (typeof taper !== "number" || !Number.isFinite(taper) || Math.abs(taper) >= 89) throw new FeatureError(`taper: expected an angle between -89 and 89 degrees, got ${String(taper)}`);
+    const n = sk.frame.normal;
+    // Where the extrusion starts and ends along the sketch's normal, and the plane of a face it goes up to.
+    let from: number;
+    let until: number;
+    let upTo: Frame | undefined;
+    if (extent === "through") {
+      // "Through" is symmetric and long, its caps named as they always were: it starts on the side a cut goes into.
+      [from, until] = operation === "cut" ? [500, -500] : [-500, 500];
+    } else if (extent === "to") {
+      if (direction !== "one") throw new FeatureError(`direction: an extrusion up to a face goes to one side`);
+      if (to === undefined) throw new FeatureError("to: select the face to extrude up to");
+      upTo = resolvePlane(to, toBody, "to", "toBody", ctx);
+      const along = dot(upTo.normal, n);
+      if (Math.abs(along) < 1e-9) throw new FeatureError("to: the face is parallel to the extrusion");
+      // How far each point of the profile goes along the normal to reach the face's plane.
+      const reach = facePoints(face).map((p) => dot(upTo!.normal, sub(upTo!.origin, p)) / along);
+      const [low, high] = [Math.min(...reach), Math.max(...reach)];
+      if (low < -ZERO_LENGTH && high > ZERO_LENGTH) throw new FeatureError("to: the face's plane crosses the profile");
+      if (Math.max(Math.abs(low), Math.abs(high)) < ZERO_LENGTH) throw new FeatureError("to: the face lies in the sketch's plane");
+      // A parallel face is reached at one distance; another is cut off by its plane past the farthest point.
+      const parallel = Math.abs(Math.abs(along) - 1) < 1e-9;
+      [from, until] = [0, parallel ? reach[0]! : high > 0 ? high + 1 : low - 1];
+      if (parallel) upTo = undefined;
+    } else if (direction === "one") {
+      [from, until] = [0, finiteLength(distance, "distance")];
+    } else if (direction === "symmetric") {
+      const d = Math.abs(finiteLength(distance, "distance"));
+      [from, until] = [-d, d];
+    } else {
+      [from, until] = [-finiteLength(distance2 ?? 0, "distance2", true), finiteLength(distance, "distance", true)];
+      if (until - from < ZERO_LENGTH) throw new FeatureError(`distance2: the two sides together have to be longer than 0, ${distance} and ${String(distance2)} aren't`);
     }
+    if (taper !== 0 && (extent === "through" || direction !== "one")) throw new FeatureError("taper: only an extrusion to one side by a distance or up to a face tapers");
     const o = oc();
-    const chosen = ctx.resolveRegions(sk, "regions", regions).map((i) => sk.regions[i]!);
-    const { face, edges } = joinRegions(chosen, sk.arrangement.pieces);
-    const through = extent === "through";
-    // A zero-length prism is degenerate, and a boolean on it never returns (replicad-opencascadejs 1.1.0).
-    if (!through && !(Number.isFinite(distance) && Math.abs(distance) >= ZERO_LENGTH)) throw new FeatureError(`distance: expected a finite length other than 0, got ${distance}`);
-    // The distance runs along the sketch's normal, whatever the operation, as Fusion's does: into a body
-    // a sketch lies on is negative. "Through" is symmetric and long, its caps named as they always were.
-    const dir = operation === "cut" ? scale(sk.frame.normal, -1) : sk.frame.normal;
     // A copy, also where it doesn't move: a prism changes the edges of the face it sweeps, which belong
     // to the sketch, so that the next prism of the same face came out differently (research/25).
-    const base = moveFace(face, through ? scale(dir, -500) : [0, 0, 0]);
-    const vec = through ? scale(dir, 1000) : scale(sk.frame.normal, distance);
+    const base = moveFace(face, scale(n, from));
+    const vec = scale(n, until - from);
     const mk = new o.BRepPrimAPI_MakePrism(base, new o.gp_Vec(vec[0], vec[1], vec[2]), false, true);
     mk.Build(progress());
     if (!mk.IsDone()) throw new FeatureError("the extrusion failed");
-    const tool = mk.Shape();
     // Prism history refers to the (possibly moved) base face's edges, in the same order.
     const baseEdges = subShapes(base, "edge");
-    const toolFaces = subShapes(tool, "face");
-    const toolHist: Hist[] = toolFaces.map(() => new Map());
-    const toolIndex = new ShapeIndex(toolFaces);
-    const nameFace = (target: Shape, n: Name) => {
-      const i = toolIndex.indexOf(target);
-      if (i >= 0) toolHist[i]!.set(key(n), n);
-    };
-    // Names that several faces get are numbered, in the order of the base's edges or faces.
-    const named = (faces: Shape[][], names: Name[][]) => {
-      const counts = new Map<string, number>();
-      for (const [k, list] of names.entries()) for (const n of list) counts.set(key(n), (counts.get(key(n)) ?? 0) + faces[k]!.length);
-      const seen = new Map<string, number>();
-      faces.forEach((list, k) =>
-        list.forEach((f) =>
-          names[k]!.forEach((n) => {
-            if (counts.get(key(n))! < 2) return nameFace(f, n);
-            const j = (seen.get(key(n)) ?? 0) + 1;
-            seen.set(key(n), j);
-            nameFace(f, piece(n, ctx.name, j));
-          }),
-        ),
-      );
-    };
-    named(
-      edges.map((_, k) => listToArray(mk.Generated(baseEdges[k]!))),
-      edges.map(({ ids }) => ids.map((seg): Name => ({ t: "side", feature: ctx.name, seg }))),
-    );
-    named([subShapes(mk.FirstShape(), "face")], [[{ t: "cap", feature: ctx.name, cap: "start" }]]);
-    named([subShapes(mk.LastShape(), "face")], [[{ t: "cap", feature: ctx.name, cap: "end" }]]);
-    const toolTopo = withTopology(tool, toolFaces, toolHist);
-    if (operation === "new") return new Body(ctx.name, toolTopo);
-
-    const t = target!.topo;
-    const bop = boolean(operation === "join" ? "fuse" : "cut", t.shape, tool);
-    if (!bop.IsDone()) throw new FeatureError(`the ${operation} failed`);
-    return new Body(ctx.name, propagate(simplify(bop), [t, toolTopo], [], bop.Shape(), ctx.name));
+    const swept = sweepTopo(mk.Shape(), (e) => listToArray(mk.Generated(e)), edges.map(({ ids }, k) => ({ edge: baseEdges[k]!, ids })), { start: subShapes(mk.FirstShape(), "face"), end: subShapes(mk.LastShape(), "face") }, ctx.name);
+    let tool = swept.topo;
+    // The side faces are those that aren't caps.
+    const isCap = (i: number) => [...tool.faceHist[i]!.values()].some((x) => x.t === "cap");
+    if (taper !== 0) tool = tapered(tool, tool.faces.filter((_, i) => !isCap(i)), sk.frame, scale(n, Math.sign(until - from)), taper, ctx.name);
+    if (upTo) {
+      // Cut off by the face's plane, whose face in the result is the end cap.
+      const end: Name = { t: "cap", feature: ctx.name, cap: "end" };
+      const space = halfSpace(upTo, add(sk.frame.origin, scale(n, (until - from) / 1e3)));
+      const spaceFaces = subShapes(space, "face");
+      const spaceTopo = withTopology(space, spaceFaces, spaceFaces.map(() => new Map([[key(end), end]])));
+      const common = boolean("common", tool.shape, space);
+      if (!common.IsDone()) throw new FeatureError("the extrusion up to the face failed");
+      tool = propagate(common as unknown as History, [tool, spaceTopo], [], common.Shape(), ctx.name);
+      if (tool.faces.length === 0) throw new FeatureError("to: nothing of the extrusion lies before the face");
+    }
+    return new Body(ctx.name, operate(operation, target, tool, ctx.name));
   },
 }));
+
+/**
+ * The sides of a prism tilted by `angle` degrees about where they meet the sketch's plane, outwards
+ * along `pull`, the way the extrusion goes, for a positive angle; their names stay.
+ */
+function tapered(tool: Topo, sides: Shape[], frame: Frame, pull: Vec, angle: number, name: string): Topo {
+  const o = oc();
+  const mk = new o.BRepOffsetAPI_DraftAngle(tool.shape);
+  const pln = new o.gp_Pln(new o.gp_Pnt(...frame.origin), new o.gp_Dir(...frame.normal));
+  for (const side of sides) {
+    mk.Add(o.TopoDS.Face(side), new o.gp_Dir(...pull), (-angle * Math.PI) / 180, pln, true);
+    if (!mk.AddDone()) throw new FeatureError("taper: a side face can't be tilted by this angle");
+  }
+  mk.Build(progress());
+  if (!mk.IsDone()) throw new FeatureError("taper: the tapered extrusion failed");
+  return propagate(modification(mk), [tool], [], mk.Shape(), name);
+}
 
 function blend(type: "fillet" | "chamfer", body: Body, refs: Ref[], size: number, ctx: FeatureContext): Body {
   expectBody(body, "body");

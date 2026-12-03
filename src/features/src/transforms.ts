@@ -1,0 +1,188 @@
+/**
+ * Copies of bodies, transformed (research/26, "Copies"): a rotated copy, as a move makes a translated
+ * one; a body joined with its mirror image; and a body joined with copies of it in a row or round an
+ * axis. A copy's faces are named through the feature that made it, as a move names its copy's
+ * (research/07, "The reference syntax"): `rotate1.plate.end`. A pattern's copies are told apart by
+ * their number, the body itself being the first: `pattern1.copy2.plate.end`.
+ */
+import type { gp_Trsf } from "replicad-opencascadejs";
+import type { Vec } from "./geom.ts";
+import { boolean, oc, progress, shapeList } from "./oc.ts";
+import { copyOf, propagate, type History, type Topo } from "./topo.ts";
+import { Body, decalsOf, defineFeature, emptyBody, expectBody, FeatureError, markReusable, placementOf, setDecals, setPlacement, type Decal, type Frame } from "./feature.ts";
+import { compose, transformDir, transformPoint, type Matrix } from "./motion.ts";
+import type { Ref } from "./refs.ts";
+import { resolveAxis, resolvePlane, type Axis, type SketchLine } from "./datums.ts";
+import { simplify } from "./ops.ts";
+import { schemas } from "./schema.ts";
+
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** A transformation as the 3 × 4 matrix of motion.ts, row by row. */
+function matrixOf(t: gp_Trsf): Matrix {
+  const out: number[] = [];
+  for (let r = 1; r <= 3; r++) for (let c = 1; c <= 4; c++) out.push(t.Value(r, c));
+  return out;
+}
+
+const rotation = (axis: Axis, degrees: number): gp_Trsf => {
+  const o = oc();
+  const t = new o.gp_Trsf();
+  t.SetRotation(new o.gp_Ax1(new o.gp_Pnt(...axis.origin), new o.gp_Dir(...axis.dir)), (degrees * Math.PI) / 180);
+  return t;
+};
+
+const translation = (v: Vec): gp_Trsf => {
+  const o = oc();
+  const t = new o.gp_Trsf();
+  t.SetTranslation(new o.gp_Vec(...v));
+  return t;
+};
+
+const reflection = (frame: Frame): gp_Trsf => {
+  const o = oc();
+  const t = new o.gp_Trsf();
+  t.SetMirror(new o.gp_Ax2(new o.gp_Pnt(...frame.origin), new o.gp_Dir(...frame.normal)));
+  return t;
+};
+
+/** The decals of a body, transformed with it (research/21, "Decal"). */
+const movedDecals = (decals: readonly Decal[], m: Matrix): Decal[] => decals.map((d) => ({ ...d, center: transformPoint(m, d.center), u: transformDir(m, d.u), v: transformDir(m, d.v), normal: transformDir(m, d.normal) }));
+
+/**
+ * The topology of a copy of `topo` transformed by `t`, its faces and edges named through `via`,
+ * outermost first: `[rotate1]` names them `rotate1.plate.end`, `[pattern1, copy2]` `pattern1.copy2.plate.end`.
+ */
+function transformedCopy(topo: Topo, t: gp_Trsf, via: readonly string[], op: string): Topo {
+  const mk = new (oc().BRepBuilderAPI_Transform)(topo.shape, t, true, false);
+  if (!mk.IsDone()) throw new FeatureError("the transformation failed");
+  let made = propagate(mk as unknown as History, [topo], [], mk.Shape(), op);
+  for (const by of [...via].reverse()) made = copyOf(made, by);
+  return made;
+}
+
+/**
+ * A body and copies of it as one body, fused where they overlap, so that overlapping copies are one
+ * solid, as Fusion's pattern and mirror join them; faces named by the body and the copies.
+ */
+function joined(body: Body, copies: Topo[], name: string): Topo {
+  const o = oc();
+  if (!copies.length) return body.topo;
+  if (copies.length === 1) {
+    const bop = boolean("fuse", body.topo.shape, copies[0]!.shape);
+    if (!bop.IsDone()) throw new FeatureError("joining the copies failed");
+    return propagate(simplify(bop), [body.topo, copies[0]!], [], bop.Shape(), name);
+  }
+  const bop = new o.BRepAlgoAPI_Fuse();
+  bop.SetArguments(shapeList([body.topo.shape]));
+  bop.SetTools(shapeList(copies.map((c) => c.shape)));
+  // The arguments are the body's and its copies', which are left as they were (see `boolean` in oc.ts).
+  bop.SetNonDestructive(true);
+  bop.Build(progress());
+  if (!bop.IsDone()) throw new FeatureError("joining the copies failed");
+  return propagate(simplify(bop), [body.topo, ...copies], [], bop.Shape(), name);
+}
+
+/**
+ * A copy of a body, turned by `angle` degrees about `axis`, counterclockwise looking against its
+ * direction: an origin axis, `axis("Z")`, or a straight or circular edge or a cylindrical face of
+ * `axisBody`. As a move's, the copy is a body of its own, its faces named through it,
+ * `rotate1.plate.end`, and the body stays.
+ */
+export const rotate = markReusable(
+  defineFeature<{ body: Body; axis: Axis | SketchLine | Ref; axisBody?: Body; angle: number }, Body>({
+    type: "rotate",
+    ...schemas.rotate,
+    fallback: (_, name) => emptyBody(name),
+    build({ body, axis, axisBody, angle }, ctx) {
+      expectBody(body, "body");
+      if (!finite(angle)) throw new FeatureError(`angle: expected a number of degrees, got ${String(angle)}`);
+      const t = rotation(resolveAxis(axis, axisBody, "axis", "axisBody", ctx), angle);
+      const made = new Body(ctx.name, transformedCopy(body.topo, t, [ctx.name], ctx.name));
+      const m = matrixOf(t);
+      setDecals(made, movedDecals(decalsOf(body), m));
+      // A placed body's copy lies where it was turned (research/27).
+      const placement = placementOf(body);
+      if (placement) setPlacement(made, { ...placement, matrix: compose(m, placement.matrix) });
+      return made;
+    },
+  }),
+);
+
+/**
+ * A body joined with its mirror image in `plane`: an origin plane, `plane("YZ")`, or a planar face of
+ * `planeBody`, e.g. the body's own. Where they touch, as a half mirrored in its middle, they are one
+ * solid. The body's faces keep their names; the image's are named through the mirror, `mirror1.plate.end`.
+ */
+export const mirror = markReusable(
+  defineFeature<{ body: Body; plane: Frame | Ref; planeBody?: Body }, Body>({
+    type: "mirror",
+    ...schemas.mirror,
+    inputs: ({ body }) => [body],
+    build({ body, plane, planeBody }, ctx) {
+      expectBody(body, "body");
+      const t = reflection(resolvePlane(plane, planeBody, "plane", "planeBody", ctx));
+      const image = transformedCopy(body.topo, t, [ctx.name], ctx.name);
+      const made = new Body(ctx.name, joined(body, [image], ctx.name));
+      setDecals(made, [...decalsOf(body), ...movedDecals(decalsOf(body), matrixOf(t))]);
+      return made;
+    },
+  }),
+);
+
+/** The copies of a pattern: the transformation of each, the body itself being the first, and the name each is told apart by. */
+function patterned(body: Body, transforms: gp_Trsf[], name: string): Body {
+  const copies = transforms.map((t, k) => transformedCopy(body.topo, t, [name, `copy${k + 2}`], name));
+  const made = new Body(name, joined(body, copies, name));
+  setDecals(made, [...decalsOf(body), ...transforms.flatMap((t) => movedDecals(decalsOf(body), matrixOf(t)))]);
+  return made;
+}
+
+const checkCount = (count: unknown): number => {
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 1) throw new FeatureError(`count: expected a whole number of at least 1, got ${String(count)}`);
+  if (count > 1000) throw new FeatureError(`count: at most 1000 copies, not ${count}`);
+  return count;
+};
+
+/**
+ * A body and copies of it in a row, `count` in all, each moved by `x`, `y` and `z` from the one
+ * before, joined where they overlap. The body's faces keep their names; the copies' are named
+ * through the pattern by their number, the body being the first: `pattern1.copy2.plate.end`.
+ */
+export const linearPattern = markReusable(
+  defineFeature<{ body: Body; count: number; x?: number; y?: number; z?: number }, Body>({
+    type: "linearPattern",
+    ...schemas.linearPattern,
+    inputs: ({ body }) => [body],
+    build({ body, count, x = 0, y = 0, z = 0 }, ctx) {
+      expectBody(body, "body");
+      const n = checkCount(count);
+      for (const [k, v] of [["x", x], ["y", y], ["z", z]] as const) if (!finite(v)) throw new FeatureError(`${k}: expected a finite length, got ${String(v)}`);
+      if (n > 1 && Math.hypot(x, y, z) < 1e-7) throw new FeatureError("x, y, z: the copies would all lie on the body; move them by a length other than 0");
+      return patterned(body, Array.from({ length: n - 1 }, (_, k) => translation([x * (k + 1), y * (k + 1), z * (k + 1)])), ctx.name);
+    },
+  }),
+);
+
+/**
+ * A body and copies of it round `axis`, `count` in all, joined where they overlap: spread evenly all
+ * the way round, or with `angle` from the first to the last, counterclockwise looking against the
+ * axis's direction. The axis is an origin axis or a straight or circular edge or a cylindrical face
+ * of `axisBody`. The copies are named as a linear pattern's.
+ */
+export const circularPattern = markReusable(
+  defineFeature<{ body: Body; axis: Axis | SketchLine | Ref; axisBody?: Body; count: number; angle?: number }, Body>({
+    type: "circularPattern",
+    ...schemas.circularPattern,
+    inputs: ({ body }) => [body],
+    build({ body, axis, axisBody, count, angle = 360 }, ctx) {
+      expectBody(body, "body");
+      const n = checkCount(count);
+      if (!finite(angle) || Math.abs(angle) > 360 || angle === 0) throw new FeatureError(`angle: expected an angle other than 0, up to 360 degrees, got ${String(angle)}`);
+      const a = resolveAxis(axis, axisBody, "axis", "axisBody", ctx);
+      // All the way round, the last copy is a step before the body again; otherwise it is at the angle.
+      const step = Math.abs(Math.abs(angle) - 360) < 1e-9 ? angle / n : n > 1 ? angle / (n - 1) : 0;
+      return patterned(body, Array.from({ length: n - 1 }, (_, k) => rotation(a, step * (k + 1))), ctx.name);
+    },
+  }),
+);

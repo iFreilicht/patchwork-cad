@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch, untrack } from "solid-js";
+import { makesDatum, sweepsProfile } from "@patchwork-cad/features/schema";
 import type { DocHandle } from "@automerge/automerge-repo";
 import { bindUndo } from "@patchwork-cad/undo";
 import type { MeshedShape, ShownSketch } from "../../kernel/protocol.ts";
@@ -456,7 +457,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
    */
   const pickedRegions = createMemo(() => {
     const entry = editor.open();
-    if (editor.pickTarget()?.kind !== "region" || entry?.type !== "extrude") return undefined;
+    if (editor.pickTarget()?.kind !== "region" || !entry || !sweepsProfile(entry.type)) return undefined;
     const sketch = sketchVariable(entry.call);
     const regions = model.trace().find((t) => t.name === sketch)?.regions;
     if (!regions) return undefined;
@@ -478,11 +479,12 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     return region && `${picked!.shown[Number(key)]!.chosen ? "Remove" : "Add"} ${region.code}`;
   };
 
-  /** The open sketch's profile, or the sketch of the open extrude, and the profiles of hovered sketches. */
+  /** The open sketch's profile, or the sketch of the open extrude, the open construction plane or axis, and the profiles of hovered sketches and construction geometry. */
   const overlays = () => {
     const entry = editor.open();
     // While its profiles are picked, an extrusion's sketch is drawn as thin as a shown one, so that its regions' states stand out.
-    const sketchName = entry?.type === "sketch" ? entry.name : entry?.type === "extrude" && !pickedRegions() ? editor.source().slice(...spanOf(entry, "sketch")) : undefined;
+    // A construction plane or axis shows as its outline, as a sketch does.
+    const sketchName = entry?.type === "sketch" || (entry && makesDatum(entry.type)) ? entry.name : entry && sweepsProfile(entry.type) && !pickedRegions() ? editor.source().slice(...spanOf(entry, "sketch")) : undefined;
     const names = new Set([...(sketchName ? [sketchName] : []), ...editor.hoveredFeatures()]);
     const sketch = hoveredSketch();
     // While the return entry is hovered, the sketches main returns, as its bodies are highlighted.

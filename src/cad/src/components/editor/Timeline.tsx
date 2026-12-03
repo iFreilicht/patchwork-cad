@@ -17,7 +17,31 @@ import { NameField } from "./NameField.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
 
 // U+FE0E asks for the text form of each symbol: browsers may draw some as emoji, which ignore CSS colors.
-const GLYPHS: Record<string, string> = { sketch: "✎\uFE0E", extrude: "⬆\uFE0E", fillet: "◜\uFE0E", chamfer: "◸\uFE0E", combine: "⊕\uFE0E", move: "✥\uFE0E", decal: "▤\uFE0E", step: "◇\uFE0E", body: "◆\uFE0E" };
+const GLYPHS: Record<string, string> = {
+  sketch: "✎\uFE0E",
+  extrude: "⬆\uFE0E",
+  revolve: "↻\uFE0E",
+  sweep: "∿\uFE0E",
+  loft: "△\uFE0E",
+  fillet: "◜\uFE0E",
+  chamfer: "◸\uFE0E",
+  shell: "▢\uFE0E",
+  draft: "⊿\uFE0E",
+  combine: "⊕\uFE0E",
+  move: "✥\uFE0E",
+  rotate: "⟳\uFE0E",
+  mirror: "⇆\uFE0E",
+  linearPattern: "⋯\uFE0E",
+  circularPattern: "⊛\uFE0E",
+  offsetPlane: "▱\uFE0E",
+  anglePlane: "▱\uFE0E",
+  pointsPlane: "▱\uFE0E",
+  pointsAxis: "↕\uFE0E",
+  planesAxis: "↕\uFE0E",
+  decal: "▤\uFE0E",
+  step: "◇\uFE0E",
+  body: "◆\uFE0E",
+};
 
 
 /** Picks a version for the open feature, entry `index`'s only one if none is given; says why not, if not. */

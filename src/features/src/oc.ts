@@ -8,8 +8,9 @@ export type Kind = "face" | "edge";
 /** The OCCT instance replicad was set up with (`setOC`); the library never loads its own. */
 export const oc = (): OC => getOC();
 
-const shapeEnum = (kind: Kind | "vertex" | "solid") =>
+const shapeEnum = (kind: Kind | "vertex" | "solid" | "wire") =>
   ({
+    wire: oc().TopAbs_ShapeEnum.TopAbs_WIRE,
     face: oc().TopAbs_ShapeEnum.TopAbs_FACE,
     edge: oc().TopAbs_ShapeEnum.TopAbs_EDGE,
     vertex: oc().TopAbs_ShapeEnum.TopAbs_VERTEX,
@@ -20,7 +21,7 @@ const shapeEnum = (kind: Kind | "vertex" | "solid") =>
  * Unique sub-shapes of `s` in OCCT's exploration order, deduplicated like replicad's `iterTopo`
  * (and TopExp::MapShapes), so indices match replicad's `faces`/`edges`.
  */
-export function subShapes(s: Shape, kind: Kind | "vertex" | "solid"): Shape[] {
+export function subShapes(s: Shape, kind: Kind | "vertex" | "solid" | "wire"): Shape[] {
   const out = new ShapeIndex();
   const ex = new (oc().TopExp_Explorer)(s, shapeEnum(kind), oc().TopAbs_ShapeEnum.TopAbs_SHAPE);
   for (; ex.More(); ex.Next()) {

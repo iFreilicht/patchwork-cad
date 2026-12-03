@@ -3,7 +3,14 @@
  * render forms and recognize feature calls without loading replicad.
  */
 
-export type ParamSpec =
+/**
+ * When an editor shows a parameter: only while each of these choice parameters has one of the
+ * values given, as its code or its default has it, e.g. a second distance only for two sides.
+ */
+type Shown = { when?: Readonly<Record<string, readonly string[]>> };
+
+export type ParamSpec = Shown &
+  (
   /** A number: a length in millimetres, an angle in degrees, or a plain number (research/17, "Kinds, units, ranges"). */
   | { kind: "length" | "angle" | "number"; label: string; optional?: boolean; default?: number }
   | { kind: "choice"; options: readonly string[]; label: string; optional?: boolean; default?: string }
@@ -17,10 +24,16 @@ export type ParamSpec =
   | { kind: "body"; label: string; optional?: boolean; from?: string }
   /** An array of bodies, e.g. a combine's tools. */
   | { kind: "bodies"; label: string; optional?: boolean }
+  /** An array of sketches, e.g. a loft's sections. */
+  | { kind: "sketches"; label: string; optional?: boolean }
+  /** A path to sweep along: a sketch's path (`sketch2.path("route")`) or edges, whose body is the parameter whose `from` it is. */
+  | { kind: "path"; label: string; optional?: boolean }
   /** Face or edge references; `multi`: an array of references. */
   | { kind: "faces" | "edges"; multi: boolean; label: string; optional?: boolean }
-  /** An origin plane (`plane("XY")`) or a planar face reference. */
+  /** An origin plane (`plane("XY")`) or a planar face reference, whose body is the parameter whose `from` it is. */
   | { kind: "plane"; label: string; optional?: boolean }
+  /** A point in space, `[x, y, z]`, e.g. one a construction plane goes through. */
+  | { kind: "vector"; label: string; optional?: boolean; default?: readonly [number, number, number] }
   /** A point of a plane, `[x, y]`, e.g. where a decal's middle lies on its face. */
   | { kind: "point"; label: string; optional?: boolean; default?: readonly [number, number] }
   /** A file's content, given by an import, e.g. an image's bytes (research/21, "Files as modules"). */
@@ -36,7 +49,13 @@ export type ParamSpec =
   /** `true` or `false`. */
   | { kind: "boolean"; label: string; optional?: boolean; default?: boolean }
   /** Code that makes shapes, e.g. a function with replicad calls; edited as code, not in a form. */
-  | { kind: "code"; label: string; optional?: boolean };
+  | { kind: "code"; label: string; optional?: boolean }
+  /**
+   * An axis: an origin axis (`axis("Z")`), a straight line of a sketch (`sketch1.line("left")`), or a
+   * straight or circular edge or a cylindrical face, whose body is the parameter whose `from` it is.
+   */
+  | { kind: "axis"; label: string; optional?: boolean }
+  );
 
 export interface FeatureSchema {
   label: string;
@@ -50,6 +69,8 @@ export interface FeatureSchema {
    * e.g. a join extrusion. Every feature has to choose.
    */
   hover: "faces" | "difference";
+  /** What a construction feature makes (research/26, "Construction geometry"): a plane, which a plane parameter takes, or an axis, which an axis parameter takes. */
+  makes?: "plane" | "axis";
 }
 
 /**
@@ -62,6 +83,11 @@ const CONNECTORS = {
   base: { kind: "body", label: "Base", from: "at" },
   at: { kind: "connector", label: "Fixed" },
 } as const;
+
+/** What a creating feature does with what it makes, as Fusion's operations: a new body, or joined to, cut from or intersected with its target. */
+const OPERATIONS = ["new", "join", "cut", "intersect"] as const;
+/** The operations that have a target. */
+const TARGETED = ["join", "cut", "intersect"] as const;
 
 export const schemas = {
   sketch: {
@@ -83,10 +109,58 @@ export const schemas = {
     params: {
       sketch: { kind: "sketch", label: "Sketch" },
       regions: { kind: "regions", label: "Profiles", optional: true, from: "sketch" },
-      distance: { kind: "length", label: "Distance", optional: true, default: 10 },
-      operation: { kind: "choice", label: "Operation", options: ["new", "join", "cut"], optional: true, default: "new" },
-      target: { kind: "body", label: "Target body", optional: true },
-      extent: { kind: "choice", label: "Extent", options: ["distance", "through"], optional: true, default: "distance" },
+      distance: { kind: "length", label: "Distance", optional: true, default: 10, when: { extent: ["distance"] } },
+      operation: { kind: "choice", label: "Operation", options: OPERATIONS, optional: true, default: "new" },
+      target: { kind: "body", label: "Target body", optional: true, when: { operation: TARGETED } },
+      extent: { kind: "choice", label: "Extent", options: ["distance", "through", "to"], optional: true, default: "distance" },
+      to: { kind: "faces", label: "To face", multi: false, optional: true, when: { extent: ["to"] } },
+      toBody: { kind: "body", label: "Body of the face", optional: true, from: "to" },
+      direction: { kind: "choice", label: "Direction", options: ["one", "two", "symmetric"], optional: true, default: "one", when: { extent: ["distance"] } },
+      distance2: { kind: "length", label: "Distance 2", optional: true, default: 0, when: { extent: ["distance"], direction: ["two"] } },
+      taper: { kind: "angle", label: "Taper", optional: true, default: 0, when: { extent: ["distance", "to"], direction: ["one"] } },
+    },
+  },
+  revolve: {
+    label: "Revolve",
+    icon: "Rotate3d",
+    // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
+    hover: "difference",
+    params: {
+      sketch: { kind: "sketch", label: "Sketch" },
+      regions: { kind: "regions", label: "Profiles", optional: true, from: "sketch" },
+      axis: { kind: "axis", label: "Axis" },
+      axisBody: { kind: "body", label: "Body of the axis", optional: true, from: "axis" },
+      angle: { kind: "angle", label: "Angle", optional: true, default: 360 },
+      direction: { kind: "choice", label: "Direction", options: ["one", "two", "symmetric"], optional: true, default: "one" },
+      angle2: { kind: "angle", label: "Angle 2", optional: true, default: 0, when: { direction: ["two"] } },
+      operation: { kind: "choice", label: "Operation", options: OPERATIONS, optional: true, default: "new" },
+      target: { kind: "body", label: "Target body", optional: true, when: { operation: TARGETED } },
+    },
+  },
+  sweep: {
+    label: "Sweep",
+    icon: "Spline",
+    // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
+    hover: "difference",
+    params: {
+      sketch: { kind: "sketch", label: "Sketch" },
+      regions: { kind: "regions", label: "Profiles", optional: true, from: "sketch" },
+      path: { kind: "path", label: "Path" },
+      pathBody: { kind: "body", label: "Body of the path", optional: true, from: "path" },
+      operation: { kind: "choice", label: "Operation", options: OPERATIONS, optional: true, default: "new" },
+      target: { kind: "body", label: "Target body", optional: true, when: { operation: TARGETED } },
+    },
+  },
+  loft: {
+    label: "Loft",
+    icon: "Cone",
+    // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
+    hover: "difference",
+    params: {
+      sections: { kind: "sketches", label: "Sections" },
+      ruled: { kind: "boolean", label: "Ruled", optional: true, default: false },
+      operation: { kind: "choice", label: "Operation", options: OPERATIONS, optional: true, default: "new" },
+      target: { kind: "body", label: "Target body", optional: true, when: { operation: TARGETED } },
     },
   },
   fillet: {
@@ -107,6 +181,31 @@ export const schemas = {
       body: { kind: "body", label: "Body", from: "edges" },
       edges: { kind: "edges", label: "Edges", multi: true },
       distance: { kind: "length", label: "Distance" },
+    },
+  },
+  shell: {
+    label: "Shell",
+    icon: "BoxSelect",
+    // It changes a body near all its faces.
+    hover: "faces",
+    params: {
+      body: { kind: "body", label: "Body", from: "faces" },
+      faces: { kind: "faces", label: "Open faces", multi: true, optional: true },
+      thickness: { kind: "length", label: "Thickness" },
+      direction: { kind: "choice", label: "Direction", options: ["inside", "outside"], optional: true, default: "inside" },
+    },
+  },
+  draft: {
+    label: "Draft",
+    icon: "Triangle",
+    // It tilts faces of a body.
+    hover: "faces",
+    params: {
+      body: { kind: "body", label: "Body", from: "faces" },
+      faces: { kind: "faces", label: "Faces", multi: true },
+      angle: { kind: "angle", label: "Angle" },
+      plane: { kind: "plane", label: "Pull plane" },
+      planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
     },
   },
   combine: {
@@ -130,6 +229,117 @@ export const schemas = {
       x: { kind: "length", label: "X", optional: true, default: 0 },
       y: { kind: "length", label: "Y", optional: true, default: 0 },
       z: { kind: "length", label: "Z", optional: true, default: 0 },
+    },
+  },
+  rotate: {
+    label: "Rotate",
+    icon: "Rotate3d",
+    // A copy: its body is all it made.
+    hover: "difference",
+    params: {
+      body: { kind: "body", label: "Body" },
+      axis: { kind: "axis", label: "Axis" },
+      axisBody: { kind: "body", label: "Body of the axis", optional: true, from: "axis" },
+      angle: { kind: "angle", label: "Angle" },
+    },
+  },
+  mirror: {
+    label: "Mirror",
+    icon: "FlipHorizontal2",
+    // The image joined to the body: the volume shows what it added.
+    hover: "difference",
+    params: {
+      body: { kind: "body", label: "Body" },
+      plane: { kind: "plane", label: "Plane" },
+      planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
+    },
+  },
+  linearPattern: {
+    label: "Linear pattern",
+    icon: "Columns3",
+    // The copies joined to the body: the volume shows what they added.
+    hover: "difference",
+    params: {
+      body: { kind: "body", label: "Body" },
+      count: { kind: "number", label: "Count" },
+      x: { kind: "length", label: "X", optional: true, default: 0 },
+      y: { kind: "length", label: "Y", optional: true, default: 0 },
+      z: { kind: "length", label: "Z", optional: true, default: 0 },
+    },
+  },
+  circularPattern: {
+    label: "Circular pattern",
+    icon: "RotateCw",
+    // The copies joined to the body: the volume shows what they added.
+    hover: "difference",
+    params: {
+      body: { kind: "body", label: "Body" },
+      axis: { kind: "axis", label: "Axis" },
+      axisBody: { kind: "body", label: "Body of the axis", optional: true, from: "axis" },
+      count: { kind: "number", label: "Count" },
+      angle: { kind: "angle", label: "Angle", optional: true, default: 360 },
+    },
+  },
+  offsetPlane: {
+    label: "Offset plane",
+    icon: "Layers",
+    // It makes no faces; editors draw the plane.
+    hover: "faces",
+    makes: "plane",
+    params: {
+      plane: { kind: "plane", label: "Plane" },
+      planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
+      distance: { kind: "length", label: "Distance" },
+    },
+  },
+  anglePlane: {
+    label: "Plane at angle",
+    icon: "Slash",
+    // It makes no faces; editors draw the plane.
+    hover: "faces",
+    makes: "plane",
+    params: {
+      axis: { kind: "axis", label: "Axis" },
+      axisBody: { kind: "body", label: "Body of the axis", optional: true, from: "axis" },
+      plane: { kind: "plane", label: "From plane" },
+      planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
+      angle: { kind: "angle", label: "Angle" },
+    },
+  },
+  pointsPlane: {
+    label: "Plane through points",
+    icon: "Triangle",
+    // It makes no faces; editors draw the plane.
+    hover: "faces",
+    makes: "plane",
+    params: {
+      a: { kind: "vector", label: "Point 1" },
+      b: { kind: "vector", label: "Point 2" },
+      c: { kind: "vector", label: "Point 3" },
+    },
+  },
+  pointsAxis: {
+    label: "Axis through points",
+    icon: "MoveDiagonal",
+    // It makes no faces; editors draw the axis.
+    hover: "faces",
+    makes: "axis",
+    params: {
+      a: { kind: "vector", label: "Point 1" },
+      b: { kind: "vector", label: "Point 2" },
+    },
+  },
+  planesAxis: {
+    label: "Axis of two planes",
+    icon: "X",
+    // It makes no faces; editors draw the axis.
+    hover: "faces",
+    makes: "axis",
+    params: {
+      plane: { kind: "plane", label: "Plane" },
+      planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
+      plane2: { kind: "plane", label: "Plane 2" },
+      plane2Body: { kind: "body", label: "Body of face 2", optional: true, from: "plane2" },
     },
   },
   decal: {
@@ -284,3 +494,18 @@ export const schemas = {
 export type FeatureType = keyof typeof schemas;
 
 export const isFeatureType = (name: string): name is FeatureType => Object.hasOwn(schemas, name);
+
+/** What a construction feature makes, a plane or an axis (`FeatureSchema.makes`); nothing for any other. */
+export const makesDatum = (type: string): "plane" | "axis" | undefined => (isFeatureType(type) ? (schemas[type] as FeatureSchema).makes : undefined);
+
+/** Whether a feature sweeps regions of a sketch, as an extrusion and a revolution do: it takes `sketch` and `regions`. */
+export const sweepsProfile = (type: string): boolean => isFeatureType(type) && Object.values(schemas[type].params as Record<string, ParamSpec>).some((p) => p.kind === "regions");
+
+/** Whether a parameter is shown for a call whose choice parameters have these values (`ParamSpec.when`), each its default where it has none. */
+export function isShown(spec: ParamSpec, params: Readonly<Record<string, ParamSpec>>, valueOf: (param: string) => string | undefined): boolean {
+  return Object.entries(spec.when ?? {}).every(([param, values]) => {
+    const other = params[param];
+    const value = valueOf(param) ?? (other?.kind === "choice" ? other.default : undefined);
+    return value !== undefined && values.includes(value);
+  });
+}

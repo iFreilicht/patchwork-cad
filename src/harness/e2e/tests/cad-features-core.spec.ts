@@ -1,0 +1,214 @@
+/**
+ * The core features of research/26's suggested order in the editor: added from the toolbar, their
+ * forms showing only the fields that apply, and their references picked in the view.
+ */
+import type { Page } from "@playwright/test";
+import { CAD_MODULES, chooseField, createModel, dialog, editorView, entities, modelSource, pickNear, setModelSource, timelineEntry, toolbarButton } from "../cad.ts";
+import { expect, test } from "../fixtures.ts";
+import { bootToFrame } from "../ui.ts";
+
+test.use({ siteModules: CAD_MODULES });
+
+const shots = process.env["CAD_SHOTS"];
+
+/** Opens a new model with `source`, once its feature `last` is built. */
+async function open(page: Page, source: string, last: string) {
+  await bootToFrame(page);
+  await createModel(page);
+  await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
+  await page.getByRole("button", { name: "Hide context sidebar", exact: true }).click();
+  await setModelSource(page, source, "replace");
+  await expect(timelineEntry(page, last)).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+  await expect.poll(() => entities(page, "face").then((f) => f.length), { timeout: 60_000 }).toBeGreaterThan(0);
+}
+
+/** The labels of the open dialog's fields, in order. */
+const fields = (page: Page) => dialog(page).locator(".cad-editor__field > span:first-child");
+
+/** A 40 × 20 × 10 plate and, on XZ, a 10 × 10 square beside the origin. */
+const PLATE = `import { sketch, plane, rect, extrude } from "@patchwork-cad/features";
+
+export default function main() {
+  const sketch1 = sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [40, 20] }) });
+  const plate = extrude({ sketch: sketch1, distance: 10 });
+  const sketch2 = sketch({ plane: plane("XZ"), profile: rect({ from: [50, 0], to: [60, 10] }) });
+  return { plate, sketch2 };
+}
+`;
+
+test("an extrusion's form shows the fields its direction, extent and operation use", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(page, PLATE, "plate");
+  await timelineEntry(page, "plate").click();
+  await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Distance", "Operation", "Extent", "Direction", "Taper"]);
+
+  await chooseField(page, "Direction", "two");
+  await expect.poll(() => modelSource(page)).toContain(`extrude({ sketch: sketch1, distance: 10, direction: "two" })`);
+  await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Distance", "Operation", "Extent", "Direction", "Distance 2"]);
+  await dialog(page).getByLabel("Distance 2", { exact: true }).fill("4");
+  await dialog(page).getByLabel("Distance 2", { exact: true }).press("Enter");
+  await expect(timelineEntry(page, "plate")).toHaveAttribute("data-status", "ok");
+
+  // Up to a face, the distances and the direction go, from the form and from the code.
+  await chooseField(page, "Extent", "to");
+  await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Operation", "Extent", "To face", "Taper"]);
+  await expect.poll(() => modelSource(page)).toContain(`extrude({ sketch: sketch1, extent: "to" })`);
+  // Up to a face fails until one is picked.
+  await expect(timelineEntry(page, "plate")).toHaveAttribute("data-status", "failed");
+
+  await chooseField(page, "Extent", "distance");
+  await chooseField(page, "Operation", "intersect");
+  await expect(dialog(page).locator('.cad-editor__field[data-param="target"]')).toHaveCount(1);
+  await chooseField(page, "Operation", "new");
+  await expect(dialog(page).locator('.cad-editor__field[data-param="target"]')).toHaveCount(0);
+  if (shots) await page.screenshot({ path: `${shots}/features-extrude-options.png` });
+});
+
+test("a revolution from the toolbar picks its axis next: an edge in the view, or an origin axis or a sketch's line from the list", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(page, PLATE, "plate");
+  await toolbarButton(page, "Revolve").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "revolve1");
+  await expect.poll(() => modelSource(page)).toContain("const revolve1 = revolve({ sketch: sketch2 });");
+  // Without an axis it fails, and its axis is being picked.
+  await expect(timelineEntry(page, "revolve1")).toHaveAttribute("data-status", "failed");
+  const axisField = dialog(page).locator('.cad-editor__field[data-param="axis"]');
+  await expect(axisField.getByRole("button", { name: "Done selecting" })).toBeVisible();
+
+  // The sketch's own lines are offered: its left side, x = 50, turned about, makes a ring.
+  await expect(axisField.getByRole("combobox")).toContainText("sketch2 left");
+  await chooseField(page, "Axis", 'sketch2.line("left")');
+  await expect.poll(() => modelSource(page)).toContain(`const revolve1 = revolve({ sketch: sketch2, axis: sketch2.line("left") });`);
+  await expect(timelineEntry(page, "revolve1")).toHaveAttribute("data-status", "ok");
+
+  // An origin axis imports axis().
+  await chooseField(page, "Axis", 'axis("Z")');
+  await expect.poll(() => modelSource(page)).toContain(`revolve({ sketch: sketch2, axis: axis("Z") })`);
+  await expect.poll(() => modelSource(page)).toMatch(/import \{ [^}]*\baxis\b[^}]* \} from "@patchwork-cad\/features";/);
+  await expect(timelineEntry(page, "revolve1")).toHaveAttribute("data-status", "ok");
+
+  // An edge of the plate, picked in the view, with its body.
+  await axisField.getByRole("button", { name: "Select edge or face" }).click();
+  await pickNear(page, "edge", [40, 10, 10], "plate");
+  await expect.poll(() => modelSource(page)).toMatch(/revolve\(\{ sketch: sketch2, axis: edge\([^)]*\), axisBody: plate \}\)/);
+  // Its axis runs along y at x = 40, which the square beside it on XZ is perpendicular to.
+  await expect(timelineEntry(page, "revolve1")).toHaveAttribute("data-status", "failed");
+  await expect(dialog(page).locator(".cad-editor__problem")).toContainText("perpendicular");
+  // Back to an origin axis, the body of the edge goes.
+  await chooseField(page, "Axis", 'axis("Z")');
+  await expect.poll(() => modelSource(page)).toContain(`revolve({ sketch: sketch2, axis: axis("Z") })`);
+  if (shots) await page.screenshot({ path: `${shots}/features-revolve.png` });
+});
+
+test("mirror, patterns and rotate from the toolbar work on the body at the marker; a mirror's plane is an origin plane or a picked face", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(page, PLATE, "plate");
+  await timelineEntry(page, "plate").click();
+
+  // A mirror goes on with the plate, which it consumes: the result shows it in the plate's place.
+  await toolbarButton(page, "Mirror").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "mirror1");
+  await expect.poll(() => modelSource(page)).toContain("const mirror1 = mirror({ body: plate, plane: plane(\"YZ\") });");
+  await expect.poll(() => modelSource(page)).toContain("return { plate: mirror1, sketch2 };");
+  await expect(timelineEntry(page, "mirror1")).toHaveAttribute("data-status", "ok");
+  await expect(fields(page)).toHaveText(["Body", "Plane"]);
+  // The plate's right face: its image lies against it, and the two are one solid.
+  await dialog(page).locator('.cad-editor__field[data-param="plane"]').getByRole("button", { name: "Select faces" }).click();
+  await pickNear(page, "face", [40, 10, 5], "plate");
+  await expect.poll(() => modelSource(page)).toMatch(/mirror\(\{ body: plate, plane: plate\.side\.right, planeBody: plate \}\)/);
+  await expect(timelineEntry(page, "mirror1")).toHaveAttribute("data-status", "ok");
+  // Back to an origin plane, the face's body goes.
+  await dialog(page).getByRole("button", { name: "Origin plane" }).click();
+  await expect.poll(() => modelSource(page)).toContain(`mirror({ body: plate, plane: plane("XY") })`);
+
+  await toolbarButton(page, "Linear pattern").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "linearPattern1");
+  await expect.poll(() => modelSource(page)).toContain("const linearPattern1 = linearPattern({ body: mirror1, count: 3, x: 20 });");
+  await expect(timelineEntry(page, "linearPattern1")).toHaveAttribute("data-status", "ok");
+  await expect(fields(page)).toHaveText(["Body", "Count", "X", "Y", "Z"]);
+
+  await toolbarButton(page, "Circular pattern").click();
+  await expect.poll(() => modelSource(page)).toContain("const circularPattern1 = circularPattern({ body: linearPattern1, axis: axis(\"Z\"), count: 4 });");
+  await expect(timelineEntry(page, "circularPattern1")).toHaveAttribute("data-status", "ok");
+  await chooseField(page, "Axis", 'axis("X")');
+  await expect.poll(() => modelSource(page)).toContain(`circularPattern({ body: linearPattern1, axis: axis("X"), count: 4 })`);
+
+  // A rotation copies: the body it turns stays in the result beside the copy.
+  await toolbarButton(page, "Rotate").click();
+  await expect.poll(() => modelSource(page)).toContain("const rotate1 = rotate({ body: circularPattern1, axis: axis(\"Z\"), angle: 90 });");
+  await expect(timelineEntry(page, "rotate1")).toHaveAttribute("data-status", "ok");
+  await expect.poll(() => modelSource(page)).toMatch(/return \{ plate: circularPattern1, sketch2, rotate1 \};/);
+  if (shots) await page.screenshot({ path: `${shots}/features-transforms.png` });
+});
+
+test("a shell and a draft from the toolbar pick their faces next, on the body they work on", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(page, PLATE, "plate");
+  await toolbarButton(page, "Shell").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "shell1");
+  await expect.poll(() => modelSource(page)).toContain("const shell1 = shell({ body: plate, faces: [], thickness: 1 });");
+  // Without open faces, it is a closed hollow.
+  await expect(timelineEntry(page, "shell1")).toHaveAttribute("data-status", "ok");
+  await expect(fields(page)).toHaveText(["Open faces", "Thickness", "Direction"]);
+  await pickNear(page, "face", [20, 0, 5], "plate");
+  await expect.poll(() => modelSource(page)).toContain("const shell1 = shell({ body: plate, faces: [plate.side.front], thickness: 1 });");
+  await expect(timelineEntry(page, "shell1")).toHaveAttribute("data-status", "ok");
+  await dialog(page).getByRole("button", { name: "Done selecting" }).click();
+
+  await toolbarButton(page, "Draft").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "draft1");
+  await expect.poll(() => modelSource(page)).toContain(`const draft1 = draft({ body: shell1, faces: [], angle: 3, plane: plane("XY") });`);
+  await expect(fields(page)).toHaveText(["Faces", "Angle", "Pull plane"]);
+  await pickNear(page, "face", [40, 10, 5], "shell1");
+  await expect.poll(() => modelSource(page)).toContain(`const draft1 = draft({ body: shell1, faces: [plate.side.right], angle: 3, plane: plane("XY") });`);
+  await expect(timelineEntry(page, "draft1")).toHaveAttribute("data-status", "ok");
+  if (shots) await page.screenshot({ path: `${shots}/features-offsets.png` });
+});
+
+/** A plate under the origin, a path up z, a square above and a circle at the origin, last. */
+const SECTIONS = `import { sketch, plane, rect, circle, polyline, extrude } from "@patchwork-cad/features";
+
+export default function main() {
+  const plate = extrude({ sketch: sketch({ plane: plane("XY", -5), profile: rect({ from: [-10, -10], to: [10, 10] }) }), distance: 2 });
+  const route = sketch({ plane: plane("XZ"), profile: polyline({ up: [0, 0], top: [0, 20] }) });
+  const square = sketch({ plane: plane("XY", 20), profile: rect({ from: [-4, -4], to: [4, 4] }) });
+  const round = sketch({ plane: plane("XY"), profile: circle({ center: [0, 0], radius: 2 }) });
+  return { plate, route, square, round };
+}
+`;
+
+test("a sweep picks its path next, a sketch's from the list or edges; a loft its other sections", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(page, SECTIONS, "plate");
+  await toolbarButton(page, "Sweep").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "sweep1");
+  await expect.poll(() => modelSource(page)).toContain("const sweep1 = sweep({ sketch: round });");
+  await expect(timelineEntry(page, "sweep1")).toHaveAttribute("data-status", "failed");
+  const pathField = dialog(page).locator('.cad-editor__field[data-param="path"]');
+  await expect(pathField.getByRole("button", { name: "Done selecting" })).toBeVisible();
+  // The open path comes first, before the closed ones.
+  await expect(pathField.getByRole("combobox").locator("option").nth(1)).toHaveText('route.path("polyline")');
+  await chooseField(page, "Path", 'route.path("polyline")');
+  await expect.poll(() => modelSource(page)).toContain(`const sweep1 = sweep({ sketch: round, path: route.path("polyline") });`);
+  await expect(timelineEntry(page, "sweep1")).toHaveAttribute("data-status", "ok");
+
+  await toolbarButton(page, "Loft").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "loft1");
+  await expect.poll(() => modelSource(page)).toMatch(/const loft1 = loft\(\{ sections: \[(round|square)\] \}\);/);
+  const first = /sections: \[(\w+)\]/.exec(await modelSource(page))![1]!;
+  const other = first === "round" ? "square" : "round";
+  await timelineEntry(page, other).click();
+  await expect.poll(() => modelSource(page)).toContain(`const loft1 = loft({ sections: [${first}, ${other}] });`);
+  await expect(timelineEntry(page, "loft1")).toHaveAttribute("data-status", "ok");
+  if (shots) await page.screenshot({ path: `${shots}/features-sweep-loft.png` });
+});

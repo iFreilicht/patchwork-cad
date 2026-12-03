@@ -121,6 +121,11 @@ export class Named {
     return new Ref("face", [{ t: "blend", ...rootOf(this), edge: [...edge.names] }]);
   }
 
+  /** The face a shell or thickening created as the offset of `face`. */
+  offset(face: Ref): Ref {
+    return new Ref("face", [{ t: "offset", ...rootOf(this), face: [...face.names] }]);
+  }
+
   /** The face of a shape adopted with `body()` whose centroid was nearest to `near` (research/11). */
   faceAt(near: readonly number[]): Ref {
     const [x = 0, y = 0, z = 0] = near;
@@ -205,6 +210,8 @@ function snap(n: Name, adopted: Map<string, At[]>, why: string[], forceNearest: 
       return { ...n, sides: n.sides.map((side) => side.map((x) => snap(x, adopted, why, forceNearest))) };
     case "blend":
       return { ...n, edge: n.edge.map((x) => snap(x, adopted, why, forceNearest)) };
+    case "offset":
+      return { ...n, face: n.face.map((x) => snap(x, adopted, why, forceNearest)) };
     default:
       return n;
   }
@@ -241,6 +248,9 @@ function besides(n: Name, kind: Kind, out: { kind: Kind; name: Name }[] = []): {
       break;
     case "blend":
       for (const x of n.edge) besides(x, "edge", out);
+      break;
+    case "offset":
+      for (const x of n.face) besides(x, "face", out);
       break;
   }
   return out;
@@ -286,6 +296,8 @@ function positions(n: Name): Position[] {
       return [...(n.n >= 1 ? [{ label: `edge ${n.n} between these faces`, current: n.n, with: (x: number): Name => ({ ...n, n: x }) }] : []), ...lists(n.sides, (sides) => ({ ...n, sides }))];
     case "blend":
       return lists([n.edge], ([edge]) => ({ ...n, edge: edge! }));
+    case "offset":
+      return lists([n.face], ([face]) => ({ ...n, face: face! }));
     default:
       return [];
   }
@@ -378,7 +390,7 @@ const MAX_FORMS = 64;
 const cheapest = (forms: Form[]) => forms.sort((a, b) => Number(a.numbered) - Number(b.numbered) || a.cost - b.cost).slice(0, MAX_FORMS);
 
 /** Faces as `beside` takes them: a face's names, if none of them is a piece; a piece is told apart by a face that isn't one. */
-const unsplit = (faces: Name[][] | undefined) => (faces ?? []).filter((f) => f.every((n) => chain(n).levels.length === 0 && n.t !== "blend"));
+const unsplit = (faces: Name[][] | undefined) => (faces ?? []).filter((f) => f.every((n) => chain(n).levels.length === 0 && n.t !== "blend" && n.t !== "offset"));
 
 /**
  * The ways to write entity name `n` in code, in no order: its base, alone or with a `beside` of one
@@ -414,6 +426,7 @@ function baseForms(base: Name): Form[] {
     return cheapest([...pairs, ...besides]);
   }
   if (base.t === "blend") return cheapest(base.edge.flatMap(forms).map((f) => ({ ...f, name: { ...base, edge: [f.name] } })));
+  if (base.t === "offset") return cheapest(base.face.flatMap(forms).map((f) => ({ ...f, name: { ...base, face: [f.name] } })));
   return [{ name: base, cost: 1, numbered: false, beside: [] }];
 }
 

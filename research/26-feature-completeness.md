@@ -24,9 +24,9 @@ Left out: CATIA and NX, whose part features are a superset of Fusion's and Onsha
 | | Fusion | Onshape | SolidWorks | FreeCAD | Shapr3D | build123d | Us |
 |---|---|---|---|---|---|---|---|
 | Extrude | ✓ | ✓ | ✓ boss, cut | ✓ Pad, Pocket | ✓ | ✓ | ✓ |
-| Revolve | ✓ | ✓ | ✓ boss, cut | ✓ Revolution, Groove | ✓ | ✓ | `body()` |
-| Sweep | ✓ | ✓ | ✓ boss, cut | ✓ Additive/Subtractive pipe | ✓ | ✓ | `body()` |
-| Loft | ✓ | ✓ | ✓ boss, cut | ✓ Additive/Subtractive loft | ✓ | ✓ | `body()` |
+| Revolve | ✓ | ✓ | ✓ boss, cut | ✓ Revolution, Groove | ✓ | ✓ | ✓ |
+| Sweep | ✓ | ✓ | ✓ boss, cut | ✓ Additive/Subtractive pipe | ✓ | ✓ | ✓ |
+| Loft | ✓ | ✓ | ✓ boss, cut | ✓ Additive/Subtractive loft | ✓ | ✓ | ✓ |
 | Helix, coil | ✓ Coil | ~ `helix` curve, then sweep | ~ helix curve, then sweep | ✓ Additive/Subtractive helix | ~ Revolve's helix option | ~ `Helix` curve, then sweep | `body()` (`makeHelix`) |
 | Pipe | ✓ | ~ sweep | ~ sweep | ~ pipe | ~ sweep | ~ sweep | `body()` |
 | Thicken a surface | ✓ | ✓ | ✓ | – | ? | ✓ | – |
@@ -40,8 +40,8 @@ Left out: CATIA and NX, whose part features are a superset of Fusion's and Onsha
 |---|---|---|---|---|---|---|---|
 | Fillet | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ constant radius |
 | Chamfer | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ equal distances |
-| Shell | ✓ | ✓ | ✓ | ✓ Thickness | ✓ | ✓ `offset(openings=…)` | `body()` |
-| Draft | ✓ | ✓ | ✓ | ✓ | ~ Extrude's draft angle | ✓ | `body()` |
+| Shell | ✓ | ✓ | ✓ | ✓ Thickness | ✓ | ✓ `offset(openings=…)` | ✓ |
+| Draft | ✓ | ✓ | ✓ | ✓ | ~ Extrude's draft angle | ✓ | ✓, and Extrude's taper |
 | Offset, move, replace, delete faces | ✓ Press Pull, Offset Face, Replace Face | ✓ `moveFace`, `replaceFace`, `deleteFace` | ✓ Move Face | – | ✓ Offset Face, Replace Face | – | – |
 | Scale | ✓ | ✓ `transformCopy` | ✓ | ~ inside MultiTransform | ✓ | ✓ | `body()` |
 | Combine (join, cut, intersect) | ✓ | ✓ `boolean` | ✓ Combine | ✓ Boolean | ✓ Union, Subtract, Intersect | ✓ | ✓ |
@@ -51,11 +51,11 @@ Left out: CATIA and NX, whose part features are a superset of Fusion's and Onsha
 
 | | Fusion | Onshape | SolidWorks | FreeCAD | Shapr3D | build123d | Us |
 |---|---|---|---|---|---|---|---|
-| Move, rotate | ✓ Move/Copy, Align | ✓ `transformCopy` | ✓ Move/Copy Bodies | – | ✓ Move/Rotate, Align | ✓ | ~ `move` translates a copy; rotation in `body()` |
-| Mirror | ✓ | ✓ | ✓ | ✓ Mirrored | ✓ | ✓ | `body()` |
-| Linear, circular pattern | ✓ | ✓ | ✓ | ✓ | ✓ | ~ locations in code | ~ a loop |
+| Move, rotate | ✓ Move/Copy, Align | ✓ `transformCopy` | ✓ Move/Copy Bodies | – | ✓ Move/Rotate, Align | ✓ | ✓ `move` and `rotate` make a copy |
+| Mirror | ✓ | ✓ | ✓ | ✓ Mirrored | ✓ | ✓ | ✓ joined |
+| Linear, circular pattern | ✓ | ✓ | ✓ | ✓ | ✓ | ~ locations in code | ✓ joined |
 | Pattern along a curve | ✓ Pattern on Path | ✓ `curvePattern` | ✓ Curve Driven | – | – | ~ code | ~ a loop |
-| What a pattern copies | faces, features, bodies, components | features, faces, parts | features, faces, bodies | features | bodies, faces, profiles | shapes | – |
+| What a pattern copies | faces, features, bodies, components | features, faces, parts | features, faces, bodies | features | bodies, faces, profiles | shapes | bodies |
 
 ### Holes, threads and construction geometry
 
@@ -63,8 +63,8 @@ Left out: CATIA and NX, whose part features are a superset of Fusion's and Onsha
 |---|---|---|---|---|---|---|---|
 | Hole (counterbore, countersink, tapped) | ✓ | ✓ | ✓ Hole Wizard | ✓ | – | ✓ `Hole`, `CounterBoreHole`, `CounterSinkHole` | ~ a cut extrusion of a circle |
 | Thread | ✓ cosmetic or modelled | ✓ `externalThread`, tapped holes | ✓ | ~ the Hole's modelled thread | ✓ | – | – |
-| Planes | ✓ eight kinds | ✓ `cplane` | ✓ | ✓ datums | ? | ✓ in code | ~ origin planes with an offset; planar faces |
-| Axes, points, coordinate systems | ✓ | ✓ `mateConnector` | ✓ | ✓ | ✓ axis | ✓ in code | – |
+| Planes | ✓ eight kinds | ✓ `cplane` | ✓ | ✓ datums | ? | ✓ in code | ✓ offset, at an angle, through three points; origin planes, planar faces |
+| Axes, points, coordinate systems | ✓ | ✓ `mateConnector` | ✓ | ✓ | ✓ axis | ✓ in code | ~ axes through two points, where two planes meet; origin axes, sketch lines, edges and cylinders; no points or coordinate systems |
 
 ### Out of scope
 
@@ -96,17 +96,15 @@ Our only creating feature, against Fusion's ([Extrude](https://help.autodesk.com
 |---|---|---|
 | Profiles | sketch profiles or faces | sketch regions ([21](21-embedding.md#implementation)) |
 | Start | Profile Plane, Offset, Object | the sketch's plane |
-| Direction | One Side, Two Sides, Symmetric | one side |
-| Extent | Distance, To Object (face, adjacent faces, body, through body), All | `distance`, `through` |
-| Taper angle | ✓ | – |
-| Operation | Join, Cut, Intersect, New Body, New Component | `new`, `join`, `cut` |
+| Direction | One Side, Two Sides, Symmetric | `one`, `two`, `symmetric` |
+| Extent | Distance, To Object (face, adjacent faces, body, through body), All | `distance`, `through`, `to` the plane of a planar face |
+| Taper angle | ✓ | `taper`, to one side |
+| Operation | Join, Cut, Intersect, New Body, New Component | `new`, `join`, `cut`, `intersect` |
 | Thin extrude | ✓ | – |
 
 ## Where we stand
 
-The library has extrude, fillet, chamfer, combine, translated copies, and sketches on origin planes and planar faces, made of rectangles, circles, polygons, SVG paths and text. Most of the missing core is a replicad call away in `body()` (`revolve`, `sweepSketch`, `loftWith`, `shell`, `draft`, `mirror`, `rotate`, `scale`, `cutPlane`), but without a form or history names.
-
-Three of the missing features have their naming prototyped: revolve, pattern and shell ([`model.ts`](03-topological-naming/prototype/src/model.ts)), with OCCT's quirks known: "`BRepPrimAPI_MakeRevol` reports no `Generated` face for profile edges that touch the axis" and "OCCT's shell is fragile" ([03](03-topological-naming.md#kernel-findings)).
+The library has extrude with Fusion's options but thin extrudes, revolve, sweep, loft, fillet, chamfer, shell, draft, combine, translated and rotated copies, mirrors and linear and circular patterns of bodies, construction planes and axes, and sketches on origin planes, construction planes and planar faces, made of rectangles, circles, polygons, SVG paths and text ([Implementation](#implementation)). What is missing of the core is a replicad call away in `body()` (`scale`, `cutPlane`), but without a form or history names.
 
 ## Suggested order
 
@@ -121,3 +119,22 @@ By how many of the six programs have a feature, what it unlocks, and what the li
 7. **Split body**, using piece names ([24](24-piece-names.md#implementation)).
 8. **Hole and thread,** conveniences over revolved and swept cuts.
 9. **Primitives, rib, emboss, offset face**: conveniences, after the core.
+
+## Implementation
+
+Steps 1 to 6 of the [suggested order](#suggested-order), in the feature library: [`sweeps.ts`](../src/features/src/sweeps.ts) (revolve, sweep, loft), [`features.ts`](../src/features/src/features.ts) (extrude), [`transforms.ts`](../src/features/src/transforms.ts), [`offsets.ts`](../src/features/src/offsets.ts), [`construct.ts`](../src/features/src/construct.ts), with axes and planes in [`datums.ts`](../src/features/src/datums.ts) and what the creating features share in [`ops.ts`](../src/features/src/ops.ts). Tests: [`revolve.test.ts`](../src/features/test/revolve.test.ts), [`sweep-loft.test.ts`](../src/features/test/sweep-loft.test.ts), [`extrude-options.test.ts`](../src/features/test/extrude-options.test.ts), [`transforms.test.ts`](../src/features/test/transforms.test.ts), [`offsets.test.ts`](../src/features/test/offsets.test.ts), [`construct.test.ts`](../src/features/test/construct.test.ts), and in the editor [`cad-features-core.spec.ts`](../src/harness/e2e/tests/cad-features-core.spec.ts).
+
+- **Axes.** An axis parameter takes an origin axis, `axis("Z")`, a construction axis, a sketch's straight segment from its start to its end, `sketch1.line("left")`, or a straight or circular edge or a cylindrical face, whose body is a parameter of its own (`axisBody`), as a sketch's face's is (`body`). The form lists the origin axes, the construction axes before the feature and the lines of its own sketch, and picks edges and faces in the view.
+- **Revolve** names its faces as an extrusion does: a side face by the segment it was swept from, the caps of a revolution that isn't all the way round `start` and `end`. A segment that ends on the axis of a revolution all the way round makes a disc that OCCT's history doesn't report ([kernel findings](#kernel-findings)); it is named by the segment whose middle lies on it, as research/03's prototype names it. A profile on both sides of the axis, or an axis perpendicular to the sketch, fails with why. `direction` and `angle2` are an extrusion's `direction` and `distance2`.
+- **Sweep and loft.** A sweep goes along a path of a sketch, `sketch2.path("route")`, an SVG's or an open `polyline()`, or along edges of a body that make one path end to end (`BRepOffsetAPI_MakePipe`); the profile keeps its place relative to the path. A loft goes through one profile of each of its sketches, smooth or `ruled` (`BRepOffsetAPI_ThruSections`), and its side faces are named by the segments of the first section, numbered where one segment starts several faces, as a ruled loft through three sections does. Profiles with holes don't loft. The editor offers the sketches' paths, open ones first, and picks edges, and a loft's sections are picked as a combine's tools are.
+- **Extrude's options.** Two sides start the extrusion on the second side, so its start cap is there. Up to a face goes to the plane of a planar face: one parallel to the sketch at its distance, a slanted one by cutting the extrusion off with the plane's half-space, whose face in it is the end cap. A face whose plane crosses the profile, one along the extrusion, and curved faces fail. A taper tilts the side faces about the sketch's plane with `BRepOffsetAPI_DraftAngle`, as a draft does.
+- **Copies.** `rotate` makes a copy, as `move` does. `mirror` and the patterns join the body with its copies, fused where they overlap, so that a half mirrored in its middle is one solid, and consume it. The body's own faces keep their names; a copy's are named through the feature, as a move's are ([07](07-poc-modelling-ui.md#the-reference-syntax)): `mirror1.plate.end`, and by number, the body being the first, `pattern1.copy2.plate.end`. Patterns of features remain open ([07](07-poc-modelling-ui.md#open)).
+- **Shell and draft.** A shell's walls go inside or outside; without open faces it is a closed hollow, the body's offset cut out of it. Each wall's other side is named as the offset of the face it lies under, `shell1.offset(plate.side.front)`, a new kind of name; an opened face's rim keeps the face's name, as OCCT reports it modified into the rim. A draft tilts faces about a plane, narrowing the way the plane faces for a positive angle; its faces keep their names.
+- **Construction geometry.** `offsetPlane`, `anglePlane`, `pointsPlane`, `pointsAxis` and `planesAxis` are features, so that a plane made from a face follows the face, and what they make is the plain data an origin plane or axis is, which every plane or axis parameter takes. The trace has it (`datum`); one that fails makes a broken plane or axis, which fails what uses it. The editor draws one as an outline, a square for a plane and a line for an axis, while it is open or hovered, adds them from the toolbar's Construct menu, and lists them in plane and axis fields.
+- **Forms show only what applies.** A parameter's schema says which choices it depends on (`when`), e.g. an extrusion's `distance2` only for two sides, and a choice that hides parameters takes their arguments out of the code, a target that was consumed coming back into the result.
+
+### Kernel findings
+
+- `BRepOffsetAPI_DraftAngle` reports no `Modified` faces for the faces it tilts, only `ModifiedShape`; `modification` in [`ops.ts`](../src/features/src/ops.ts) asks for both.
+- `BRepOffsetAPI_MakeThickSolid` with walls thicker than the body allows returns either a shape that isn't valid or the body as it was, without walls, and reports success; a shell checks for both.
+- `BRepPrimAPI_MakeRevol` reports the discs of segments that end on the axis for a revolution part of the way round, but not for one all the way round.

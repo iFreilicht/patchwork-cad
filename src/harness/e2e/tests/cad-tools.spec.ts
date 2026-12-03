@@ -107,7 +107,9 @@ test("an open dialog keeps its feature while another user renames it, edits abov
   await expect(dialog(a.page)).toHaveAttribute("data-feature", "drill");
 
   // A's form edit still lands in the right call, also when a remote edit and a rebuild arrive
-  // while A is typing.
+  // while A is typing. A cut through has no distance: by a distance, it has.
+  await dialog(a.page).getByLabel("Extent", { exact: true }).selectOption("distance");
+  await expect.poll(() => modelSource(b.page)).toContain(`const drill = extrude({ sketch: sketch2, operation: "cut", target: plate, extent: "distance" });`);
   const distance = dialog(a.page).getByLabel("Distance", { exact: true });
   await distance.fill("5");
   const element = await distance.elementHandle();
@@ -118,5 +120,5 @@ test("an open dialog keeps its feature while another user renames it, edits abov
   expect(await element!.evaluate((el) => el.isConnected)).toBe(true);
   await expect(distance).toHaveValue("5");
   await distance.press("Enter");
-  await expect.poll(() => modelSource(b.page)).toContain(`const drill = extrude({ sketch: sketch2, operation: "cut", target: plate, extent: "through", distance: 5 });`);
+  await expect.poll(() => modelSource(b.page)).toContain(`const drill = extrude({ sketch: sketch2, operation: "cut", target: plate, extent: "distance", distance: 5 });`);
 });

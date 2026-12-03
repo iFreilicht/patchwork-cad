@@ -3,13 +3,13 @@
  * places one, once and without a solver. A joint's value is an argument, so a model's joints form a
  * tree, each placed on one placed before.
  */
-import { add, describe, dot, scale, sub, unit, type Vec } from "./geom.ts";
+import { add, dot, scale, sub, unit, type Vec } from "./geom.ts";
 import { compose, frameMatrix as frameOf, IDENTITY, invert, isAngle, JOINT_MOTIONS, JOINT_VALUES, local, transformDir, transformPoint, type JointKind } from "./motion.ts";
 import { oc, type Kind, type Shape } from "./oc.ts";
+import { oneConnector, pieceOf, xAcross } from "./datums.ts";
 import type { Ref } from "./refs.ts";
 import { copyOf, propagate, type History } from "./topo.ts";
-import { Body, decalsOf, defineFeature, FeatureError, madeFrom, markReusable, placementOf, setDecals, setPlacement, type Joint, type Matrix, type Placement } from "./feature.ts";
-import { emptyBody, expectBody } from "./features.ts";
+import { Body, decalsOf, defineFeature, emptyBody, expectBody, FeatureError, madeFrom, markReusable, placementOf, setDecals, setPlacement, type Joint, type Matrix, type Placement } from "./feature.ts";
 import { schemas, type ParamSpec } from "./schema.ts";
 
 // The rigid transformations and how joints move are kernel-free, for editors too (`motion.ts`).
@@ -32,70 +32,6 @@ interface Frame {
 
 /** The matrix that takes the world's axes to frame `f`'s. */
 const frameMatrix = (f: Frame): Matrix => frameOf(f.origin, f.z, f.x);
-
-/** World X across `z`, else world Y, as a sketch on a face has it. */
-const xAcross = (z: Vec): Vec => {
-  const wx: Vec = Math.abs(z[0]) > 0.9 ? [0, 1, 0] : [1, 0, 0];
-  return unit(sub(wx, scale(z, dot(wx, z))));
-};
-
-/** Where a face or an edge would put a connector on its own: the kind of its surface or curve, an origin and a z, and how much of it there is. */
-interface Piece {
-  type: "plane" | "cylinder" | "circle" | "line";
-  origin: Vec;
-  z: Vec;
-  radius: number;
-  size: number;
-}
-
-function pieceOf(shape: Shape, kind: Kind): Piece {
-  const info = describe(shape, kind);
-  if (info.kind === "face" && info.type === "plane") return { type: "plane", origin: info.centroid, z: unit(info.dir!), radius: 0, size: info.area };
-  if (info.kind === "face" && info.type === "cylinder") {
-    const o = oc();
-    const ad = new o.BRepAdaptor_Surface(o.TopoDS.Face(shape), true);
-    const location = ad.Cylinder().Axis().Location();
-    const p: Vec = [location.X(), location.Y(), location.Z()];
-    ad.delete();
-    const z = unit(info.dir!);
-    return { type: "cylinder", origin: add(p, scale(z, dot(sub(info.centroid, p), z))), z, radius: info.radius!, size: info.area };
-  }
-  if (info.kind === "edge" && info.type === "circle") return { type: "circle", origin: info.center!, z: unit(info.dir!), radius: info.radius!, size: info.length };
-  if (info.kind === "edge" && info.type === "line") return { type: "line", origin: info.centroid, z: unit(info.dir!), radius: 0, size: info.length };
-  throw new FeatureError(`a connector is a planar or cylindrical face or a straight or circular edge, not a ${info.type === "other" ? "free-form" : info.type} ${kind}`);
-}
-
-/** Lengths and angles under this are none, as OCCT's confusion and angular precision. */
-const SAME = 1e-6;
-
-/**
- * Whether pieces of faces or edges lie on one surface or curve, so that they are one connector, as
- * pieces of a face in one plane are one sketch plane (research/24-piece-names.md): a split face's
- * pieces in one plane, facing one way, on one cylinder, or a split edge's on one circle or line.
- */
-function oneSurface(pieces: readonly Piece[]): boolean {
-  const [first, ...rest] = pieces;
-  if (!first) return false;
-  return rest.every((p) => {
-    if (p.type !== first.type || Math.abs(p.radius - first.radius) > SAME) return false;
-    const along = dot(p.z, first.z);
-    if (first.type === "plane" ? along < 1 - SAME : Math.abs(along) < 1 - SAME) return false;
-    const apart = sub(p.origin, first.origin);
-    if (first.type === "plane") return Math.abs(dot(apart, first.z)) < SAME;
-    if (first.type === "circle") return Math.hypot(...apart) < SAME;
-    // On one axis: their origins are apart along it alone.
-    return Math.hypot(...sub(apart, scale(first.z, dot(apart, first.z)))) < SAME;
-  });
-}
-
-/** Whether faces or edges, as a reference resolves to several, are one connector (`oneSurface`). */
-const oneConnector = (kind: Kind) => (shapes: Shape[]) => {
-  try {
-    return oneSurface(shapes.map((s) => pieceOf(s, kind)));
-  } catch {
-    return false;
-  }
-};
 
 /**
  * The connector of faces or edges of a body that lies as `placement` places it, as Fusion's joint

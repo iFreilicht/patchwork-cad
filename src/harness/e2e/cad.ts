@@ -192,7 +192,35 @@ export async function chooseField(page: Page, label: string, value: string): Pro
 }
 
 /** The toolbar's group of each feature it adds. */
-const TOOL_GROUPS: Record<string, string> = { Sketch: "Create", Extrude: "Create", Fillet: "Modify", Chamfer: "Modify", Combine: "Modify", Move: "Modify", Rigid: "Assemble", Revolute: "Assemble", Slider: "Assemble", Cylindrical: "Assemble", "Pin-slot": "Assemble", Planar: "Assemble", Ball: "Assemble" };
+const TOOL_GROUPS: Record<string, string> = {
+  Sketch: "Create",
+  Extrude: "Create",
+  Revolve: "Create",
+  Sweep: "Create",
+  Loft: "Create",
+  Mirror: "Create",
+  "Linear pattern": "Create",
+  "Circular pattern": "Create",
+  Fillet: "Modify",
+  Chamfer: "Modify",
+  Shell: "Modify",
+  Draft: "Modify",
+  Combine: "Modify",
+  Move: "Modify",
+  Rotate: "Modify",
+  "Offset plane": "Construct",
+  "Plane at angle": "Construct",
+  "Plane through points": "Construct",
+  "Axis through points": "Construct",
+  "Axis of two planes": "Construct",
+  Rigid: "Assemble",
+  Revolute: "Assemble",
+  Slider: "Assemble",
+  Cylindrical: "Assemble",
+  "Pin-slot": "Assemble",
+  Planar: "Assemble",
+  Ball: "Assemble",
+};
 
 /** A feature the toolbar adds, whose click opens its group's menu and clicks its item there; or another of its buttons, e.g. Code. */
 export const toolbarButton = (page: Page, label: string) => ({
