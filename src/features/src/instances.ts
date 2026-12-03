@@ -8,7 +8,7 @@
 import { add, cross, dot, sub, type Vec } from "./geom.ts";
 import { mapName, type Name } from "./names.ts";
 import { renameTopo } from "./topo.ts";
-import { Body, callOf, FeatureError, isDatum, rerun, Sketch, type Frame } from "./feature.ts";
+import { Body, callOf, FeatureError, isDatum, madeFrom, rerun, Sketch, type Frame } from "./feature.ts";
 import { transformDir, transformPoint, type Matrix } from "./motion.ts";
 import { Ref, resolve } from "./refs.ts";
 import { frameOnFace, XY } from "./datums.ts";
@@ -40,7 +40,7 @@ function namesAny(n: Name, features: ReadonlySet<string>): boolean {
 }
 
 /**
- * Repeats `features`, the results of features that, one after another, made `body`, at the places
+ * Repeats `features`, the results of features in `body`'s history, one after another, at the places
  * `places` moves them to, each instance on the body as the ones before it left it: a feature pattern.
  * `name` is the pattern's, which names the instances' faces, `name.copy2.pin.end` for the first
  * place, the features themselves being the first instance, or by `labels`, e.g. an instance pattern's point ids.
@@ -54,7 +54,10 @@ export function patternFeatures(body: Body, features: readonly unknown[], places
     return { ...call, result: f };
   });
   const names = new Set(calls.map((c) => c.name));
-  if (calls.at(-1)!.result !== body) throw new FeatureError(`body: the last of the features, ${calls.at(-1)!.name}, made ${calls.at(-1)!.result.name}, not ${body.name}: a pattern repeats the features that made its body`);
+  // The features are in the body's history: each instance repeats them on the body as it is now, e.g. a cut
+  // made before a chamfer elsewhere. The body may also be a later version of what they made.
+  const last = calls.at(-1)!.result;
+  if (!madeFrom(body, last)) throw new FeatureError(`body: ${body.name} isn't made from ${calls.at(-1)!.name}: a pattern repeats features in its body's history`);
   const results = new Set<unknown>(calls.map((c) => c.result));
   const first = calls[0]!;
   const firstInputs = (first.definition.inputs?.(first.params) ?? []).filter((b) => b instanceof Body && !results.has(b));

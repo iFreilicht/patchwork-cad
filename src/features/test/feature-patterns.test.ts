@@ -72,11 +72,25 @@ test("an instance pattern repeats a body or features at a sketch's points, relat
   expect(names(blocks)).toContain("ref.blocks.c.block.end");
 });
 
+test("a pattern repeats features of its body's history on the body as it is, also before later features", () => {
+  beginBuild({ lenient: false });
+  const { plate, pin, rounded } = pinned();
+  // The pin alone, repeated on the body with its fillet: the copies have none.
+  const pins = linearPattern({ body: rounded, features: [pin], count: 3, x: 20 }, { name: "pins" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "ok" });
+  const pinVolume = Math.PI * 4 * 4;
+  expect(volume(pins)).toBeCloseTo(volume(rounded) + 2 * pinVolume, 4);
+  expect(names(pins)).toContain("ref.pins.copy2.pin.end");
+  expect(names(pins)).toContain(`ref.rounded.face(edge(ref.pin.end, ref.pin.side.c))`);
+  void plate;
+});
+
 test("patterns of features that can't be repeated fail with why", () => {
   beginBuild({ lenient: true });
   const { plate, pin, rounded } = pinned();
-  linearPattern({ body: rounded, features: [pin], count: 2, x: 20 }, { name: "notLast" });
-  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "body: the last of the features, pin, made pin, not rounded: a pattern repeats the features that made its body" });
+  const other = extrude({ sketch: sketch({ plane: plane("XY", 50), profile: rect({ from: [0, 0], to: [5, 5] }) }), distance: 2 }, { name: "other" });
+  linearPattern({ body: other, features: [pin], count: 2, x: 20 }, { name: "elsewhere" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "body: other isn't made from pin: a pattern repeats features in its body's history" });
   const edgy = fillet({ body: rounded, edges: [edge(plate.side["front"]!, plate.side["right"]!)], radius: 1 }, { name: "edgy" });
   linearPattern({ body: edgy, features: [pin, rounded, edgy], count: 2, x: 20 }, { name: "again" });
   expect(currentTrace().at(-1)!.message).toMatch(/^features: edgy's edge edge\(ref\.plate\.side\.front, ref\.plate\.side\.right\) touches none of the repeated features/);

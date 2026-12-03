@@ -573,6 +573,9 @@ export function moveEntry(source: string, analysis: Analysis, tl: Timeline, inde
     const inputUse = g.uses.findIndex((u) => u.owner === index && u.role === "consume");
     // The bodies it reads or uses as tools: each becomes the version at the new place.
     const readUses = g.uses.flatMap((u, k) => (u.owner === index && (u.role === "read" || u.role === "tool") ? [k] : []));
+    // Found before the chain is rewired: after it, walking back from a later version can reach the moved feature itself.
+    const readVersions = readUses.map((k) => versionHere(names[k]!));
+    if (readVersions.some((v) => v === undefined)) return [];
     if (inputUse >= 0) {
       const input = names[inputUse]!;
       names.forEach((name, k) => {
@@ -586,11 +589,7 @@ export function moveEntry(source: string, analysis: Analysis, tl: Timeline, inde
         if (k !== inputUse && name === version && u.role !== "hard" && u.owner !== index && pos(u.owner) > here) names[k] = own;
       });
     }
-    for (const k of readUses) {
-      const version = versionHere(names[k]!);
-      if (version === undefined) return [];
-      names[k] = version;
-    }
+    readUses.forEach((k, i) => (names[k] = readVersions[i]!));
   }
 
   const range = lines(source, entry.span);
