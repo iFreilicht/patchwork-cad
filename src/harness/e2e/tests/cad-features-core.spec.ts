@@ -231,3 +231,56 @@ test("a split from the toolbar declares both its parts, which show in the result
   await expect(timelineEntry(page, "above")).toHaveAttribute("data-status", "ok");
   if (shots) await page.screenshot({ path: `${shots}/features-split.png` });
 });
+
+test("a hole from the toolbar picks its face next; a counterbore shows its own fields", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(page, PLATE, "plate");
+  await toolbarButton(page, "Hole").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "hole1");
+  await expect.poll(() => modelSource(page)).toContain("const hole1 = hole({ body: plate, diameter: 5, depth: 10 });");
+  await expect(fields(page)).toHaveText(["Face", "Center", "Diameter", "Extent", "Depth", "Tip angle", "Kind"]);
+  await pickNear(page, "face", [40, 10, 5], "plate");
+  await expect.poll(() => modelSource(page)).toContain("const hole1 = hole({ body: plate, diameter: 5, depth: 10, face: plate.side.right });");
+  await expect(timelineEntry(page, "hole1")).toHaveAttribute("data-status", "ok");
+  // On the right face, its frame's x is world y, its y world z: the middle of the face.
+  await dialog(page).getByLabel("Center x", { exact: true }).fill("10");
+  await dialog(page).getByLabel("Center x", { exact: true }).press("Enter");
+  await dialog(page).getByLabel("Center y", { exact: true }).fill("5");
+  await dialog(page).getByLabel("Center y", { exact: true }).press("Enter");
+  await expect.poll(() => modelSource(page)).toContain("center: [10, 5]");
+  await chooseField(page, "Kind", "counterbore");
+  await expect(fields(page)).toHaveText(["Face", "Center", "Diameter", "Extent", "Depth", "Tip angle", "Kind", "Counterbore diameter", "Counterbore depth"]);
+  await expect(timelineEntry(page, "hole1")).toHaveAttribute("data-status", "ok");
+  if (shots) await page.screenshot({ path: `${shots}/features-hole.png` });
+});
+
+test("an offset face picks its faces next; primitives are new bodies from the toolbar", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(page, PLATE, "plate");
+  await toolbarButton(page, "Offset face").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "offsetFace1");
+  await expect.poll(() => modelSource(page)).toContain("const offsetFace1 = offsetFace({ body: plate, faces: [], distance: 2 });");
+  await pickNear(page, "face", [40, 10, 5], "plate");
+  await expect.poll(() => modelSource(page)).toContain("const offsetFace1 = offsetFace({ body: plate, faces: [plate.side.right], distance: 2 });");
+  await expect(timelineEntry(page, "offsetFace1")).toHaveAttribute("data-status", "ok");
+  await dialog(page).getByRole("button", { name: "Done selecting" }).click();
+
+  for (const [label, code] of [
+    ["Box", `const box1 = box({ plane: plane("XY"), width: 20, depth: 20, height: 20 });`],
+    ["Cylinder", `const cylinder1 = cylinder({ plane: plane("XY"), radius: 10, height: 20 });`],
+    ["Sphere", `const sphere1 = sphere({ radius: 10 });`],
+    ["Torus", `const torus1 = torus({ plane: plane("XY"), radius: 20, tube: 5 });`],
+  ] as const) {
+    await toolbarButton(page, label).click();
+    await expect.poll(() => modelSource(page)).toContain(code);
+    const name = /const (\w+)/.exec(code)![1]!;
+    await expect(timelineEntry(page, name)).toHaveAttribute("data-status", "ok");
+  }
+  await chooseField(page, "Operation", "join");
+  await expect(dialog(page).locator('.cad-editor__field[data-param="target"]')).toHaveCount(1);
+  if (shots) await page.screenshot({ path: `${shots}/features-primitives.png` });
+});

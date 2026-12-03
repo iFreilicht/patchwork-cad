@@ -16,8 +16,10 @@ export { polyline, rect, circle, polygon, sketch, extrude, fillet, chamfer, comb
 export type { BodySource, ModelModule } from "./features.ts";
 export { revolve, sweep, loft } from "./sweeps.ts";
 export type { SketchPath } from "./sweeps.ts";
-export { shell, draft } from "./offsets.ts";
+export { shell, draft, offsetFace } from "./offsets.ts";
 export { split } from "./split.ts";
+export { hole } from "./hole.ts";
+export { box, cylinder, sphere, torus } from "./primitives.ts";
 export { offsetPlane, anglePlane, pointsPlane, pointsAxis, planesAxis } from "./construct.ts";
 export { rotate, mirror, linearPattern, circularPattern } from "./transforms.ts";
 export { rigid, revolute, slider, cylindrical, pinSlot, planar, ball } from "./joints.ts";

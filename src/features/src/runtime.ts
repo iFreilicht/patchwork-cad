@@ -11,8 +11,10 @@ export { sketchLines } from "./datums.ts";
 import { body, chamfer, combine, decal, delay, extrude, fillet, model, move, sketch, step } from "./features.ts";
 import { ball, cylindrical, pinSlot, planar, revolute, rigid, slider } from "./joints.ts";
 import { loft, revolve, sweep } from "./sweeps.ts";
-import { draft, shell } from "./offsets.ts";
+import { draft, offsetFace, shell } from "./offsets.ts";
 import { split } from "./split.ts";
+import { hole } from "./hole.ts";
+import { box, cylinder, sphere, torus } from "./primitives.ts";
 import { anglePlane, offsetPlane, planesAxis, pointsAxis, pointsPlane } from "./construct.ts";
 export { datumOutline } from "./construct.ts";
 import { circularPattern, linearPattern, mirror, rotate } from "./transforms.ts";
@@ -27,7 +29,7 @@ import { entities } from "./topo.ts";
 import { describe as describeEntity } from "./geom.ts";
 
 /** The built-in features by function name, for recognizing calls and rendering their forms. */
-export const builtins = { sketch, extrude, revolve, sweep, loft, fillet, chamfer, shell, draft, split, combine, move, rotate, mirror, linearPattern, circularPattern, offsetPlane, anglePlane, pointsPlane, pointsAxis, planesAxis, decal, step, rigid, revolute, slider, cylindrical, pinSlot, planar, ball, model, body, delay } as const;
+export const builtins = { sketch, extrude, revolve, sweep, loft, box, cylinder, sphere, torus, fillet, chamfer, shell, draft, offsetFace, split, hole, combine, move, rotate, mirror, linearPattern, circularPattern, offsetPlane, anglePlane, pointsPlane, pointsAxis, planesAxis, decal, step, rigid, revolute, slider, cylindrical, pinSlot, planar, ball, model, body, delay } as const;
 
 /** A shape's triangles and its edges' polylines, as replicad's `mesh` and `meshEdges` give them. */
 interface Meshes {

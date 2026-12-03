@@ -116,7 +116,7 @@ export const revolve = markReusable(
  * findings). Such a face is named by each unreported segment of the profile whose middle lies on it,
  * as the face starts where the profile is.
  */
-function nameUnreported(topo: Topo, unnamed: number[], profile: { edge: Shape; ids: readonly string[] }[], generated: (e: Shape) => Shape[], name: string): Topo {
+export function nameUnreported(topo: Topo, unnamed: number[], profile: { edge: Shape; ids: readonly string[] }[], generated: (e: Shape) => Shape[], name: string): Topo {
   if (!unnamed.length) return topo;
   const unreported = profile.filter(({ edge }) => generated(edge).length === 0);
   const faceHist = topo.faceHist.map((h) => new Map(h));

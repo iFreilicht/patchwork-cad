@@ -165,6 +165,64 @@ export const schemas = {
       target: { kind: "body", label: "Target body", optional: true, when: { operation: TARGETED } },
     },
   },
+  box: {
+    label: "Box",
+    icon: "Box",
+    // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
+    hover: "difference",
+    params: {
+      plane: { kind: "plane", label: "Plane", optional: true },
+      planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
+      center: { kind: "point", label: "Center", optional: true, default: [0, 0] },
+      width: { kind: "length", label: "Width" },
+      depth: { kind: "length", label: "Depth" },
+      height: { kind: "length", label: "Height" },
+      operation: { kind: "choice", label: "Operation", options: OPERATIONS, optional: true, default: "new" },
+      target: { kind: "body", label: "Target body", optional: true, when: { operation: TARGETED } },
+    },
+  },
+  cylinder: {
+    label: "Cylinder",
+    icon: "Cylinder",
+    // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
+    hover: "difference",
+    params: {
+      plane: { kind: "plane", label: "Plane", optional: true },
+      planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
+      center: { kind: "point", label: "Center", optional: true, default: [0, 0] },
+      radius: { kind: "length", label: "Radius" },
+      height: { kind: "length", label: "Height" },
+      operation: { kind: "choice", label: "Operation", options: OPERATIONS, optional: true, default: "new" },
+      target: { kind: "body", label: "Target body", optional: true, when: { operation: TARGETED } },
+    },
+  },
+  sphere: {
+    label: "Sphere",
+    icon: "Circle",
+    // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
+    hover: "difference",
+    params: {
+      center: { kind: "vector", label: "Center", optional: true, default: [0, 0, 0] },
+      radius: { kind: "length", label: "Radius" },
+      operation: { kind: "choice", label: "Operation", options: OPERATIONS, optional: true, default: "new" },
+      target: { kind: "body", label: "Target body", optional: true, when: { operation: TARGETED } },
+    },
+  },
+  torus: {
+    label: "Torus",
+    icon: "Donut",
+    // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
+    hover: "difference",
+    params: {
+      plane: { kind: "plane", label: "Plane", optional: true },
+      planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
+      center: { kind: "point", label: "Center", optional: true, default: [0, 0] },
+      radius: { kind: "length", label: "Radius" },
+      tube: { kind: "length", label: "Tube radius" },
+      operation: { kind: "choice", label: "Operation", options: OPERATIONS, optional: true, default: "new" },
+      target: { kind: "body", label: "Target body", optional: true, when: { operation: TARGETED } },
+    },
+  },
   fillet: {
     label: "Fillet",
     icon: "SquareRoundCorner",
@@ -210,6 +268,17 @@ export const schemas = {
       planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
     },
   },
+  offsetFace: {
+    label: "Offset face",
+    icon: "ArrowUpFromDot",
+    // It moves faces of a body.
+    hover: "difference",
+    params: {
+      body: { kind: "body", label: "Body", from: "faces" },
+      faces: { kind: "faces", label: "Faces", multi: true },
+      distance: { kind: "length", label: "Distance" },
+    },
+  },
   split: {
     label: "Split",
     icon: "Scissors",
@@ -220,6 +289,26 @@ export const schemas = {
       body: { kind: "body", label: "Body" },
       plane: { kind: "plane", label: "Plane" },
       planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
+    },
+  },
+  hole: {
+    label: "Hole",
+    icon: "CircleDot",
+    // A cut: the volume shows what it removed.
+    hover: "difference",
+    params: {
+      body: { kind: "body", label: "Body", from: "face" },
+      face: { kind: "faces", label: "Face", multi: false },
+      center: { kind: "point", label: "Center", optional: true, default: [0, 0] },
+      diameter: { kind: "length", label: "Diameter" },
+      extent: { kind: "choice", label: "Extent", options: ["distance", "through"], optional: true, default: "distance" },
+      depth: { kind: "length", label: "Depth", optional: true, default: 10, when: { extent: ["distance"] } },
+      tip: { kind: "angle", label: "Tip angle", optional: true, default: 118, when: { extent: ["distance"] } },
+      kind: { kind: "choice", label: "Kind", options: ["simple", "counterbore", "countersink"], optional: true, default: "simple" },
+      boreDiameter: { kind: "length", label: "Counterbore diameter", optional: true, when: { kind: ["counterbore"] } },
+      boreDepth: { kind: "length", label: "Counterbore depth", optional: true, default: 3, when: { kind: ["counterbore"] } },
+      sinkDiameter: { kind: "length", label: "Countersink diameter", optional: true, when: { kind: ["countersink"] } },
+      sinkAngle: { kind: "angle", label: "Countersink angle", optional: true, default: 90, when: { kind: ["countersink"] } },
     },
   },
   combine: {

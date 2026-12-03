@@ -1,6 +1,6 @@
 /** Offsets (research/26, "Offsets"): shell and draft. */
 import { beforeAll, expect, test } from "vitest";
-import { circle, draft, edge, extrude, fillet, plane, rect, shell, sketch, type Body } from "../src/index.ts";
+import { circle, draft, edge, extrude, fillet, offsetFace, plane, rect, shell, sketch, type Body } from "../src/index.ts";
 import { describe } from "../src/geom.ts";
 import { beginBuild, currentTrace, pick } from "../src/runtime.ts";
 import { isValid } from "../src/ops.ts";
@@ -94,4 +94,28 @@ test("a draft without faces or with an angle of 0 fails with why", () => {
   expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "faces: select the faces to tilt" });
   draft({ body: b, faces: [b.side["left"]!], angle: 0, plane: plane("XY") }, { name: "flat" });
   expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "angle: expected an angle other than 0, between -89 and 89 degrees, got 0" });
+});
+
+test("an offset face moves a planar face out or in, and it and the faces around it keep their names", () => {
+  beginBuild({ lenient: false });
+  const b = box();
+  const taller = offsetFace({ body: b, faces: [b.end], distance: 3 }, { name: "taller" });
+  expect(volume(taller)).toBeCloseTo(20 * 10 * 13, 6);
+  expect(names(taller)).toEqual(["ref.box.end", "ref.box.side.back", "ref.box.side.front", "ref.box.side.left", "ref.box.side.right", "ref.box.start"]);
+  expect(describe(faceNamed(taller, "ref.box.end"), "face").centroid[2]).toBeCloseTo(13, 6);
+  const shorter = offsetFace({ body: box(), faces: [b.end, b.side["right"]!], distance: -2 }, { name: "shorter" });
+  expect(volume(shorter)).toBeCloseTo(18 * 10 * 8, 6);
+  expect(names(shorter)).toEqual(["ref.box.end", "ref.box.side.back", "ref.box.side.front", "ref.box.side.left", "ref.box.side.right", "ref.box.start"]);
+  // A face moved keeps references to it: a fillet on its edge.
+  fillet({ body: taller, edges: [edge(b.end, b.side["front"]!)], radius: 1 }, { name: "rounded" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "ok" });
+});
+
+test("an offset of a curved face, or by nothing, fails with why", () => {
+  beginBuild({ lenient: true });
+  const peg = extrude({ sketch: sketch({ plane: plane("XY"), profile: circle({ center: [0, 0], radius: 5 }) }), distance: 10 }, { name: "peg" });
+  offsetFace({ body: peg, faces: [peg.side["c"]!], distance: 1 }, { name: "round" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "faces: only planar faces can be moved" });
+  offsetFace({ body: peg, faces: [peg.end], distance: 0 }, { name: "still" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "distance: expected a finite length other than 0, got 0" });
 });

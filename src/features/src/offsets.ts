@@ -4,12 +4,12 @@
  * kernel findings): a failure says so.
  */
 import { key, type Name } from "./names.ts";
-import { oc, progress, shapeList, subShapes, type Shape } from "./oc.ts";
+import { copyShape, listToArray, oc, progress, shapeList, subShapes, type Shape } from "./oc.ts";
 import { propagate, withTopology, type History, type Topo } from "./topo.ts";
 import { Body, defineFeature, expectBody, FeatureError, markReusable, type Frame } from "./feature.ts";
 import type { Ref } from "./refs.ts";
-import { resolvePlane } from "./datums.ts";
-import { isValid, modification } from "./ops.ts";
+import { frameOnFace, resolvePlane } from "./datums.ts";
+import { isValid, modification, simplify } from "./ops.ts";
 import { schemas } from "./schema.ts";
 
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -114,6 +114,72 @@ export const draft = markReusable(
       mk.Build(progress());
       if (!mk.IsDone()) throw new FeatureError("the draft failed (OCCT)");
       return new Body(ctx.name, propagate(modification(mk), [body.topo], [], mk.Shape(), ctx.name));
+    },
+  }),
+);
+
+/**
+ * Moves planar faces of a body `distance` along their outward normals, as Fusion's Offset Face and
+ * Press Pull: out adds material, in removes it. A moved face keeps its name, and the faces around
+ * it grow or shrink with it where they meet it square, keeping theirs; where they don't, the strip
+ * that joins them is named as they are.
+ */
+export const offsetFace = markReusable(
+  defineFeature<{ body: Body; faces: Ref[]; distance: number }, Body>({
+    type: "offsetFace",
+    ...schemas.offsetFace,
+    inputs: ({ body }) => [body],
+    build({ body, faces, distance }, ctx) {
+      expectBody(body, "body");
+      if (!finite(distance) || Math.abs(distance) < 1e-7) throw new FeatureError(`distance: expected a finite length other than 0, got ${String(distance)}`);
+      const picked = ctx.resolve(body, "faces", faces, true);
+      if (!picked.length) throw new FeatureError("faces: select the faces to move");
+      const o = oc();
+      const t = body.topo;
+      const tools = picked.map((face) => {
+        const i = t.faces.findIndex((f) => f.IsSame(face));
+        let normal: readonly number[];
+        try {
+          normal = frameOnFace(face).normal;
+        } catch {
+          throw new FeatureError("faces: only planar faces can be moved");
+        }
+        const copy = copyShape(face);
+        const vec = normal.map((x) => x * distance) as [number, number, number];
+        const mk = new o.BRepPrimAPI_MakePrism(copy, new o.gp_Vec(...vec), false, true);
+        mk.Build(progress());
+        if (!mk.IsDone()) throw new FeatureError("the offset failed (OCCT)");
+        // Each side of the strip is named as the face across the edge it was swept from; its far end as the face itself.
+        const own = [...t.faceHist[i]!.values()];
+        const prism = mk.Shape();
+        const prismFaces = subShapes(prism, "face");
+        const hist = prismFaces.map(() => new Map<string, Name>());
+        const name = (shapes: Shape[], names: Name[]) => {
+          for (const s of shapes) {
+            const k = prismFaces.findIndex((f) => f.IsSame(s));
+            if (k >= 0) for (const n of names) hist[k]!.set(key(n), n);
+          }
+        };
+        const copyEdges = subShapes(copy, "edge");
+        subShapes(face, "edge").forEach((edge, k) => {
+          const e = t.edges.findIndex((x) => x.IsSame(edge));
+          const across = (t.edgeFaces[e] ?? []).filter((f) => f !== i).flatMap((f) => [...t.faceHist[f]!.values()]);
+          name(listToArray(mk.Generated(copyEdges[k]!)), across.length ? across : own);
+        });
+        name(subShapes(mk.LastShape(), "face"), own);
+        // Its near end lies on the face, inside the result or cut away with it.
+        name(subShapes(mk.FirstShape(), "face"), [{ t: "cap", feature: ctx.name, cap: "start" }]);
+        return withTopology(prism, prismFaces, hist);
+      });
+      const bop = distance > 0 ? new o.BRepAlgoAPI_Fuse() : new o.BRepAlgoAPI_Cut();
+      bop.SetArguments(shapeList([t.shape]));
+      bop.SetTools(shapeList(tools.map((x) => x.shape)));
+      bop.SetNonDestructive(true);
+      bop.Build(progress());
+      if (!bop.IsDone()) throw new FeatureError("the offset failed (OCCT)");
+      const made = propagate(simplify(bop), [t, ...tools], [], bop.Shape(), ctx.name);
+      if (!made.faces.length) throw new FeatureError("the offset leaves nothing");
+      return new Body(ctx.name, made);
     },
   }),
 );

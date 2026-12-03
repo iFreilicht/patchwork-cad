@@ -255,8 +255,8 @@ test("the toolbar groups the features; Insert lists the roles, and one chosen th
   const menu = (group: string) => toolbar.getByRole("menu", { name: group }).getByRole("menuitem");
   await expect(toolbar.getByRole("button", { name: /^(Create|Modify|Construct|Insert|Assemble)$/ })).toHaveText(["Create", "Modify", "Construct", "Insert", "Assemble"]);
   const groups: [string, string[]][] = [
-    ["Create", ["Sketch", "Extrude", "Revolve", "Sweep", "Loft", "Mirror", "Linear pattern", "Circular pattern"]],
-    ["Modify", ["Fillet", "Chamfer", "Shell", "Draft", "Split", "Combine", "Move", "Rotate"]],
+    ["Create", ["Sketch", "Extrude", "Revolve", "Sweep", "Loft", "Hole", "Box", "Cylinder", "Sphere", "Torus", "Mirror", "Linear pattern", "Circular pattern"]],
+    ["Modify", ["Fillet", "Chamfer", "Shell", "Draft", "Offset face", "Split", "Combine", "Move", "Rotate"]],
     ["Construct", ["Offset plane", "Plane at angle", "Plane through points", "Axis through points", "Axis of two planes"]],
     ["Assemble", ["Rigid", "Revolute", "Slider", "Cylindrical", "Pin-slot", "Planar", "Ball"]],
     ["Insert", ["Any document…", "Part…a CAD model", "Sketch…an SVG drawing", "Body…a STEP file", "Decal…an image", "Canvas…an image or a document", "Import…data, code or a file", "Annotation…any document"]],
