@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Ball joint</title>
+  <path d="M8.21 39.7L32 53.43L32 58.72L8.21 44.98Z" fill="#b8c3cf"/>
+  <path d="M55.79 39.7L32 53.43L32 58.72L55.79 44.98Z" fill="#8e9faf"/>
+  <path d="M32 25.96L55.79 39.7L32 53.43L8.21 39.7Z" fill="#e2e8ef"/>
+  <path d="M32 25.96L55.79 39.7L55.79 44.98L32 58.72L8.21 44.98L8.21 39.7Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M8.21 39.7L32 53.43L55.79 39.7" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32 53.43L32 58.72" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M18.26 28.07A13.74 13.74 0 1 0 45.74 28.07A13.74 13.74 0 1 0 18.26 28.07Z" fill="#b9ddf8"/>
+  <path d="M41.62 18.32A13.74 13.74 0 0 1 22.25 37.69A17.86 17.86 0 0 0 41.62 18.32Z" fill="#328bd3"/>
+  <path d="M18.26 28.07A13.74 13.74 0 1 0 45.74 28.07A13.74 13.74 0 1 0 18.26 28.07Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M45.54 29.07A13.74 4.12 0 0 1 18.46 29.07" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M12.51 20.98A20.74 20.74 0 0 1 45.54 12.36" fill="none" stroke="#ffffff" stroke-width="6.65" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M50.79 19.31L41.7 14.88L48.82 9.38Z" fill="#ffffff" stroke="#ffffff" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M12.51 20.98A20.74 20.74 0 0 1 45.54 12.36" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M50.79 19.31L41.7 14.88L48.82 9.38Z" fill="#236ead"/>
+</svg>

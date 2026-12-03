@@ -1,5 +1,6 @@
 import { Dynamic } from "solid-js/web";
 import { createRoot, type JSX } from "solid-js";
+import { iconContent, SKETCH } from "./cadIcons.ts";
 
 /**
  * The few lucide icons (https://lucide.dev, ISC) the editor shows for documents and pins: datatypes name
@@ -108,4 +109,20 @@ export function iconElement(name: string, size?: number): Element {
     dispose();
     return svg;
   });
+}
+
+/** The editor's icon `name` (`cadIcons.ts`), e.g. a feature schema's `icon`. */
+export function CadIcon(props: { name: string; size?: number }) {
+  return (
+    <svg
+      class="cad-icon"
+      data-icon={props.name}
+      data-accent={SKETCH.has(props.name) ? "sketch" : undefined}
+      width={props.size ?? 16}
+      height={props.size ?? 16}
+      viewBox="0 0 64 64"
+      aria-hidden="true"
+      innerHTML={iconContent(props.name)}
+    />
+  );
 }

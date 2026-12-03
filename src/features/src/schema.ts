@@ -68,7 +68,7 @@ export type ParamSpec = Shown &
 
 export interface FeatureSchema {
   label: string;
-  /** A lucide icon name. */
+  /** The editor's icon for it, by its file name in `src/cad/src/assets/icons` (`src/cad/icons/README.md`), e.g. `"extrude"`. */
   icon: string;
   params: Record<string, ParamSpec>;
   /**
@@ -103,7 +103,7 @@ const TARGETED = ["join", "cut", "intersect"] as const;
 export const schemas = {
   sketch: {
     label: "Sketch",
-    icon: "PenLine",
+    icon: "sketch",
     // A sketch makes no faces; editors show its profile.
     hover: "faces",
     params: {
@@ -114,7 +114,7 @@ export const schemas = {
   },
   extrude: {
     label: "Extrude",
-    icon: "ArrowUpFromLine",
+    icon: "extrude",
     // A join or cut splits many faces of its target; the volume shows what it did.
     hover: "difference",
     params: {
@@ -137,7 +137,7 @@ export const schemas = {
   },
   revolve: {
     label: "Revolve",
-    icon: "Rotate3d",
+    icon: "revolve",
     // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
     hover: "difference",
     params: {
@@ -154,7 +154,7 @@ export const schemas = {
   },
   sweep: {
     label: "Sweep",
-    icon: "Spline",
+    icon: "sweep",
     // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
     hover: "difference",
     params: {
@@ -168,7 +168,7 @@ export const schemas = {
   },
   loft: {
     label: "Loft",
-    icon: "Cone",
+    icon: "loft",
     // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
     hover: "difference",
     params: {
@@ -180,7 +180,7 @@ export const schemas = {
   },
   thread: {
     label: "Thread",
-    icon: "Spline",
+    icon: "thread",
     // A cut: the volume shows what it removed.
     hover: "difference",
     params: {
@@ -194,7 +194,7 @@ export const schemas = {
   },
   rib: {
     label: "Rib",
-    icon: "PanelTop",
+    icon: "rib",
     // It adds a wall: the volume shows it.
     hover: "difference",
     params: {
@@ -206,7 +206,7 @@ export const schemas = {
   },
   emboss: {
     label: "Emboss",
-    icon: "Stamp",
+    icon: "emboss",
     // It raises or sinks a profile on a face: the volume shows what it did.
     hover: "difference",
     params: {
@@ -221,7 +221,7 @@ export const schemas = {
   },
   box: {
     label: "Box",
-    icon: "Box",
+    icon: "box",
     // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
     hover: "difference",
     params: {
@@ -237,7 +237,7 @@ export const schemas = {
   },
   cylinder: {
     label: "Cylinder",
-    icon: "Cylinder",
+    icon: "cylinder",
     // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
     hover: "difference",
     params: {
@@ -252,7 +252,7 @@ export const schemas = {
   },
   sphere: {
     label: "Sphere",
-    icon: "Circle",
+    icon: "sphere",
     // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
     hover: "difference",
     params: {
@@ -264,7 +264,7 @@ export const schemas = {
   },
   torus: {
     label: "Torus",
-    icon: "Donut",
+    icon: "torus",
     // As an extrusion: a join or cut splits many faces of its target; the volume shows what it did.
     hover: "difference",
     params: {
@@ -279,7 +279,7 @@ export const schemas = {
   },
   fillet: {
     label: "Fillet",
-    icon: "SquareRoundCorner",
+    icon: "fillet",
     hover: "faces",
     params: {
       body: { kind: "body", label: "Body", from: "edges" },
@@ -289,7 +289,7 @@ export const schemas = {
   },
   chamfer: {
     label: "Chamfer",
-    icon: "Slash",
+    icon: "chamfer",
     hover: "faces",
     params: {
       body: { kind: "body", label: "Body", from: "edges" },
@@ -299,7 +299,7 @@ export const schemas = {
   },
   shell: {
     label: "Shell",
-    icon: "BoxSelect",
+    icon: "shell",
     // It changes a body near all its faces.
     hover: "faces",
     params: {
@@ -311,7 +311,7 @@ export const schemas = {
   },
   draft: {
     label: "Draft",
-    icon: "Triangle",
+    icon: "draft",
     // It tilts faces of a body.
     hover: "faces",
     params: {
@@ -324,7 +324,7 @@ export const schemas = {
   },
   offsetFace: {
     label: "Offset face",
-    icon: "ArrowUpFromDot",
+    icon: "offset_face",
     // It moves faces of a body.
     hover: "difference",
     params: {
@@ -335,7 +335,7 @@ export const schemas = {
   },
   split: {
     label: "Split",
-    icon: "Scissors",
+    icon: "split_body",
     // Its parts are the body's faces, cut along the plane.
     hover: "faces",
     outputs: ["above", "below"],
@@ -348,7 +348,7 @@ export const schemas = {
   },
   hole: {
     label: "Hole",
-    icon: "CircleDot",
+    icon: "hole",
     // A cut: the volume shows what it removed.
     hover: "difference",
     params: {
@@ -368,7 +368,7 @@ export const schemas = {
   },
   combine: {
     label: "Combine",
-    icon: "Combine",
+    icon: "combine",
     // As a join or cut extrusion: the volume shows what it did to its target.
     hover: "difference",
     params: {
@@ -379,7 +379,7 @@ export const schemas = {
   },
   move: {
     label: "Move",
-    icon: "Move",
+    icon: "move",
     // The body where it was and where it is: the volume shows both.
     hover: "difference",
     params: {
@@ -391,7 +391,7 @@ export const schemas = {
   },
   rotate: {
     label: "Rotate",
-    icon: "Rotate3d",
+    icon: "rotate",
     // The body where it was and where it is: the volume shows both.
     hover: "difference",
     params: {
@@ -403,7 +403,7 @@ export const schemas = {
   },
   scale: {
     label: "Scale",
-    icon: "Scaling",
+    icon: "scale",
     // The body as it was and as it is: the volume shows both.
     hover: "difference",
     params: {
@@ -414,7 +414,7 @@ export const schemas = {
   },
   copy: {
     label: "Copy",
-    icon: "Copy",
+    icon: "copy",
     // A copy: its body is all it made.
     hover: "difference",
     params: {
@@ -423,7 +423,7 @@ export const schemas = {
   },
   mirror: {
     label: "Mirror",
-    icon: "FlipHorizontal2",
+    icon: "mirror",
     // The image joined to the body: the volume shows what it added.
     hover: "difference",
     params: {
@@ -434,7 +434,7 @@ export const schemas = {
   },
   linearPattern: {
     label: "Linear pattern",
-    icon: "Columns3",
+    icon: "pattern_rect",
     // The copies joined to the body: the volume shows what they added.
     hover: "difference",
     params: {
@@ -448,7 +448,7 @@ export const schemas = {
   },
   circularPattern: {
     label: "Circular pattern",
-    icon: "RotateCw",
+    icon: "pattern_circ",
     // The copies joined to the body: the volume shows what they added.
     hover: "difference",
     params: {
@@ -462,7 +462,7 @@ export const schemas = {
   },
   instancePattern: {
     label: "Instance pattern",
-    icon: "Shapes",
+    icon: "pattern",
     // The copies joined to the body: the volume shows what they added.
     hover: "difference",
     params: {
@@ -475,7 +475,7 @@ export const schemas = {
   },
   offsetPlane: {
     label: "Offset plane",
-    icon: "Layers",
+    icon: "plane",
     // It makes no faces; editors draw the plane.
     hover: "faces",
     makes: "plane",
@@ -487,7 +487,7 @@ export const schemas = {
   },
   anglePlane: {
     label: "Plane at angle",
-    icon: "Slash",
+    icon: "plane_angle",
     // It makes no faces; editors draw the plane.
     hover: "faces",
     makes: "plane",
@@ -501,7 +501,7 @@ export const schemas = {
   },
   pointsPlane: {
     label: "Plane through points",
-    icon: "Triangle",
+    icon: "plane_three_points",
     // It makes no faces; editors draw the plane.
     hover: "faces",
     makes: "plane",
@@ -513,7 +513,7 @@ export const schemas = {
   },
   pointsAxis: {
     label: "Axis through points",
-    icon: "MoveDiagonal",
+    icon: "axis_two_points",
     // It makes no faces; editors draw the axis.
     hover: "faces",
     makes: "axis",
@@ -524,7 +524,7 @@ export const schemas = {
   },
   planesAxis: {
     label: "Axis of two planes",
-    icon: "X",
+    icon: "axis_two_planes",
     // It makes no faces; editors draw the axis.
     hover: "faces",
     makes: "axis",
@@ -537,7 +537,7 @@ export const schemas = {
   },
   decal: {
     label: "Decal",
-    icon: "Sticker",
+    icon: "decal",
     // It makes no faces: the image lies on the body's.
     hover: "faces",
     params: {
@@ -551,7 +551,7 @@ export const schemas = {
   },
   step: {
     label: "STEP",
-    icon: "Box",
+    icon: "import",
     // Its body is new: its faces are all it made.
     hover: "faces",
     params: {
@@ -560,7 +560,7 @@ export const schemas = {
   },
   rigid: {
     label: "Rigid",
-    icon: "Lock",
+    icon: "joint",
     // A placed copy: its faces are all it made.
     hover: "faces",
     params: {
@@ -572,7 +572,7 @@ export const schemas = {
   },
   revolute: {
     label: "Revolute",
-    icon: "RotateCw",
+    icon: "revolute",
     // A placed copy: its faces are all it made.
     hover: "faces",
     params: {
@@ -585,7 +585,7 @@ export const schemas = {
   },
   slider: {
     label: "Slider",
-    icon: "MoveHorizontal",
+    icon: "slider",
     // A placed copy: its faces are all it made.
     hover: "faces",
     params: {
@@ -598,7 +598,7 @@ export const schemas = {
   },
   cylindrical: {
     label: "Cylindrical",
-    icon: "Cylinder",
+    icon: "cylindrical",
     // A placed copy: its faces are all it made.
     hover: "faces",
     params: {
@@ -611,7 +611,7 @@ export const schemas = {
   },
   pinSlot: {
     label: "Pin-slot",
-    icon: "Pin",
+    icon: "pin_slot",
     // A placed copy: its faces are all it made.
     hover: "faces",
     params: {
@@ -625,7 +625,7 @@ export const schemas = {
   },
   planar: {
     label: "Planar",
-    icon: "Square",
+    icon: "planar",
     // A placed copy: its faces are all it made.
     hover: "faces",
     params: {
@@ -640,7 +640,7 @@ export const schemas = {
   },
   ball: {
     label: "Ball",
-    icon: "Globe",
+    icon: "ball",
     // A placed copy: its faces are all it made.
     hover: "faces",
     params: {
@@ -655,7 +655,7 @@ export const schemas = {
   },
   model: {
     label: "Model",
-    icon: "Package",
+    icon: "component",
     // Its bodies are new: their faces are all it made.
     hover: "faces",
     params: {
@@ -665,7 +665,7 @@ export const schemas = {
   },
   body: {
     label: "Body",
-    icon: "Box",
+    icon: "body",
     // Its bodies are new: their faces are all it made.
     hover: "faces",
     params: {
@@ -674,7 +674,7 @@ export const schemas = {
   },
   delay: {
     label: "Delay",
-    icon: "Hourglass",
+    icon: "delay",
     // It makes nothing: the body it passes on is the one it got.
     hover: "faces",
     params: {

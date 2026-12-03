@@ -26,7 +26,33 @@
     --cad-model-family-code: var(--editor-family-code, ui-monospace, monospace);
     --cad-model-family: var(--editor-family-sans, system-ui, sans-serif);
     --cad-viewcube-size: 96px;
+    /*
+     * The roles of SolidCraft's icon colours (components/cadIcons.ts): outlines towards the text
+     * colour, passive faces and guides mixed from them over the background, the blues kept but
+     * moved towards the text colour, the palest towards the background, so that all invert with the theme.
+     */
+    --cad-icon-ink: color-mix(in oklch, var(--editor-line, black) 70%, #3f5873);
+    --cad-icon-p1: color-mix(in oklch, var(--cad-icon-ink) 13%, var(--editor-fill, white));
+    --cad-icon-p2: color-mix(in oklch, var(--cad-icon-ink) 30%, var(--editor-fill, white));
+    --cad-icon-p3: color-mix(in oklch, var(--cad-icon-ink) 48%, var(--editor-fill, white));
+    --cad-icon-guide: color-mix(in oklch, var(--cad-icon-ink) 65%, var(--editor-fill, white));
+    --cad-icon-a1: color-mix(in oklch, #328bd3 35%, var(--editor-fill, white));
+    --cad-icon-a2: color-mix(in oklch, #328bd3 90%, var(--editor-line, black));
+    --cad-icon-a3: color-mix(in oklch, #236ead 85%, var(--editor-line, black));
   }
+}
+
+.cad-icon {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+
+/* Sketch's accent: green where the others are blue, as in SolidCraft. */
+.cad-icon[data-accent="sketch"] {
+  --cad-icon-a1: color-mix(in oklch, #439a65 35%, var(--cad-model-bg));
+  --cad-icon-a2: color-mix(in oklch, #439a65 90%, var(--cad-model-fg));
+  --cad-icon-a3: color-mix(in oklch, #057f45 85%, var(--cad-model-fg));
 }
 
 .cad-model {
@@ -1247,7 +1273,12 @@
 }
 
 .cad-editor__glyph {
+  display: inline-flex;
   color: var(--cad-model-fg);
+}
+
+.cad-editor__ran .cad-icon {
+  vertical-align: -2px;
 }
 
 /* Entries past the timeline marker: rolled back, as in Fusion. */
@@ -1416,6 +1447,9 @@
 }
 
 .cad-editor__menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 4px 12px;
   font: inherit;
   font-size: 13px;
@@ -1426,14 +1460,13 @@
   cursor: pointer;
 }
 
-/* What an item is about, e.g. the documents an insert takes, on the right as a column of its own. */
-.cad-editor__menu-item:has(.cad-editor__menu-detail) {
-  display: flex;
-  justify-content: space-between;
-  gap: 1.5em;
+.cad-editor__menu-label {
+  flex: 1;
 }
 
+/* What an item is about, e.g. the documents an insert takes, on the right as a column of its own. */
 .cad-editor__menu-detail {
+  margin-left: 1.5em;
   color: var(--cad-model-muted);
 }
 

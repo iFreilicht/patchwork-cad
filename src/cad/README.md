@@ -47,3 +47,4 @@ export default function main({ size }) {
 - `src/kernel/`: the OCCT worker (`worker.ts`), its main-thread facade (`engine.ts`) and the source preparation (`prepare.ts`), which also names features in memory
 - `src/model/`: reading the source (`analyze.ts`, `timeline.ts`, `documents.ts`) and editing it with minimal splices (`splice.ts`), and the locks of followed documents (`locks.ts`)
 - `src/components/`: the shared model (`createModel.ts`), code editor, 3D view and status bar, and reading drags and pastes of documents (`dnd.ts`); `editor/` holds the WYSIWYG editor
+- `src/assets/icons/`: the icons of features and of the toolbar's menus, SolidCraft's and our own in its style; where they come from and how new ones are drawn: [`icons/`](icons/README.md)

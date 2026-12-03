@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Revolute joint</title>
+  <path d="M5.88 37.37L32 52.45L32 58.73L5.88 43.65Z" fill="#b8c3cf"/>
+  <path d="M58.12 37.37L32 52.45L32 58.73L58.12 43.65Z" fill="#8e9faf"/>
+  <path d="M32 22.28L58.12 37.37L32 52.45L5.88 37.37Z" fill="#e2e8ef"/>
+  <path d="M32 22.28L58.12 37.37L58.12 43.65L32 58.73L5.88 43.65L5.88 37.37Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M5.88 37.37L32 52.45L58.12 37.37" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32 52.45L32 58.73" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M24.3 9.72L24.3 37.37A7.7 4.44 0 0 0 39.7 37.37L39.7 9.72Z" fill="#328bd3"/>
+  <path d="M34.69 9.72L34.69 41.53A7.7 4.44 0 0 0 39.7 37.37L39.7 9.72Z" fill="#236ead"/>
+  <path d="M24.3 9.72L24.3 37.37A7.7 4.44 0 0 0 39.7 37.37L39.7 9.72Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M24.3 9.72A7.7 4.44 0 1 0 39.7 9.72A7.7 4.44 0 1 0 24.3 9.72Z" fill="#b9ddf8" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M15.65 24.82A16.93 9.78 0 0 0 41.53 30.37" fill="none" stroke="#ffffff" stroke-width="6.65" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M48.35 24.82L44.09 33.98L38.48 26.94Z" fill="#ffffff" stroke="#ffffff" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M15.65 24.82A16.93 9.78 0 0 0 41.53 30.37" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M48.35 24.82L44.09 33.98L38.48 26.94Z" fill="#236ead"/>
+</svg>

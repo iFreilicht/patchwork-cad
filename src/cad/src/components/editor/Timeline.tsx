@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, untrack, type JSX } from "solid-js";
-import { schemas } from "@patchwork-cad/features/schema";
+import { isFeatureType, schemas } from "@patchwork-cad/features/schema";
 import type { FeatureTrace } from "../../kernel/protocol.ts";
 import type { Span } from "../../model/analyze.ts";
 import type { Entry, FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
@@ -14,48 +14,8 @@ import markerSvg from "../../assets/timeline-marker.svg?raw";
 import { lanesHeight, type Columns, type LaneTarget } from "./laneGeometry.ts";
 import { ReturnGlyph, TimelineLanes, type NodeData } from "./TimelineLanes.tsx";
 import { NameField } from "./NameField.tsx";
+import { CadIcon } from "../icons.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
-
-// U+FE0E asks for the text form of each symbol: browsers may draw some as emoji, which ignore CSS colors.
-const GLYPHS: Record<string, string> = {
-  sketch: "✎\uFE0E",
-  extrude: "⬆\uFE0E",
-  revolve: "↻\uFE0E",
-  sweep: "∿\uFE0E",
-  loft: "△\uFE0E",
-  fillet: "◜\uFE0E",
-  chamfer: "◸\uFE0E",
-  shell: "▢\uFE0E",
-  draft: "⊿\uFE0E",
-  split: "✂\uFE0E",
-  hole: "⊚\uFE0E",
-  thread: "⌇\uFE0E",
-  rib: "⊥\uFE0E",
-  emboss: "⧉\uFE0E",
-  offsetFace: "⇡\uFE0E",
-  box: "▣\uFE0E",
-  cylinder: "◎\uFE0E",
-  sphere: "●\uFE0E",
-  torus: "◯\uFE0E",
-  combine: "⊕\uFE0E",
-  move: "✥\uFE0E",
-  rotate: "⟳\uFE0E",
-  scale: "⤢\uFE0E",
-  copy: "❐\uFE0E",
-  mirror: "⇆\uFE0E",
-  linearPattern: "⋯\uFE0E",
-  circularPattern: "⊛\uFE0E",
-  instancePattern: "⁂\uFE0E",
-  offsetPlane: "▱\uFE0E",
-  anglePlane: "▱\uFE0E",
-  pointsPlane: "▱\uFE0E",
-  pointsAxis: "↕\uFE0E",
-  planesAxis: "↕\uFE0E",
-  decal: "▤\uFE0E",
-  step: "◇\uFE0E",
-  body: "◆\uFE0E",
-};
-
 
 /** Picks a version for the open feature, entry `index`'s only one if none is given; says why not, if not. */
 const pickEntry = (editor: Editor, index: number, version = editor.versionAt(index)) => {
@@ -116,7 +76,9 @@ function FeatureItem(props: { entry: FeatureEntry; states: BuildStates | undefin
       title={`${label()} ${names()}${trace()?.message ? `\n${trace()!.message}` : ""}${trace()?.unused ? UNUSED : ""}${took(props.entry.trace)}`}
       onClick={() => props.onSelect()}
     >
-      <span class="cad-editor__glyph">{GLYPHS[props.entry.type]}</span>
+      <span class="cad-editor__glyph">
+        <CadIcon name={schemas[props.entry.type].icon} />
+      </span>
       <span>{names()}</span>
     </button>
   );
@@ -138,7 +100,9 @@ function ScriptItem(props: { entry: ScriptEntry; states: BuildStates | undefined
       title={`Custom Script, lines ${props.entry.lines.join("–")}`}
       onClick={() => props.onSelect()}
     >
-      <span class="cad-editor__glyph">{"{ }"}</span>
+      <span class="cad-editor__glyph">
+        <CadIcon name="code" />
+      </span>
       <span>
         lines {props.entry.lines[0]}–{props.entry.lines[1]}
       </span>
@@ -151,7 +115,7 @@ function ScriptItem(props: { entry: ScriptEntry; states: BuildStates | undefined
             data-build={props.states ? (props.states.running?.name === f.name ? "running" : props.states.done.has(f.name) ? "done" : "waiting") : undefined}
             title={`${f.type} ${f.name}${live(f, props.states)?.message ? `\n${live(f, props.states)!.message}` : ""}${f.unused ? UNUSED : ""}${took(f)}`}
           >
-            {GLYPHS[f.type]} {f.name}
+            {isFeatureType(f.type) ? <CadIcon name={schemas[f.type].icon} size={12} /> : null} {f.name}
           </span>
         )}
       </For>
@@ -758,8 +722,8 @@ export function Timeline(props: {
               title={`The model's parameters: ${parameters().count}`}
               onClick={() => parameters().onOpen()}
             >
-              <span class="cad-editor__glyph" aria-hidden="true">
-                ƒ
+              <span class="cad-editor__glyph">
+                <CadIcon name="params" />
               </span>
               <span>params</span>
             </button>

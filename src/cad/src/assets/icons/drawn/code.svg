@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Code</title>
+  <path d="M14 6L38 6L52 20L52 58L14 58Z" fill="#e2e8ef"/>
+  <path d="M14 6L38 6L52 20L52 58L14 58Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M38 6L38 20L52 20" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M28.5 27C25 27 25 29.5 25 32.5L25 35.5C25 38.5 24 40 21 40C24 40 25 41.5 25 44.5L25 47.5C25 50.5 25 53 28.5 53" fill="none" stroke="#236ead" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M37.5 27C41 27 41 29.5 41 32.5L41 35.5C41 38.5 42 40 45 40C42 40 41 41.5 41 44.5L41 47.5C41 50.5 41 53 37.5 53" fill="none" stroke="#236ead" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

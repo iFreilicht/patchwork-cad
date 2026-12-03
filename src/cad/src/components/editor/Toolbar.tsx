@@ -65,8 +65,8 @@ export function Toolbar(props: { editor: Editor; codeOpen: boolean; onToggleCode
   const [open, setOpen] = createSignal<{ group: Group; at: { x: number; y: number }; button: HTMLButtonElement }>();
   const items = (group: Group): MenuItem[] =>
     group === "Insert"
-      ? [{ label: "Any document…", run: () => props.onInsert(undefined) }, ...ROLES.map((r): MenuItem => ({ label: `${r.label}…`, detail: r.takes, run: () => props.onInsert(r.id) }))]
-      : (Object.keys(GROUP_OF) as ToolbarType[]).filter((t) => GROUP_OF[t] === group).map((type) => ({ label: schemas[type].label, run: () => props.editor.insert(type) }));
+      ? [{ label: "Any document…", icon: "open", run: () => props.onInsert(undefined) }, ...ROLES.map((r): MenuItem => ({ label: `${r.label}…`, detail: r.takes, icon: r.icon, run: () => props.onInsert(r.id) }))]
+      : (Object.keys(GROUP_OF) as ToolbarType[]).filter((t) => GROUP_OF[t] === group).map((type) => ({ label: schemas[type].label, icon: schemas[type].icon, run: () => props.editor.insert(type) }));
   /** The group whose menu a press elsewhere just closed: a press on its own button closes it, and the click that follows doesn't open it again. */
   let closed: { group: Group; at: number } | undefined;
   const toggle = (group: Group, button: HTMLButtonElement) => {
