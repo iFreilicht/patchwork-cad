@@ -1277,6 +1277,10 @@
   color: var(--cad-model-fg);
 }
 
+.cad-model--hide-names .cad-editor__names {
+  display: none;
+}
+
 .cad-editor__ran .cad-icon {
   vertical-align: -2px;
 }

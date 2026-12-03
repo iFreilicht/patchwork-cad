@@ -79,7 +79,7 @@ function FeatureItem(props: { entry: FeatureEntry; states: BuildStates | undefin
       <span class="cad-editor__glyph">
         <CadIcon name={schemas[props.entry.type].icon} />
       </span>
-      <span>{names()}</span>
+      <span class="cad-editor__names">{names()}</span>
     </button>
   );
 }
@@ -196,6 +196,8 @@ export function Timeline(props: {
   documentsOf?: (index: number) => { id: string; title: string }[];
   /** Whether the model builds only up to the marker (research/23, "Building up to the marker"). */
   buildToMarker?: { on: boolean; set(on: boolean): void };
+  /** Whether entries show their names; the entries' widths, and with them the lanes', depend on it. */
+  featureNames?: boolean;
 }) {
   let nav!: HTMLElement;
   let wrap!: HTMLDivElement;
@@ -576,7 +578,10 @@ export function Timeline(props: {
     if (!markerEl || !nav || !wrap) return;
     const xs = editor.timeline().entries.map((_, i) => centre(entryElement(i)));
     const markerX = centre(markerEl);
-    const next = { xs, returnX: returnEl ? centre(returnEl) : markerX, markerX, pastX: markerAt() <= count() ? markerX : nav.scrollWidth, width: nav.scrollWidth };
+    // Not nav.scrollWidth: the lanes' own, absolutely positioned svg counts towards it, so it would never shrink.
+    let width = 0;
+    for (const el of nav.children) if (el instanceof HTMLElement) width = Math.max(width, el.offsetLeft + el.offsetWidth);
+    const next = { xs, returnX: returnEl ? centre(returnEl) : markerX, markerX, pastX: markerAt() <= count() ? markerX : width, width };
     const prev = columns();
     if (!prev || JSON.stringify(prev) !== JSON.stringify(next)) setColumns(next);
     const slot = markerEl.getBoundingClientRect();
@@ -603,6 +608,7 @@ export function Timeline(props: {
     editor.timeline();
     editor.lanes();
     props.result?.count;
+    props.featureNames;
     props.peers?.map((p) => p.marker);
     requestAnimationFrame(place);
   });

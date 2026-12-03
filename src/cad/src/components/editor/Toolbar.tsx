@@ -60,7 +60,7 @@ const GROUPS: readonly Group[] = ["Create", "Modify", "Construct", "Insert", "As
  * or for a role, which a document is then used as (research/21, "Dropping, pasting, inserting"):
  * decals, STEP bodies and parts are a document's roles.
  */
-export function Toolbar(props: { editor: Editor; codeOpen: boolean; onToggleCode: () => void; browserOpen: boolean; onToggleBrowser: () => void; onInsert: (role: Role["id"] | undefined) => void }) {
+export function Toolbar(props: { editor: Editor; codeOpen: boolean; onToggleCode: () => void; browserOpen: boolean; onToggleBrowser: () => void; featureNames: boolean; onToggleFeatureNames: () => void; onInsert: (role: Role["id"] | undefined) => void }) {
   let bar!: HTMLDivElement;
   const [open, setOpen] = createSignal<{ group: Group; at: { x: number; y: number }; button: HTMLButtonElement }>();
   const items = (group: Group): MenuItem[] =>
@@ -91,6 +91,9 @@ export function Toolbar(props: { editor: Editor; codeOpen: boolean; onToggleCode
         )}
       </For>
       <span class="cad-editor__spacer" />
+      <button class="cad-editor__button" aria-pressed={props.featureNames} onClick={() => props.onToggleFeatureNames()}>
+        Names
+      </button>
       <button class="cad-editor__button" aria-pressed={props.browserOpen} onClick={() => props.onToggleBrowser()}>
         Browser
       </button>

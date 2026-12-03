@@ -53,6 +53,8 @@ export interface DocUiState {
   marker?: TimelineMarker;
   /** Whether the browser pane is open; it is by default. */
   browserOpen?: boolean;
+  /** Whether timeline entries show their feature names; they do by default. */
+  featureNames?: boolean;
   /** Whether the editor builds only up to the timeline marker (research/23, "Building up to the marker"). */
   buildToMarker?: boolean;
   /** The configuration this user shows the model with (research/17, "Configurations"). */

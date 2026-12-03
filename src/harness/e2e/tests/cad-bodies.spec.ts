@@ -463,3 +463,44 @@ test("a body one user hid still shows what a collaborator points at, as a ghost"
   await expect.poll(async () => (await peer()).some((e) => e.body === "notched"), { timeout: 15_000 }).toBe(true);
   if (shots) await b.page.screenshot({ path: `${shots}/bodies-peer-ghost.png` });
 });
+
+test("Names toggles the feature names on the timeline, and the lanes and their hit area follow the entries' width, both ways", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await openM4(page);
+  const names = page.locator(".cad-editor__toolbar").getByRole("button", { name: "Names", exact: true });
+  const hit = lanes(page).locator(".cad-editor__lanes-hit");
+  const width = async (locator: ReturnType<typeof lanes>) => Number(await locator.evaluate((el) => (el instanceof SVGRectElement ? el.width.baseVal.value : (el as unknown as SVGSVGElement).width.baseVal.value)));
+  /** The right edge of the last entry, in the timeline's scrolled content. */
+  const entriesEnd = () =>
+    page.locator(".cad-editor__lanes").evaluate((svg) => {
+      let end = 0;
+      for (const el of svg.parentElement!.children) if (el instanceof HTMLElement) end = Math.max(end, el.offsetLeft + el.offsetWidth);
+      return end;
+    });
+
+  await expect(names).toHaveAttribute("aria-pressed", "true");
+  const shown = await entriesEnd();
+  await expect.poll(() => width(lanes(page))).toBe(shown);
+  await expect.poll(() => width(hit)).toBe(shown);
+
+  await names.click();
+  await expect(names).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".cad-editor__names").first()).toBeHidden();
+  const hidden = await entriesEnd();
+  expect(hidden).toBeLessThan(shown);
+  // The svg itself no longer holds the width up.
+  await expect.poll(() => width(lanes(page))).toBe(hidden);
+  await expect.poll(() => width(hit)).toBe(hidden);
+
+  // The choice is stored per model.
+  await reloadStored(page);
+  await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
+  await expect(names).toHaveAttribute("aria-pressed", "false");
+
+  await names.click();
+  await expect(page.locator(".cad-editor__names").first()).toBeVisible();
+  await expect.poll(async () => (await entriesEnd()) - (await width(lanes(page)))).toBe(0);
+  expect(await entriesEnd()).toBeGreaterThan(hidden);
+});
