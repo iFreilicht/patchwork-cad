@@ -9,7 +9,7 @@ import { oc, type Kind, type Shape } from "./oc.ts";
 import { oneConnector, pieceOf, xAcross } from "./datums.ts";
 import type { Ref } from "./refs.ts";
 import { copyOf, propagate, type History } from "./topo.ts";
-import { Body, decalsOf, defineFeature, emptyBody, expectBody, FeatureError, madeFrom, markReusable, placementOf, setDecals, setPlacement, type Joint, type Matrix, type Placement } from "./feature.ts";
+import { Body, decalsOf, defineFeature, emptyBody, expectBody, FeatureError, madeFrom, markReusable, movedThreads, placementOf, setDecals, setPlacement, setThreads, threadsOf, type Joint, type Matrix, type Placement } from "./feature.ts";
 import { schemas, type ParamSpec } from "./schema.ts";
 
 // The rigid transformations and how joints move are kernel-free, for editors too (`motion.ts`).
@@ -146,6 +146,7 @@ function joint(kind: JointKind) {
         setPlacement(made, placement);
         // The part's decals go with it.
         setDecals(made, decalsOf(part).map((d) => ({ ...d, center: transformPoint(m, d.center), u: transformDir(m, d.u), v: transformDir(m, d.v), normal: transformDir(m, d.normal) })));
+        setThreads(made, movedThreads(threadsOf(part), m));
         return made;
       },
     }),

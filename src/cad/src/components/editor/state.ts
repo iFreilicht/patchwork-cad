@@ -318,6 +318,8 @@ const DEFAULTS: Record<ToolbarType, (d: { sketch: string; body: string }) => str
   pointsAxis: () => `pointsAxis({ a: [0, 0, 0], b: [0, 0, 10] })`,
   planesAxis: () => `planesAxis({ plane: plane("XY"), plane2: plane("XZ") })`,
   circularPattern: ({ body }) => `circularPattern({ body: ${body}, axis: axis("Z"), count: 4 })`,
+  // Its origin is chosen next, of the sketch's points.
+  instancePattern: ({ body, sketch }) => `instancePattern({ body: ${body}, sketch: ${sketch} })`,
   // A joint's connectors are picked next, the part's first, as Fusion's first snap is on the part that moves (research/27).
   rigid: () => `rigid({ angle: 0 })`,
   revolute: () => `revolute({ angle: 0 })`,

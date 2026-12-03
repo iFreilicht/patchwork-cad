@@ -46,7 +46,7 @@ const VERSION_PARAMS: Record<string, Record<string, "consume" | "read" | "tool">
   chamfer: { body: "consume" },
   shell: { body: "consume" },
   draft: { body: "consume", planeBody: "read" },
-  split: { body: "consume", planeBody: "read" },
+  split: { body: "consume", planeBody: "read", tool: "read" },
   hole: { body: "consume" },
   thread: { body: "consume" },
   rib: { body: "consume" },
@@ -72,6 +72,7 @@ const VERSION_PARAMS: Record<string, Record<string, "consume" | "read" | "tool">
   mirror: { body: "consume", planeBody: "read" },
   linearPattern: { body: "consume" },
   circularPattern: { body: "consume", axisBody: "read" },
+  instancePattern: { body: "consume" },
   delay: { body: "consume" },
   // A joint consumes the part it places and reads its base (research/27).
   ...Object.fromEntries(JOINT_KINDS.map((kind) => [kind, { base: "read", part: "consume" } as const])),

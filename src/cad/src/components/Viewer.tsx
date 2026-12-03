@@ -590,7 +590,9 @@ export function Viewer(props: ViewerProps) {
     regionGroup.renderOrder = 1;
     // Decals (research/21, "Decal"): part of the model, drawn on its faces.
     const decalGroup = new THREE.Group();
-    scene.add(group, decalGroup, canvasGroup, sketchGroup, regionGroup, overlayGroup, highlightGroup, peerGroup);
+    // Cosmetic threads, drawn on their bodies' faces (research/26, "Threads").
+    const threadGroup = new THREE.Group();
+    scene.add(group, decalGroup, threadGroup, canvasGroup, sketchGroup, regionGroup, overlayGroup, highlightGroup, peerGroup);
 
     let rendered: Rendered[] = [];
 
@@ -601,7 +603,7 @@ export function Viewer(props: ViewerProps) {
     const applyPose = () => {
       const pose = props.pose ?? {};
       const matrices = new Map(rendered.map((r) => [r.id, ((m) => m && toThree(m))(posed(r.shape.joints, pose))]));
-      for (const g of [group, decalGroup, highlightGroup])
+      for (const g of [group, decalGroup, threadGroup, highlightGroup])
         for (const o of g.children) {
           const body = o.userData["body"] as string | undefined;
           const m = (body !== undefined ? matrices.get(body) : undefined) ?? identity;
@@ -1307,6 +1309,25 @@ export function Viewer(props: ViewerProps) {
       for (const sketch of props.sketches ?? []) for (const line of sketch.outline) sketchGroup.add(new LineSegments2(segments(line), sketchMaterial));
       container.dataset["sketches"] = (props.sketches ?? []).map((sketch) => sketch.name).join(" ");
     });
+
+    // ---------- cosmetic threads (research/26, "Threads") ----------
+
+    const threadMaterial = wideLine(themeColor(container, "--cad-model-edge"), 1, false);
+    createEffect(() => {
+      renders();
+      dispose([...threadGroup.children]);
+      threadGroup.clear();
+      const shown: string[] = [];
+      for (const r of rendered)
+        for (const t of r.shape.threads ?? []) {
+          threadGroup.add(Object.assign(new LineSegments2(segments({ points: t.points, closed: false }), threadMaterial), { userData: { thread: t.name, body: r.id } }));
+          shown.push(t.name);
+        }
+      applyPose();
+      // The threads drawn, for tests.
+      container.dataset["threads"] = shown.join(" ");
+    });
+
     createEffect(() => {
       dispose([...overlayGroup.children]);
       overlayGroup.clear();

@@ -5,7 +5,7 @@ import * as replicad from "replicad";
 import { createBuilder } from "replicad-evaluator/builder";
 import { createBrowserCodeEvaluator } from "replicad-evaluator/evaluate/browser";
 import * as features from "@patchwork-cad/features";
-import { beginBuild, decalsOf, placementOf, stoppedAt, changedVolume, pieceRewrites, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, sketchLines, datumOutline, type Decal, type Joint, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { beginBuild, decalsOf, placementOf, stoppedAt, changedVolume, pieceRewrites, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, sketchLines, sketchPoints, threadsOf, datumOutline, type CosmeticThread, type Decal, type Joint, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
 import { loadFonts, mayDrawText } from "./fonts.ts";
 import { moduleKey, type Imports } from "./imports.ts";
 import { dataNamespace, evaluate, fileNamespace, lineFromStack, type Namespace } from "./modules.ts";
@@ -305,6 +305,7 @@ const serialize = (trace: readonly TraceEntry[], unused: Set<features.Body | fea
     ...brief(t),
     regions: t.sketch && !t.sketch.broken ? regionsOf(t.sketch) : undefined,
     lines: t.sketch && !t.sketch.broken ? [...sketchLines(t.sketch).keys()] : undefined,
+    pointIds: t.sketch && !t.sketch.broken ? Object.keys(sketchPoints(t.sketch.profile)) : undefined,
     paths: t.sketch && !t.sketch.broken ? [...pathsOf(t.sketch.profile).paths].sort((a, b) => Number(a.closed) - Number(b.closed)).map((p) => p.id) : undefined,
     size: t.sketch && !t.sketch.broken ? sizeOf(t.sketch) : undefined,
     unused: t.sketch ? unused.has(t.sketch) : t.results.length > 0 && t.results.every((b) => unused.has(b)),
@@ -364,8 +365,24 @@ function indices(body: features.Body, faces: MeshedShape["faces"], edges: Meshed
     features: owners(body),
     key: keyOf(body),
     decals: decalsOf(body).map(shownDecal),
+    threads: threadsOf(body).map(shownThread),
     joints: placementOf(body)?.joints.map(shownJoint),
   };
+}
+
+/** A cosmetic thread as a polyline for the view: a helix a hair off its face, so that the face doesn't hide it. */
+function shownThread(t: CosmeticThread): { name: string; points: [number, number, number][] } {
+  const y = [t.axis[1] * t.x[2] - t.axis[2] * t.x[1], t.axis[2] * t.x[0] - t.axis[0] * t.x[2], t.axis[0] * t.x[1] - t.axis[1] * t.x[0]];
+  const r = t.radius * (t.internal ? 0.99 : 1.01);
+  const turns = t.length / t.pitch;
+  const steps = Math.min(20000, Math.max(16, Math.ceil(turns * 48)));
+  const points: [number, number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * turns * 2 * Math.PI * (t.lefthand ? -1 : 1);
+    const along = (i / steps) * t.length;
+    points.push([0, 1, 2].map((k) => t.origin[k]! + t.axis[k]! * along + r * (Math.cos(a) * t.x[k]! + Math.sin(a) * y[k]!)) as [number, number, number]);
+  }
+  return { name: t.name, points };
 }
 
 /** A joint as data for the view (research/27). */

@@ -45,6 +45,7 @@ const GLYPHS: Record<string, string> = {
   mirror: "⇆\uFE0E",
   linearPattern: "⋯\uFE0E",
   circularPattern: "⊛\uFE0E",
+  instancePattern: "⁂\uFE0E",
   offsetPlane: "▱\uFE0E",
   anglePlane: "▱\uFE0E",
   pointsPlane: "▱\uFE0E",

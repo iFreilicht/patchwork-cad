@@ -711,6 +711,57 @@ function PathField(props: FieldProps) {
   );
 }
 
+/**
+ * Points of the sketch in parameter `from`, by id (`points()`): one, chosen from a list, e.g. an
+ * instance pattern's origin; or some, checked, all but the origin by default.
+ */
+function PointIdsField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "pointId" | "pointIds" }> }) {
+  const node = () => propNode(props.entry.call, props.name);
+  const ids = () => {
+    const n = propNode(props.entry.call, props.spec.from);
+    const name = n?.type === "Identifier" ? n.name : undefined;
+    const entry = props.editor.timeline().entries.find((e) => e.kind === "feature" && e.name === name);
+    return entry?.kind === "feature" ? (entry.trace?.pointIds ?? []) : [];
+  };
+  const origin = () => stringValue(propNode(props.entry.call, "origin"));
+  const chosen = () => {
+    const n = node();
+    return n?.type === "ArrayExpression" ? n.elements.flatMap((e) => (e && e.type !== "SpreadElement" ? [stringValue(e)].filter((x): x is string => x !== undefined) : [])) : undefined;
+  };
+  const listed = () => (props.spec.kind === "pointId" ? ids() : ids().filter((id) => id !== origin()));
+  const toggle = (id: string, on: boolean) => {
+    const now = new Set(chosen() ?? listed());
+    if (on) now.add(id);
+    else now.delete(id);
+    const next = listed().filter((x) => now.has(x));
+    return setParam(props.editor, props.name, next.length === listed().length ? "" : `[${next.map((x) => JSON.stringify(x)).join(", ")}]`, true);
+  };
+  return (
+    <Show
+      when={props.spec.kind === "pointIds"}
+      fallback={
+        <select class="cad-editor__input" aria-label={props.spec.label} disabled={props.disabled} value={stringValue(node()) ?? ""} onChange={(e) => e.currentTarget.value && setParam(props.editor, props.name, JSON.stringify(e.currentTarget.value), false)}>
+          <Show when={!ids().includes(stringValue(node()) ?? "")}>
+            <option value="">{textOf(props.source, node()) || "—"}</option>
+          </Show>
+          <For each={ids()}>{(id) => <option value={id}>{id}</option>}</For>
+        </select>
+      }
+    >
+      <div class="cad-editor__checks">
+        <For each={listed()} fallback={<span class="cad-editor__muted">no points</span>}>
+          {(id) => (
+            <label>
+              <input type="checkbox" aria-label={`${props.spec.label} ${id}`} disabled={props.disabled} checked={(chosen() ?? listed()).includes(id)} onChange={(e) => toggle(id, e.currentTarget.checked)} />
+              {id}
+            </label>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
 /** The variables of the construction planes or axes made before the open feature (research/26, "Construction geometry"). */
 function datumsBefore(editor: Editor, entry: FeatureEntry, kind: "plane" | "axis"): string[] {
   const entries = editor.timeline().entries;
@@ -799,6 +850,7 @@ const PROFILES: Record<string, string> = {
   circle: "circle({ center: [0, 0], radius: 5 })",
   polygon: "polygon({ a: [0, 0], b: [20, 0], c: [0, 10] })",
   text: 'text("Text", { size: 10 })',
+  points: "points({ o: [0, 0], a: [20, 0] })",
 };
 
 /** The sketch's profile: rectangle, circle or polygon, each value an expression. */
@@ -849,12 +901,12 @@ function ProfileField(props: FieldProps) {
         </code>
         <SvgFields {...props} size={props.entry.trace?.size} />
       </Show>
-      <Show when={kind() === "polygon"}>
+      <Show when={kind() === "polygon" || kind() === "points"}>
         <div class="cad-editor__grid cad-editor__grid--segments">
           <For each={segments()}>
             {(id) => (
               <>
-                <code title="segment id: the name its side face gets">{id}</code>
+                <code title={kind() === "points" ? "point id: what an instance pattern places by" : "segment id: the name its side face gets"}>{id}</code>
                 {field(`${id} x`, [id, 0])}
                 {field(`${id} y`, [id, 1])}
               </>
@@ -1088,6 +1140,9 @@ function Field(props: FieldProps): JSX.Element {
       return <VersionListField {...props} of="sketch" />;
     case "path":
       return <PathField {...props} />;
+    case "pointId":
+    case "pointIds":
+      return <PointIdsField {...props} spec={spec} />;
     case "edges":
     case "faces":
       return <ReferenceListField {...props} spec={spec} />;

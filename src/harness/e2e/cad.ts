@@ -210,6 +210,7 @@ const TOOL_GROUPS: Record<string, string> = {
   Mirror: "Create",
   "Linear pattern": "Create",
   "Circular pattern": "Create",
+  "Instance pattern": "Create",
   Fillet: "Modify",
   Chamfer: "Modify",
   Shell: "Modify",

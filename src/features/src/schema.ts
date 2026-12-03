@@ -35,6 +35,10 @@ export type ParamSpec = Shown &
   | { kind: "plane"; label: string; optional?: boolean }
   /** A point in space, `[x, y, z]`, e.g. one a construction plane goes through. */
   | { kind: "vector"; label: string; optional?: boolean; default?: readonly [number, number, number] }
+  /** One of the points of the sketch in parameter `from` (`points()`), by its id, e.g. an instance pattern's origin. */
+  | { kind: "pointId"; label: string; optional?: boolean; from: string }
+  /** Some of the points of the sketch in parameter `from`, by their ids, `["a", "b"]`; left out, all of them but the origin. */
+  | { kind: "pointIds"; label: string; optional?: boolean; from: string }
   /** A point of a plane, `[x, y]`, e.g. where a decal's middle lies on its face. */
   | { kind: "point"; label: string; optional?: boolean; default?: readonly [number, number] }
   /** A file's content, given by an import, e.g. an image's bytes (research/21, "Files as modules"). */
@@ -178,8 +182,9 @@ export const schemas = {
       body: { kind: "body", label: "Body", from: "face" },
       face: { kind: "faces", label: "Face", multi: false },
       pitch: { kind: "length", label: "Pitch" },
-      depth: { kind: "length", label: "Depth", optional: true },
+      depth: { kind: "length", label: "Depth", optional: true, when: { cosmetic: ["false"] } },
       lefthand: { kind: "boolean", label: "Left-hand", optional: true, default: false },
+      cosmetic: { kind: "boolean", label: "Cosmetic", optional: true, default: false },
     },
   },
   rib: {
@@ -330,8 +335,9 @@ export const schemas = {
     outputs: ["above", "below"],
     params: {
       body: { kind: "body", label: "Body" },
-      plane: { kind: "plane", label: "Plane" },
+      plane: { kind: "plane", label: "Plane or face", optional: true },
       planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
+      tool: { kind: "body", label: "Tool body", optional: true },
     },
   },
   hole: {
@@ -427,6 +433,7 @@ export const schemas = {
     hover: "difference",
     params: {
       body: { kind: "body", label: "Body" },
+      features: { kind: "bodies", label: "Features", optional: true },
       count: { kind: "number", label: "Count" },
       x: { kind: "length", label: "X", optional: true, default: 0 },
       y: { kind: "length", label: "Y", optional: true, default: 0 },
@@ -440,10 +447,24 @@ export const schemas = {
     hover: "difference",
     params: {
       body: { kind: "body", label: "Body" },
+      features: { kind: "bodies", label: "Features", optional: true },
       axis: { kind: "axis", label: "Axis" },
       axisBody: { kind: "body", label: "Body of the axis", optional: true, from: "axis" },
       count: { kind: "number", label: "Count" },
       angle: { kind: "angle", label: "Angle", optional: true, default: 360 },
+    },
+  },
+  instancePattern: {
+    label: "Instance pattern",
+    icon: "Shapes",
+    // The copies joined to the body: the volume shows what they added.
+    hover: "difference",
+    params: {
+      body: { kind: "body", label: "Body" },
+      features: { kind: "bodies", label: "Features", optional: true },
+      sketch: { kind: "sketch", label: "Points" },
+      origin: { kind: "pointId", label: "Origin", from: "sketch" },
+      at: { kind: "pointIds", label: "At", optional: true, from: "sketch" },
     },
   },
   offsetPlane: {

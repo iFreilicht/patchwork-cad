@@ -37,6 +37,7 @@ const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
   mirror: "Create",
   linearPattern: "Create",
   circularPattern: "Create",
+  instancePattern: "Create",
   offsetPlane: "Construct",
   anglePlane: "Construct",
   pointsPlane: "Construct",

@@ -6,10 +6,11 @@
  * their number, the body itself being the first: `pattern1.copy2.plate.end`.
  */
 import type { gp_Trsf } from "replicad-opencascadejs";
-import type { Vec } from "./geom.ts";
+import { add, cross, type Vec } from "./geom.ts";
 import { boolean, oc, progress, shapeList } from "./oc.ts";
 import { copyOf, propagate, type History, type Topo } from "./topo.ts";
-import { Body, decalsOf, defineFeature, emptyBody, expectBody, FeatureError, markReusable, placementOf, setDecals, setPlacement, type Decal, type Frame } from "./feature.ts";
+import { Body, decalsOf, defineFeature, emptyBody, expectBody, FeatureError, markReusable, movedThreads, placementOf, setDecals, setPlacement, setThreads, Sketch, sketchPoints, threadsOf, type Decal, type Frame } from "./feature.ts";
+import { patternFeatures } from "./instances.ts";
 import { compose, transformDir, transformPoint, type Matrix } from "./motion.ts";
 import type { Ref } from "./refs.ts";
 import { resolveAxis, resolvePlane, type Axis, type SketchLine } from "./datums.ts";
@@ -95,6 +96,7 @@ function transformed(body: Body, t: gp_Trsf, name: string, rigid: boolean): Body
   const m = matrixOf(t);
   const factor = Math.cbrt(Math.abs(m[0]! * (m[5]! * m[10]! - m[6]! * m[9]!) - m[1]! * (m[4]! * m[10]! - m[6]! * m[8]!) + m[2]! * (m[4]! * m[9]! - m[5]! * m[8]!)));
   setDecals(made, movedDecals(decalsOf(body), m).map((d) => (rigid ? d : { ...d, u: unitOf(d.u), v: unitOf(d.v), normal: unitOf(d.normal), width: d.width * factor, height: d.height * factor })));
+  setThreads(made, movedThreads(threadsOf(body), m));
   const placement = placementOf(body);
   if (placement && rigid) setPlacement(made, { ...placement, matrix: compose(m, placement.matrix) });
   return made;
@@ -145,6 +147,7 @@ export const copy = markReusable(
       expectBody(body, "body");
       const made = new Body(ctx.name, transformedCopy(body.topo, new (oc().gp_Trsf)(), [ctx.name], ctx.name));
       setDecals(made, decalsOf(body));
+      setThreads(made, threadsOf(body));
       setPlacement(made, placementOf(body));
       return made;
     },
@@ -167,18 +170,61 @@ export const mirror = markReusable(
       const image = transformedCopy(body.topo, t, [ctx.name], ctx.name);
       const made = new Body(ctx.name, joined(body, [image], ctx.name));
       setDecals(made, [...decalsOf(body), ...movedDecals(decalsOf(body), matrixOf(t))]);
+      setThreads(made, [...threadsOf(body), ...movedThreads(threadsOf(body), matrixOf(t))]);
       return made;
     },
   }),
 );
 
 /** The copies of a pattern: the transformation of each, the body itself being the first, and the name each is told apart by. */
-function patterned(body: Body, transforms: gp_Trsf[], name: string): Body {
-  const copies = transforms.map((t, k) => transformedCopy(body.topo, t, [name, `copy${k + 2}`], name));
+function patterned(body: Body, transforms: gp_Trsf[], name: string, labels = transforms.map((_, k) => `copy${k + 2}`)): Body {
+  const copies = transforms.map((t, k) => transformedCopy(body.topo, t, [name, labels[k]!], name));
   const made = new Body(name, joined(body, copies, name));
   setDecals(made, [...decalsOf(body), ...transforms.flatMap((t) => movedDecals(decalsOf(body), matrixOf(t)))]);
+  setThreads(made, [...threadsOf(body), ...transforms.flatMap((t) => movedThreads(threadsOf(body), matrixOf(t)))]);
   return made;
 }
+
+/** A pattern of `body`'s copies, or with `features`, of those features, which made it, repeated on it (`patternFeatures`). */
+const repeated = (body: Body, features: unknown, places: gp_Trsf[], name: string, labels?: string[]): Body => (features === undefined ? patterned(body, places, name, labels) : patternFeatures(body, features as unknown[], places.map(matrixOf), name, labels));
+
+/**
+ * A body and copies of it, or with `features` those features, repeated at the points `at` of a
+ * sketch's points, `sketch`, each moved by where its point is from point `origin`: an instance
+ * pattern, which places them where a sketch says, however irregular. Without `at`, at every point
+ * but the origin. The copies are named by their point, `pattern1.a.plate.end`.
+ */
+export const instancePattern = markReusable(
+  defineFeature<{ body: Body; features?: Body[]; sketch: Sketch; origin: string; at?: string[] }, Body>({
+    type: "instancePattern",
+    ...schemas.instancePattern,
+    inputs: ({ body }) => [body],
+    build({ body, features, sketch, origin, at }, ctx) {
+      expectBody(body, "body");
+      if (!(sketch instanceof Sketch)) throw new FeatureError("sketch: expected a sketch with points, e.g. sketch({ plane, profile: points({ … }) })");
+      if (sketch.broken) throw new FeatureError(`sketch ${sketch.name} is broken: ${sketch.broken}`);
+      const all = sketchPoints(sketch.profile);
+      const ids = Object.keys(all);
+      if (!ids.length) throw new FeatureError(`sketch: ${sketch.name} has no points; draw them with points({ … })`);
+      const missing = (id: unknown) => (typeof id === "string" && Object.hasOwn(all, id) ? undefined : `${sketch.name} has no point ${JSON.stringify(id)}; its points are ${ids.join(", ")}`);
+      if (missing(origin)) throw new FeatureError(`origin: ${missing(origin)}`);
+      if (at !== undefined && !Array.isArray(at)) throw new FeatureError(`at: expected the ids of points, e.g. ["a", "b"], got ${typeof at}`);
+      const targets = at ?? ids.filter((id) => id !== origin);
+      targets.forEach((id, i) => {
+        if (missing(id)) throw new FeatureError(`at[${i}]: ${missing(id)}`);
+      });
+      const [ox, oy] = all[origin]!;
+      const y = cross(sketch.frame.normal, sketch.frame.xDir);
+      const places = targets.map((id) => {
+        const [px, py] = all[id]!;
+        return translation(add(scaleVec(sketch.frame.xDir, px - ox), scaleVec(y, py - oy)));
+      });
+      return repeated(body, features, places, ctx.name, targets);
+    },
+  }),
+);
+
+const scaleVec = (v: Vec, s: number): Vec => [v[0] * s, v[1] * s, v[2] * s];
 
 const checkCount = (count: unknown): number => {
   if (typeof count !== "number" || !Number.isInteger(count) || count < 1) throw new FeatureError(`count: expected a whole number of at least 1, got ${String(count)}`);
@@ -192,16 +238,16 @@ const checkCount = (count: unknown): number => {
  * through the pattern by their number, the body being the first: `pattern1.copy2.plate.end`.
  */
 export const linearPattern = markReusable(
-  defineFeature<{ body: Body; count: number; x?: number; y?: number; z?: number }, Body>({
+  defineFeature<{ body: Body; features?: Body[]; count: number; x?: number; y?: number; z?: number }, Body>({
     type: "linearPattern",
     ...schemas.linearPattern,
     inputs: ({ body }) => [body],
-    build({ body, count, x = 0, y = 0, z = 0 }, ctx) {
+    build({ body, features, count, x = 0, y = 0, z = 0 }, ctx) {
       expectBody(body, "body");
       const n = checkCount(count);
       for (const [k, v] of [["x", x], ["y", y], ["z", z]] as const) if (!finite(v)) throw new FeatureError(`${k}: expected a finite length, got ${String(v)}`);
       if (n > 1 && Math.hypot(x, y, z) < 1e-7) throw new FeatureError("x, y, z: the copies would all lie on the body; move them by a length other than 0");
-      return patterned(body, Array.from({ length: n - 1 }, (_, k) => translation([x * (k + 1), y * (k + 1), z * (k + 1)])), ctx.name);
+      return repeated(body, features, Array.from({ length: n - 1 }, (_, k) => translation([x * (k + 1), y * (k + 1), z * (k + 1)])), ctx.name);
     },
   }),
 );
@@ -213,18 +259,18 @@ export const linearPattern = markReusable(
  * of `axisBody`. The copies are named as a linear pattern's.
  */
 export const circularPattern = markReusable(
-  defineFeature<{ body: Body; axis: Axis | SketchLine | Ref; axisBody?: Body; count: number; angle?: number }, Body>({
+  defineFeature<{ body: Body; features?: Body[]; axis: Axis | SketchLine | Ref; axisBody?: Body; count: number; angle?: number }, Body>({
     type: "circularPattern",
     ...schemas.circularPattern,
     inputs: ({ body }) => [body],
-    build({ body, axis, axisBody, count, angle = 360 }, ctx) {
+    build({ body, features, axis, axisBody, count, angle = 360 }, ctx) {
       expectBody(body, "body");
       const n = checkCount(count);
       if (!finite(angle) || Math.abs(angle) > 360 || angle === 0) throw new FeatureError(`angle: expected an angle other than 0, up to 360 degrees, got ${String(angle)}`);
       const a = resolveAxis(axis, axisBody, "axis", "axisBody", ctx);
       // All the way round, the last copy is a step before the body again; otherwise it is at the angle.
       const step = Math.abs(Math.abs(angle) - 360) < 1e-9 ? angle / n : n > 1 ? angle / (n - 1) : 0;
-      return patterned(body, Array.from({ length: n - 1 }, (_, k) => rotation(a, step * (k + 1))), ctx.name);
+      return repeated(body, features, Array.from({ length: n - 1 }, (_, k) => rotation(a, step * (k + 1))), ctx.name);
     },
   }),
 );

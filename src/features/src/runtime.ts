@@ -1,4 +1,6 @@
 /** What the editor needs beyond the model API: build control, the trace, picking and the feature schemas. */
+export { sketchPoints, threadsOf } from "./feature.ts";
+export type { CosmeticThread } from "./feature.ts";
 export { beginBuild, BuildStopped, decalsOf, placementOf, currentTrace, stoppedAt, liveBodies, pick, entityIndex, outline, pickRegion, pathsOf, FeatureError, shapeOf } from "./feature.ts";
 export { FeatureCache, keyed } from "./cache.ts";
 export { extentOf, samplePath } from "./profile.ts";
@@ -20,7 +22,7 @@ import { emboss } from "./emboss.ts";
 import { box, cylinder, sphere, torus } from "./primitives.ts";
 import { anglePlane, offsetPlane, planesAxis, pointsAxis, pointsPlane } from "./construct.ts";
 export { datumOutline } from "./construct.ts";
-import { circularPattern, copy, linearPattern, mirror, move, rotate, scale } from "./transforms.ts";
+import { circularPattern, copy, instancePattern, linearPattern, mirror, move, rotate, scale } from "./transforms.ts";
 export { draggedJoint } from "./joints.ts";
 export { compose, gimbal, IDENTITY, invert, jointMotion, local, transformDir, transformPoint } from "./motion.ts";
 import { pick as pickRef, type Body, type TraceEntry } from "./feature.ts";
@@ -32,7 +34,7 @@ import { entities } from "./topo.ts";
 import { describe as describeEntity } from "./geom.ts";
 
 /** The built-in features by function name, for recognizing calls and rendering their forms. */
-export const builtins = { sketch, extrude, revolve, sweep, loft, box, cylinder, sphere, torus, fillet, chamfer, shell, draft, offsetFace, split, hole, thread, rib, emboss, combine, move, rotate, scale, copy, mirror, linearPattern, circularPattern, offsetPlane, anglePlane, pointsPlane, pointsAxis, planesAxis, decal, step, rigid, revolute, slider, cylindrical, pinSlot, planar, ball, model, body, delay } as const;
+export const builtins = { sketch, extrude, revolve, sweep, loft, box, cylinder, sphere, torus, fillet, chamfer, shell, draft, offsetFace, split, hole, thread, rib, emboss, combine, move, rotate, scale, copy, mirror, linearPattern, circularPattern, instancePattern, offsetPlane, anglePlane, pointsPlane, pointsAxis, planesAxis, decal, step, rigid, revolute, slider, cylindrical, pinSlot, planar, ball, model, body, delay } as const;
 
 /** A shape's triangles and its edges' polylines, as replicad's `mesh` and `meshEdges` give them. */
 interface Meshes {

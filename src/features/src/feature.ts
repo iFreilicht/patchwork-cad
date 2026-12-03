@@ -4,7 +4,7 @@
  */
 import { cast, Shape as ReplicadShape, type AnyShape } from "replicad";
 import { refForm, setFeaturePrinter, type Vec } from "./names.ts";
-import type { Joint, Matrix } from "./motion.ts";
+import { transformDir, transformPoint, type Joint, type Matrix } from "./motion.ts";
 import { oc, type Kind, type Shape } from "./oc.ts";
 import { argsKey, type FeatureCache, type Outcome } from "./cache.ts";
 import { capture, Named, Ref, resolveAll, weighted } from "./refs.ts";
@@ -122,6 +122,43 @@ export const decalsOf = (b: Body): readonly Decal[] => decalMap.get(b) ?? [];
 /** Gives a body that was just made its decals, in place of those it would carry from its inputs. */
 export function setDecals(b: Body, decals: readonly Decal[]): void {
   decalMap.set(b, Object.freeze([...new Set(decals)]));
+}
+
+/**
+ * A cosmetic thread (research/26, "Threads"): a helix that a view draws on a cylindrical face, as
+ * Fusion's thread without "Modeled", while the face stays as it is. It starts at `origin` on the
+ * axis, at `x` from it, and goes `length` along `axis`, turning `pitch` apart.
+ */
+export interface CosmeticThread {
+  name: string;
+  origin: Vec;
+  axis: Vec;
+  x: Vec;
+  radius: number;
+  pitch: number;
+  length: number;
+  lefthand: boolean;
+  internal: boolean;
+}
+
+/** The cosmetic threads each body carries: its feature's, and those of the bodies it was made from (`finish`). */
+const threadMap = new WeakMap<Body, readonly CosmeticThread[]>();
+
+export const threadsOf = (b: Body): readonly CosmeticThread[] => threadMap.get(b) ?? [];
+
+export function setThreads(b: Body, threads: readonly CosmeticThread[]): void {
+  threadMap.set(b, Object.freeze([...new Set(threads)]));
+}
+
+/** Threads moved by a transformation, which may scale or mirror them, as their body is. */
+export function movedThreads(threads: readonly CosmeticThread[], m: Matrix): CosmeticThread[] {
+  const det = m[0]! * (m[5]! * m[10]! - m[6]! * m[9]!) - m[1]! * (m[4]! * m[10]! - m[6]! * m[8]!) + m[2]! * (m[4]! * m[9]! - m[5]! * m[8]!);
+  const factor = Math.cbrt(Math.abs(det));
+  const unit = (v: Vec): Vec => {
+    const n = Math.hypot(v[0], v[1], v[2]);
+    return [v[0] / n, v[1] / n, v[2] / n];
+  };
+  return threads.map((t) => ({ ...t, origin: transformPoint(m, t.origin), axis: unit(transformDir(m, t.axis)), x: unit(transformDir(m, t.x)), radius: t.radius * factor, pitch: t.pitch * factor, length: t.length * factor, lefthand: det < 0 ? !t.lefthand : t.lefthand }));
 }
 
 export type { Joint, Matrix } from "./motion.ts";
@@ -272,13 +309,23 @@ export function outline(sketch: Sketch): { points: [number, number, number][]; c
   const yDir: Vec = [normal[1] * xDir[2] - normal[2] * xDir[1], normal[2] * xDir[0] - normal[0] * xDir[2], normal[0] * xDir[1] - normal[1] * xDir[0]];
   const to3 = ([x, y]: [number, number]): [number, number, number] => [0, 1, 2].map((i) => origin[i]! + xDir[i]! * x + yDir[i]! * y) as [number, number, number];
   const { paths } = pathsOf(sketch.profile);
-  const extent = extentOf(paths);
-  const size = extent ? Math.max(extent.max[0] - extent.min[0], extent.max[1] - extent.min[1]) : 1;
-  return paths.map((p) => {
-    const points = samplePath(p, size / 1000).map(to3);
-    // A closed path's last point is its first.
-    return { points: p.closed ? points.slice(0, -1) : points, closed: p.closed };
-  });
+  const marks = Object.values(sketchPoints(sketch.profile));
+  const extent = extentOf([...paths, ...marks.map((m): Path => ({ id: "", start: m, segments: [], closed: false }))]);
+  const size = extent ? Math.max(extent.max[0] - extent.min[0], extent.max[1] - extent.min[1], 1e-9) : 1;
+  // A point is drawn as a small cross.
+  const arm = Math.max(size / 40, 0.5);
+  const crosses = marks.flatMap(([x, y]) => [
+    { points: [to3([x - arm, y]), to3([x + arm, y])], closed: false },
+    { points: [to3([x, y - arm]), to3([x, y + arm])], closed: false },
+  ]);
+  return [
+    ...paths.map((p) => {
+      const points = samplePath(p, size / 1000).map(to3);
+      // A closed path's last point is its first.
+      return { points: p.closed ? points.slice(0, -1) : points, closed: p.closed };
+    }),
+    ...crosses,
+  ];
 }
 
 /** The code that names region `index` of a sketch, e.g. for a pick in the view. */
@@ -288,8 +335,14 @@ export type Profile =
   /** Segment `ids[i]` runs from `points[i]` to the next point. */
   | { kind: "polygon"; points: [number, number][]; ids: string[] }
   | { kind: "circle"; center: [number, number]; radius: number; id: string }
-  /** Paths of lines, Bézier curves and arcs, e.g. of an SVG (`svg()`), what is filled, and what of the source couldn't be drawn. */
-  | { kind: "paths"; paths: Path[]; fills: Fill[]; warnings: string[]; error?: string };
+  /**
+   * Paths of lines, Bézier curves and arcs, e.g. of an SVG (`svg()`), what is filled, and what of the
+   * source couldn't be drawn; and points by id, e.g. where an instance pattern places its instances (`points()`).
+   */
+  | { kind: "paths"; paths: Path[]; fills: Fill[]; warnings: string[]; error?: string; points?: Readonly<Record<string, [number, number]>> };
+
+/** A sketch's points by id, on its plane (`points()`). */
+export const sketchPoints = (p: Profile): Readonly<Record<string, [number, number]>> => (p.kind === "paths" ? (p.points ?? {}) : {});
 
 // ---------- build context and trace ----------
 
@@ -447,6 +500,20 @@ export function beginBuild(options: BuildOptions): void {
     for (const calls of context.printing) calls.push([feature, printed]);
     return printed;
   });
+}
+
+/** The call that made each feature's result, to run again elsewhere, e.g. as an instance of a feature pattern. */
+const calls = new WeakMap<object, { definition: FeatureDefinition<Record<string, unknown>, unknown>; params: Record<string, unknown>; name: string }>();
+
+/** The call that made `result`, a feature's result, if it is one. */
+export const callOf = (result: unknown) => (typeof result === "object" && result !== null ? calls.get(result) : undefined);
+
+/**
+ * Runs a feature's build again with other parameters, as feature `name`, outside the build's trace:
+ * its references resolve against the bodies it gets, and a broken one throws as it would.
+ */
+export function rerun(definition: FeatureDefinition<Record<string, unknown>, unknown>, params: Record<string, unknown>, name: string): unknown {
+  return definition.build(params, makeContext(name, []), {});
 }
 
 /** Feature definitions whose calls may be reused: those whose result depends on their arguments alone, the library's own. */
@@ -645,6 +712,7 @@ export function defineFeature<P extends Record<string, unknown>, R extends Body 
       const liveAtStart = context.live;
       try {
         outcome = { status: "ok", refs: entry.refs, value: def.build(params, makeContext(name, entry.refs), meta), failed: false };
+        if (typeof outcome.value === "object" && outcome.value !== null) calls.set(outcome.value, { definition: def as unknown as FeatureDefinition<Record<string, unknown>, unknown>, params, name });
         timed();
       } catch (error) {
         timed();
@@ -708,6 +776,7 @@ function finish(entry: TraceEntry, outcome: Outcome, uses: Set<Body | Sketch> | 
   if (uses) for (const b of bodies) if (!lineage.has(b)) lineage.set(b, [...uses]);
   // A body keeps the decals of the bodies it was made from, unless its feature gave it its own (research/21, "Decal").
   for (const b of bodies) if (!decalMap.has(b)) setDecals(b, entry.inputs.flatMap(decalsOf));
+  for (const b of bodies) if (!threadMap.has(b)) setThreads(b, entry.inputs.flatMap(threadsOf));
   // And where its first input lies, e.g. a fillet of a placed part moves with its joints (research/27).
   for (const b of bodies) if (!placementMap.has(b) && entry.inputs[0]) setPlacement(b, placementOf(entry.inputs[0]));
   if (bodies.length > 0) {

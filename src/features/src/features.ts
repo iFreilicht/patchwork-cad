@@ -45,6 +45,12 @@ export function polyline(points: Record<string, [number, number]>): Profile {
   };
 }
 
+/** Points by id, e.g. where an instance pattern places its instances: `points({ origin: [0, 0], a: [20, 5] })`. */
+export function points(at: Record<string, [number, number]>): Profile {
+  for (const [id, p] of Object.entries(at)) if (!Array.isArray(p) || p.length !== 2 || !p.every((x) => typeof x === "number" && Number.isFinite(x))) throw new Error(`points(): ${id} is ${JSON.stringify(p)}, not [x, y]`);
+  return { kind: "paths", paths: [], fills: [], warnings: [], points: { ...at } };
+}
+
 /** A closed polygon: each key is a segment id, its value the segment's start point; the last segment closes the loop. */
 export function polygon(segments: Record<string, [number, number]>): Profile {
   return { kind: "polygon", points: Object.values(segments), ids: Object.keys(segments) };

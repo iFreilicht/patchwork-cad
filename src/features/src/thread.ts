@@ -6,7 +6,7 @@
  */
 import { add, dot, scale, sub, type Vec } from "./geom.ts";
 import { listToArray, oc, progress, subShapes, type Shape } from "./oc.ts";
-import { Body, defineFeature, expectBody, FeatureError, markReusable } from "./feature.ts";
+import { Body, defineFeature, expectBody, FeatureError, markReusable, setThreads, threadsOf } from "./feature.ts";
 import type { Ref } from "./refs.ts";
 import { oneConnector, pieceOf, xAcross } from "./datums.ts";
 import { operate, sweepTopo } from "./ops.ts";
@@ -48,13 +48,15 @@ function facesAxis(face: Shape, origin: Vec, z: Vec): boolean {
  * face's length: a groove into a shaft, an external thread, or out of a hole, an internal one, as the
  * face faces away from its axis or towards it. The groove is a 60° V, `depth` deep: 0.6134 · pitch
  * outside and 0.5413 · pitch inside by default, ISO metric's. `lefthand` turns it the other way.
+ * `cosmetic: true` leaves the face as it is and has views draw the thread on it, as Fusion's
+ * thread does without "Modeled": it carries over to the body's later versions, as a decal does.
  */
 export const thread = markReusable(
-  defineFeature<{ body: Body; face: Ref; pitch: number; depth?: number; lefthand?: boolean }, Body>({
+  defineFeature<{ body: Body; face: Ref; pitch: number; depth?: number; lefthand?: boolean; cosmetic?: boolean }, Body>({
     type: "thread",
     ...schemas.thread,
     inputs: ({ body }) => [body],
-    build({ body, face, pitch, depth, lefthand = false }, ctx) {
+    build({ body, face, pitch, depth, lefthand = false, cosmetic = false }, ctx) {
       expectBody(body, "body");
       if (!finite(pitch) || pitch <= 0) throw new FeatureError(`pitch: expected a length greater than 0, got ${String(pitch)}`);
       if (typeof lefthand !== "boolean") throw new FeatureError(`lefthand: expected true or false, got ${String(lefthand)}`);
@@ -80,6 +82,13 @@ export const thread = markReusable(
       const origin = add(piece.origin, scale(z, low));
       const x = xAcross(z);
       const r = piece.radius;
+      if (typeof cosmetic !== "boolean") throw new FeatureError(`cosmetic: expected true or false, got ${String(cosmetic)}`);
+      // A cosmetic thread changes nothing but what the view draws on the face.
+      if (cosmetic) {
+        const made = new Body(ctx.name, body.topo);
+        setThreads(made, [...threadsOf(body), { name: ctx.name, origin, axis: z, x, radius: r, pitch, length: high - low, lefthand, internal }]);
+        return made;
+      }
       const spine = helix(origin, z, x, r, pitch, high - low, lefthand);
       // The groove's V in the plane through the axis at the helix's start: open towards the face, its tip in the material.
       const out = internal ? 1 : -1;

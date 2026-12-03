@@ -42,6 +42,8 @@ export interface MeshedShape {
   key: string | undefined;
   /** The images on its faces (research/21, "Decal"). */
   decals?: ShownDecal[] | undefined;
+  /** Its cosmetic threads, each a helix on its face as a polyline in world coordinates (research/26, "Threads"). */
+  threads?: { name: string; points: [number, number, number][] }[] | undefined;
   /** The joints that placed it, from the one nearest the ground to its own (research/27), which a drag moves it by. */
   joints?: ShownJoint[] | undefined;
 }
@@ -127,6 +129,8 @@ export interface FeatureTrace {
   lines?: string[] | undefined;
   /** The ids of a sketch's paths, which a sweep goes along (`sketch2.path("route")`), open ones first. */
   paths?: string[] | undefined;
+  /** The ids of a sketch's points (`points()`), which an instance pattern places its instances at. */
+  pointIds?: string[] | undefined;
   /** The feature's body or sketch is used by no later feature and not returned by main, so it doesn't show. */
   unused: boolean;
   /** Milliseconds the feature took, and the part spent naming faces and edges. */

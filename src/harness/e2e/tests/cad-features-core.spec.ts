@@ -139,7 +139,7 @@ test("mirror, patterns and rotate from the toolbar work on the body at the marke
   await expect(dialog(page)).toHaveAttribute("data-feature", "linearPattern1");
   await expect.poll(() => modelSource(page)).toContain("const linearPattern1 = linearPattern({ body: mirror1, count: 3, x: 20 });");
   await expect(timelineEntry(page, "linearPattern1")).toHaveAttribute("data-status", "ok");
-  await expect(fields(page)).toHaveText(["Body", "Count", "X", "Y", "Z"]);
+  await expect(fields(page)).toHaveText(["Body", "Features", "Count", "X", "Y", "Z"]);
 
   await toolbarButton(page, "Circular pattern").click();
   await expect.poll(() => modelSource(page)).toContain("const circularPattern1 = circularPattern({ body: linearPattern1, axis: axis(\"Z\"), count: 4 });");
@@ -147,13 +147,12 @@ test("mirror, patterns and rotate from the toolbar work on the body at the marke
   await chooseField(page, "Axis", 'axis("X")');
   await expect.poll(() => modelSource(page)).toContain(`circularPattern({ body: linearPattern1, axis: axis("X"), count: 4 })`);
 
-  // A rotation copies: the body it turns stays in the result beside the copy.
+  // A rotation turns the body in place: it goes on with it.
   await toolbarButton(page, "Rotate").click();
   await expect.poll(() => modelSource(page)).toContain("const rotate1 = rotate({ body: circularPattern1, axis: axis(\"Z\"), angle: 90 });");
   await expect(timelineEntry(page, "rotate1")).toHaveAttribute("data-status", "ok");
-  await expect.poll(() => modelSource(page)).toMatch(/return \{ plate: circularPattern1, sketch2, rotate1 \};/);
-  // A scaled one too.
-  await timelineEntry(page, "circularPattern1").click();
+  await expect.poll(() => modelSource(page)).toMatch(/return \{ plate: rotate1, sketch2 \};/);
+  // A scale too.
   await toolbarButton(page, "Scale").click();
   await expect.poll(() => modelSource(page)).toContain("const scale1 = scale({ body: rotate1, factor: 2 });");
   await expect(timelineEntry(page, "scale1")).toHaveAttribute("data-status", "ok");
@@ -317,11 +316,19 @@ export default function main() {
   await toolbarButton(page, "Thread").click();
   await expect(dialog(page)).toHaveAttribute("data-feature", "thread1");
   await expect.poll(() => modelSource(page)).toContain("const thread1 = thread({ body: shaft, pitch: 1.5 });");
-  await expect(fields(page)).toHaveText(["Face", "Pitch", "Depth", "Left-hand"]);
+  await expect(fields(page)).toHaveText(["Face", "Pitch", "Depth", "Left-hand", "Cosmetic"]);
   await pickNear(page, "face", [0, 0, 6], "shaft");
   await expect.poll(() => modelSource(page)).toContain("const thread1 = thread({ body: shaft, pitch: 1.5, face: shaft.side.c });");
   await expect(timelineEntry(page, "thread1")).toHaveAttribute("data-status", "ok", { timeout: 30_000 });
   if (shots) await page.screenshot({ path: `${shots}/features-thread.png` });
+  // Cosmetic, it is drawn on the face, which stays as it is; its depth goes.
+  await expect(fields(page)).toHaveText(["Face", "Pitch", "Depth", "Left-hand", "Cosmetic"]);
+  await dialog(page).getByLabel("Cosmetic", { exact: true }).check();
+  await expect.poll(() => modelSource(page)).toContain("const thread1 = thread({ body: shaft, pitch: 1.5, face: shaft.side.c, cosmetic: true });");
+  await expect(fields(page)).toHaveText(["Face", "Pitch", "Left-hand", "Cosmetic"]);
+  await expect(timelineEntry(page, "thread1")).toHaveAttribute("data-status", "ok");
+  await expect(page.locator(".cad-model__viewer").first()).toHaveAttribute("data-threads", "thread1");
+  if (shots) await page.screenshot({ path: `${shots}/features-thread-cosmetic.png` });
 });
 
 test("a construction plane from the Construct menu is drawn while open, isn't in the result, and a sketch can lie on it", async ({ users }) => {
@@ -403,4 +410,44 @@ export default function main() {
   await expect.poll(() => modelSource(page)).toContain(`operation: "deboss"`);
   await expect(timelineEntry(page, "emboss1")).toHaveAttribute("data-status", "ok");
   if (shots) await page.screenshot({ path: `${shots}/features-emboss.png` });
+});
+
+test("an instance pattern places features at a sketch's points: its origin from a list, its points checked, its features picked", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(
+    page,
+    `import { sketch, plane, rect, circle, points, extrude, fillet, edge } from "@patchwork-cad/features";
+
+export default function main() {
+  const plate = extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [60, 20] }) }), distance: 5 });
+  const pin = extrude({ sketch: sketch({ plane: plate.end, body: plate, profile: circle({ center: [5, 10], radius: 2 }) }), distance: 4, operation: "join", target: plate });
+  const rounded = fillet({ body: pin, edges: [edge(pin.end, pin.side.c)], radius: 0.5 });
+  const spots = sketch({ plane: plane("XY"), profile: points({ o: [5, 10], a: [22, 4], b: [31, 15] }) });
+  return { plate: rounded, spots };
+}
+`,
+    "rounded",
+  );
+  await toolbarButton(page, "Instance pattern").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "instancePattern1");
+  await expect.poll(() => modelSource(page)).toContain("const instancePattern1 = instancePattern({ body: rounded, sketch: spots });");
+  await expect(timelineEntry(page, "instancePattern1")).toHaveAttribute("data-status", "failed");
+  await chooseField(page, "Origin", "o");
+  await expect.poll(() => modelSource(page)).toContain(`instancePattern({ body: rounded, sketch: spots, origin: "o" })`);
+  await expect(timelineEntry(page, "instancePattern1")).toHaveAttribute("data-status", "ok");
+  // Its features: the pin and its fillet, picked from the timeline.
+  await dialog(page).locator('.cad-editor__field[data-param="features"]').getByRole("button", { name: "Select bodies" }).click();
+  await timelineEntry(page, "pin").click();
+  await timelineEntry(page, "rounded").click();
+  await expect.poll(() => modelSource(page)).toContain(`instancePattern({ body: rounded, sketch: spots, origin: "o", features: [pin, rounded] })`);
+  await dialog(page).locator('.cad-editor__field[data-param="features"]').getByRole("button", { name: "Done selecting" }).click();
+  await expect(timelineEntry(page, "instancePattern1")).toHaveAttribute("data-status", "ok");
+  // All but the origin by default; unchecked, a point is left out.
+  await expect(dialog(page).getByLabel("At a", { exact: true })).toBeChecked();
+  await dialog(page).getByLabel("At b", { exact: true }).uncheck();
+  await expect.poll(() => modelSource(page)).toContain(`features: [pin, rounded], at: ["a"] })`);
+  await expect(timelineEntry(page, "instancePattern1")).toHaveAttribute("data-status", "ok");
+  if (shots) await page.screenshot({ path: `${shots}/features-instance-pattern.png` });
 });

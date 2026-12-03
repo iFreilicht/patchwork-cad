@@ -1,7 +1,7 @@
 /** thread: a modelled thread, a 60° V groove swept along a helix and cut, into a shaft or out of a hole. */
 import { beforeAll, expect, test } from "vitest";
-import { circle, extrude, hole, plane, rect, sketch, thread, type Body } from "../src/index.ts";
-import { beginBuild, currentTrace, pick } from "../src/runtime.ts";
+import { chamfer, circle, edge, extrude, hole, move, plane, rect, sketch, thread, type Body } from "../src/index.ts";
+import { beginBuild, currentTrace, pick, threadsOf } from "../src/runtime.ts";
 import { isValid } from "../src/ops.ts";
 import { oc } from "../src/oc.ts";
 import { loadOC } from "./oc.ts";
@@ -53,4 +53,16 @@ test("a thread on a flat face, or with a pitch too fine for its depth, fails wit
   expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "face: a thread goes on a cylindrical face" });
   thread({ body: shaft, face: shaft.side["c"]!, pitch: 1, depth: 2 }, { name: "deep" });
   expect(currentTrace().at(-1)!.message).toMatch(/^depth: a groove 2 deep is wider than the pitch, 1/);
+});
+
+test("a cosmetic thread leaves the face as it is, and the body and its later versions carry it", () => {
+  beginBuild({ lenient: false });
+  const shaft = extrude({ sketch: sketch({ plane: plane("XY"), profile: circle({ center: [0, 0], radius: 5 }) }), distance: 12 }, { name: "shaft" });
+  const m10 = thread({ body: shaft, face: shaft.side["c"]!, pitch: 1.5, cosmetic: true }, { name: "m10" });
+  expect(volume(m10)).toBeCloseTo(volume(shaft), 9);
+  expect(threadsOf(m10)).toEqual([expect.objectContaining({ name: "m10", radius: 5, pitch: 1.5, length: 12, internal: false, lefthand: false })]);
+  const moved = move({ body: m10, z: 10 }, { name: "moved" });
+  expect(threadsOf(moved)[0]!.origin[2] - threadsOf(m10)[0]!.origin[2]).toBeCloseTo(10, 9);
+  const chamfered = chamfer({ body: moved, edges: [edge(shaft.end, shaft.side["c"]!)], distance: 0.5 }, { name: "chamfered" });
+  expect(threadsOf(chamfered).map((t) => t.name)).toEqual(["m10"]);
 });
