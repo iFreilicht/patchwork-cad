@@ -351,7 +351,7 @@ export default function main() {
   await insert.getByRole("radio", { name: "Part" }).click();
 
   // Its bodies where the model has them, all returned; nothing is opened.
-  await expect.poll(() => modelSource(page)).toContain("  const { lid, pin } = body(() => partsModel.default(partsModel.defaultParams));\n  return { plate, lid, pin };");
+  await expect.poll(() => modelSource(page)).toContain("  const { lid, pin } = model({ of: partsModel });\n  return { plate, lid, pin };");
   expect(await modelSource(page)).toMatch(new RegExp(`import \\* as partsModel from "${docs["Parts"]}#[^"]+";`));
   await expect(editorView(page)).toHaveAttribute("data-selection", "");
   await expect(viewer(page)).toHaveAttribute("data-shapes", /\blid:\d+.*\bpin:\d+/, { timeout: 60_000 });
@@ -363,11 +363,67 @@ export default function main() {
   await expect.poll(() => entities(page, "face").then((f) => f.some((x) => x.body === "pin")), { timeout: 60_000 }).toBe(true);
   await settled(page);
   await pickNear(page, "face", [93, 5, 8], "pin");
-  await expect.poll(() => modelSource(page)).toContain("part: pin, to: pin.faceAt([93, 5, 8])");
+  await expect.poll(() => modelSource(page)).toContain("part: pin, to: pin.pin.end");
   await settled(page);
   await pickNear(page, "face", [60, 20, 3], "plate");
   await expect(timelineEntry(page, "slider1")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
   expect(await modelSource(page)).toContain("return { plate, lid, pin: slider1 };");
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await faceNear(page, "slider1", [68, 20, 3])).at.map((x) => Math.round(x)), { timeout: 30_000 }).toEqual([68, 20, 3]);
+});
+
+test("another model's parameters in model()'s dialog: a value over its default, a parameter of it, an unknown one failing it, and its default again", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  const parts = `import { sketch, plane, rect, extrude } from "@patchwork-cad/features";
+export const defaultParams = { width: 15, height: 3 };
+export default function main({ width, height }) {
+  const lid = extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [65, 0], to: [65 + width, 10] }) }), distance: height });
+  return { lid };
+}
+`;
+  await open(page, model(), "block");
+  const docs = await sidebarDocuments(page, { Parts: { data: { "@patchwork": { type: "cad-model" }, title: "Parts", content: parts, mimeType: "application/javascript", cad: {} } } });
+  await drag(page, "Parts", await pointNear(page, "plate", [30, 20, 6]));
+  await page.locator('.cad-editor__dialog[data-feature="insert"]').getByRole("radio", { name: "Part" }).click();
+  await expect.poll(() => modelSource(page)).toContain("  const { lid } = model({ of: partsModel });");
+  expect(await modelSource(page)).toMatch(new RegExp(`import \\* as partsModel from "${docs["Parts"]}#[^"]+";`));
+  await expect(timelineEntry(page, "lid")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+
+  // A row per parameter of the model, its default showing.
+  await timelineEntry(page, "lid").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "lid");
+  const width = dialog(page).getByLabel("Parameters: width", { exact: true });
+  await expect(width).toHaveAttribute("placeholder", "15");
+  await expect(dialog(page).getByLabel("Parameters: height", { exact: true })).toHaveAttribute("placeholder", "3");
+  await expect(dialog(page).locator('[data-param="params"] [data-value="width"]')).toContainText("mm");
+
+  // A value over the default, built with it.
+  await width.fill("30");
+  await width.press("Enter");
+  await expect.poll(() => modelSource(page)).toContain("model({ of: partsModel, params: { width: 30 } })");
+  await expect(timelineEntry(page, "lid")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+  await expect.poll(async () => (await faceNear(page, "lid", [95, 5, 3])).at.map((x) => Math.round(x)), { timeout: 30_000 }).toEqual([95, 5, 1.5].map(Math.round));
+
+  // ƒ: a parameter of this model, with the value as its default.
+  await dialog(page).getByRole("button", { name: "Make a parameter of Parameters: width" }).click();
+  await expect.poll(() => modelSource(page)).toContain("model({ of: partsModel, params: { width: width } })");
+  expect(await modelSource(page)).toMatch(/export const defaultParams = \{ width: 30 \};/);
+
+  // A name the model hasn't fails it, and says which it has.
+  await page.keyboard.press("Escape");
+  await setModelSource(page, (await modelSource(page)).replace("params: { width: width }", "params: { width: width, depth: 4 }"), "replace");
+  await expect(timelineEntry(page, "lid")).toHaveAttribute("data-status", "failed", { timeout: 60_000 });
+  await timelineEntry(page, "lid").click();
+  await expect(dialog(page).locator(".cad-editor__problem")).toContainText("params: depth isn't a parameter of the model, whose parameters are width, height");
+  await expect(dialog(page).getByLabel("Parameters: depth", { exact: true })).toHaveValue("4");
+
+  // Cleared, both are the model's defaults again.
+  for (const key of ["depth", "width"]) {
+    await dialog(page).getByLabel(`Parameters: ${key}`, { exact: true }).fill("");
+    await dialog(page).getByLabel(`Parameters: ${key}`, { exact: true }).press("Enter");
+  }
+  await expect.poll(() => modelSource(page)).toContain("const { lid } = model({ of: partsModel });");
+  await expect(timelineEntry(page, "lid")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
 });

@@ -7,7 +7,7 @@ export { resolve, capture } from "./refs.ts";
 export type { Resolution } from "./refs.ts";
 export type { Topo } from "./topo.ts";
 export { describe } from "./geom.ts";
-import { body, chamfer, combine, decal, delay, extrude, fillet, move, sketch, step } from "./features.ts";
+import { body, chamfer, combine, decal, delay, extrude, fillet, model, move, sketch, step } from "./features.ts";
 import { ball, cylindrical, pinSlot, planar, revolute, rigid, slider } from "./joints.ts";
 export { draggedJoint } from "./joints.ts";
 export { compose, gimbal, IDENTITY, invert, jointMotion, local, transformDir, transformPoint } from "./motion.ts";
@@ -20,7 +20,7 @@ import { entities } from "./topo.ts";
 import { describe as describeEntity } from "./geom.ts";
 
 /** The built-in features by function name, for recognizing calls and rendering their forms. */
-export const builtins = { sketch, extrude, fillet, chamfer, combine, move, decal, step, rigid, revolute, slider, cylindrical, pinSlot, planar, ball, body, delay } as const;
+export const builtins = { sketch, extrude, fillet, chamfer, combine, move, decal, step, rigid, revolute, slider, cylindrical, pinSlot, planar, ball, model, body, delay } as const;
 
 /** A shape's triangles and its edges' polylines, as replicad's `mesh` and `meshEdges` give them. */
 interface Meshes {

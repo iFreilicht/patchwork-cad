@@ -141,7 +141,7 @@ const idOf = (o: object): number => {
 /**
  * A call's arguments as a string that is the same exactly when they are: numbers, strings and the
  * like by value (`Object.is`), arrays and plain objects by their elements and keys in order,
- * references by what they name, bodies, sketches and bytes by identity. Written when the call runs, it
+ * references by what they name, bodies, sketches, bytes and modules by identity. Written when the call runs, it
  * keeps what the arguments were even if the model changes them afterwards. Undefined if an
  * argument is anything else, e.g. a function or a replicad shape, which can't be compared, or a
  * body or sketch whose shapes may have changed (`isExposed`). Every body and sketch among them is added to `uses`.
@@ -195,6 +195,8 @@ export function argsKey(value: unknown, uses: Set<Body | Sketch>): string | unde
     }
     // Bytes by identity, as an import's are the same while the file's version is (research/21, "Files as modules").
     if (v instanceof Uint8Array) return `Y${idOf(v)}:${v.byteLength}`;
+    // A module by identity, e.g. another model's that `model()` calls: a document's module is the same while its code is (research/21, "Files as modules").
+    if (Object.prototype.toString.call(v) === "[object Module]") return `D${idOf(v as object)}`;
     if (path.has(v as object)) {
       ok = false;
       return "?";

@@ -610,7 +610,7 @@
   width: 100%;
 }
 
-/* A joint's ranges, a row of from and to per value it moves by. */
+/* A joint's ranges, a row of from and to per value it moves by; another model's parameters, a row each. */
 .cad-editor__ranges {
   display: flex;
   flex-direction: column;
@@ -627,6 +627,25 @@
   flex-direction: column;
   min-width: 0;
   color: var(--cad-model-muted);
+}
+
+/* A parameter of another model: its name beside its value. */
+.cad-editor__subfield--row {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--studio-space-2xs, 4px);
+}
+
+.cad-editor__subfield--row > span:first-child {
+  flex: 0 0 35%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cad-editor__subfield--row > .cad-editor__scalar {
+  flex: 1;
+  min-width: 0;
 }
 
 /* A text's text spans both columns; checkboxes sit in a row, each beside its label. */

@@ -22,6 +22,13 @@ export interface FeatureMeta {
   variable?: boolean;
   /** The variables a destructured result is declared as, by key (`const { base, lid: top } = body(…)`), which name its bodies. */
   destructured?: Record<string, string>;
+  /**
+   * Whether the call is in another model's code, which an editor named as it names the model's own:
+   * the rest holds only where that model builds apart, as `model()` builds it (`buildApart`), and the
+   * call is unnamed elsewhere, e.g. where its `main` is called in a `body()` closure, whose features
+   * are the running build's.
+   */
+  imported?: boolean;
 }
 
 // ---------- bodies ----------
@@ -347,6 +354,8 @@ interface BuildContext extends BuildOptions {
   printing: [string, string][][];
   /** The line it stopped before (`stopAt`). */
   stoppedAt?: number;
+  /** Whether it builds another model apart (`buildApart`), whose names its code gives (`FeatureMeta.imported`). */
+  apart?: boolean;
 }
 
 const newContext = (options: BuildOptions): BuildContext => ({ ...options, trace: [], live: [], counts: new Map(), places: new Map(), printing: [] });
@@ -355,6 +364,27 @@ let context = newContext({ lenient: false });
 
 /** How the running build prints a feature name: as its variable if a feature so far has one, else through `ref`. */
 const printName = (feature: string) => (context.trace.some((t) => t.variable && (t.name === feature || t.names?.includes(feature))) ? feature : refForm(feature));
+
+/**
+ * Runs `run`, e.g. another model's `main` that `model()` calls, as a build of its own: strict,
+ * without the running build's cache, points, progress or line to stop at, which are the running
+ * model's, and with a trace and names of its own, so that its features neither show in the running
+ * build's trace nor count for its names; they are those its code gives (`FeatureMeta.imported`). A
+ * feature of it that fails fails it, named in the message.
+ */
+export function buildApart<T>(run: () => T): T {
+  const outer = context;
+  context = { ...newContext({ lenient: false }), apart: true };
+  try {
+    return run();
+  } catch (error) {
+    const failed = context.trace.find((t) => t.status !== "ok");
+    const message = error instanceof Error ? error.message : String(error);
+    throw new FeatureError(failed ? `${failed.name}: ${message}` : message);
+  } finally {
+    context = outer;
+  }
+}
 
 /** Starts a build: resets names and the trace. The tool calls it before every evaluation. */
 export function beginBuild(options: BuildOptions): void {
@@ -514,7 +544,8 @@ export interface FeatureDefinition<P extends Record<string, unknown>, R> {
 export type Feature<P extends Record<string, unknown>, R> = ((params: P, meta?: FeatureMeta) => R) & { readonly definition: FeatureDefinition<P, R> };
 
 export function defineFeature<P extends Record<string, unknown>, R extends Body | Sketch | Record<string, Body>>(def: FeatureDefinition<P, R>): Feature<P, R> {
-  const call = (params: P, meta: FeatureMeta = {}): R => {
+  const call = (params: P, given: FeatureMeta = {}): R => {
+    const meta = given.imported && !context.apart ? {} : given;
     if (context.stopAt !== undefined && meta.line !== undefined && meta.line >= context.stopAt) {
       // The features it doesn't reach keep their results for a later build that does.
       if (!context.cacheReadOnly) context.cache?.stopped();

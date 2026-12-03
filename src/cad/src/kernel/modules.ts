@@ -11,6 +11,9 @@ import { MODULE_PARAMETERS } from "./prepare.ts";
 /** A module's exports, by name. */
 export type Namespace = Record<string, unknown>;
 
+/** An empty namespace, which tells itself as a module, `[object Module]`, as an ES module's does, so that a feature's cache keeps it by identity (research/25). */
+const newNamespace = (): Namespace => Object.defineProperty(Object.create(null) as Namespace, Symbol.toStringTag, { value: "Module" });
+
 /** Names evaluations apart in stack traces. */
 let evaluations = 0;
 
@@ -28,7 +31,7 @@ export async function evaluate(code: string, name: "cad-model" | "cad-document",
 
 /** Starts evaluating, as `evaluate` does: its namespace is complete once `done` resolves, or, where eval'd code has locations and without a top-level `await`, at once. */
 export function start(code: string, name: "cad-model" | "cad-document", load: (key: string) => Namespace): { namespace: Namespace; done: Promise<void> } {
-  const namespace: Namespace = Object.create(null) as Namespace;
+  const namespace: Namespace = newNamespace();
   const exportAll = (getters: Record<string, () => unknown>, stars: Namespace[]) => {
     for (const star of stars) for (const key of Object.keys(star)) if (key !== "default") Object.defineProperty(namespace, key, { get: () => star[key], enumerable: true, configurable: true });
     for (const [key, get] of Object.entries(getters)) Object.defineProperty(namespace, key, { get, enumerable: true });
@@ -81,7 +84,7 @@ export function lineFromStack(stack: unknown): number | undefined {
 export function dataNamespace(value: unknown, json = false): Namespace {
   const text = JSON.stringify(value);
   const data: unknown = text === undefined ? undefined : JSON.parse(text);
-  const namespace: Namespace = Object.create(null) as Namespace;
+  const namespace: Namespace = newNamespace();
   namespace["default"] = data;
   if (!json && data && typeof data === "object" && !Array.isArray(data)) {
     for (const [key, v] of Object.entries(data)) if (key !== "default") namespace[key] = v;
@@ -91,7 +94,7 @@ export function dataNamespace(value: unknown, json = false): Namespace {
 
 /** A file's namespace, `with { type: "text" }` its text and `with { type: "bytes" }` its bytes as the default export. */
 export function fileNamespace(content: string | Uint8Array): Namespace {
-  const namespace: Namespace = Object.create(null) as Namespace;
+  const namespace: Namespace = newNamespace();
   namespace["default"] = content;
   return namespace;
 }

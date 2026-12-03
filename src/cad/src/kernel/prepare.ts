@@ -1,4 +1,4 @@
-import { parse, type Declaration, type Identifier, type ImportAttribute, type Literal, type Node, type Pattern, type Program } from "acorn";
+import { type Declaration, type Identifier, type ImportAttribute, type Literal, type Node, type Pattern, type Program } from "acorn";
 import { analyze, derivedStatements, FEATURES_MODULE } from "../model/analyze.ts";
 import { closureKeys } from "../model/closures.ts";
 import { importType, isDocumentSpecifier, type ImportType } from "./imports.ts";
@@ -205,15 +205,29 @@ function declaredNames(declaration: Declaration): string[] {
   return names;
 }
 
-/** An imported JS document, made loadable like the model, but without naming its feature calls (research/02, "Verdict: imports in code"). */
+/**
+ * An imported JS document, made loadable like the model (research/02, "Verdict: imports in code").
+ * The feature calls that `prepare` would name by their variables, e.g. in another model's `main`,
+ * are named so, but marked as imported: the names hold only where the model builds apart, as
+ * `model()` builds it (research/27, "Other models as parts"), so that they never mix with the
+ * running model's. They get no lines, which are the running model's.
+ */
 export function prepareImported(source: string, resolve: Resolve): string {
-  let program;
+  let analysis;
   try {
-    program = parse(source, { ecmaVersion: "latest", sourceType: "module", locations: true });
+    analysis = analyze(source);
   } catch (error) {
     const loc = (error as { loc?: { line: number } }).loc;
     throw new PrepareError(String((error as Error).message), "syntax", loc?.line ?? 1);
   }
-  const { edits, header } = rewriteModule(source, program, resolve);
+  const { edits, header } = rewriteModule(source, analysis.program, resolve);
+  for (const call of analysis.calls) {
+    const [first, second] = call.args;
+    if (!call.variable || second) continue;
+    const names = call.keys ? `, destructured: ${JSON.stringify(Object.fromEntries(call.keys.map((k, i) => [k, call.variables[i]])))}` : "";
+    const meta = `{ name: ${JSON.stringify(call.variable)}, variable: true, imported: true${names} }`;
+    if (first) edits.push({ start: first.end, end: first.end, text: `, ${meta}` });
+    else edits.push({ start: call.span.end - 1, end: call.span.end - 1, text: `undefined, ${meta}` });
+  }
   return header + applyEdits(source, edits);
 }

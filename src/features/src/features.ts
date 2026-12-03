@@ -11,7 +11,7 @@ import { key, piece, type Name } from "./names.ts";
 import { boolean, copyShape, listToArray, oc, progress, ShapeIndex, subShapes, type Shape } from "./oc.ts";
 import type { Ref } from "./refs.ts";
 import { copyOf, propagate, withTopology, type Hist, type History } from "./topo.ts";
-import { Body, decalsOf, defineFeature, FeatureError, markReusable, placementOf, setDecals, setPlacement, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
+import { Body, buildApart, decalsOf, defineFeature, FeatureError, markReusable, placementOf, setDecals, setPlacement, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
 import { joinRegions, type RegionRef } from "./profile.ts";
 import { schemas } from "./schema.ts";
 
@@ -466,23 +466,82 @@ const adopt = markReusable(defineFeature<{ source: BodySource }, Body | Record<s
   ...schemas.body,
   // A failing function makes empty bodies, as many as are declared, so that only it and its users fail.
   fallback: (_, name, _message, meta) => (meta.destructured ? Object.fromEntries(Object.entries(meta.destructured).map(([k, n]) => [k, emptyBody(n)])) : emptyBody(name)),
-  build({ source }, ctx, meta: FeatureMeta) {
-    const value = typeof source === "function" ? source() : source;
-    if (!isNamed(value)) {
-      const declared = Object.keys(meta.destructured ?? {});
-      if (declared.length > 0) throw new FeatureError(`${declared.join(", ")} ${declared.length === 1 ? "is" : "are"} declared, but it made one shape`);
-      return adoptOne(value, ctx.name);
+  build: ({ source }, ctx, meta: FeatureMeta) => adoptMade(typeof source === "function" ? source() : source, ctx.name, meta),
+}));
+
+/**
+ * Bodies of what a function made, as `body()` and `model()` adopt it: a body of a shape, or bodies by
+ * name of an object, those declared if it is destructured. `adopt` makes each one's body.
+ */
+function adoptMade(value: unknown, name: string, meta: FeatureMeta, adopt: (value: unknown, name: string) => Body = adoptOne): Body | Record<string, Body> {
+  if (!isNamed(value)) {
+    const declared = Object.keys(meta.destructured ?? {});
+    if (declared.length > 0) throw new FeatureError(`${declared.join(", ")} ${declared.length === 1 ? "is" : "are"} declared, but it made one shape`);
+    return adopt(value, name);
+  }
+  // Destructured, it adopts the declared keys only, as destructuring reads only those.
+  const keys = meta.destructured ? Object.keys(meta.destructured) : Object.keys(value);
+  const missing = keys.filter((k) => !Object.hasOwn(value, k));
+  if (missing.length > 0) {
+    const made = Object.keys(value);
+    throw new FeatureError(`${missing.join(", ")} ${missing.length === 1 ? "isn't one" : "aren't"} of its outputs${made.length > 0 ? `, which are ${made.join(", ")}` : "; it has none"}`);
+  }
+  return Object.fromEntries(keys.map((k) => [k, adopt(value[k], meta.destructured?.[k] ?? `${name}.${k}`)]));
+}
+
+/**
+ * Another model's body as a body of this one, its faces and edges named through it as a joint's
+ * copy's are, by the other model's own features: `lid.lid.side.front` is the face `lid.side.front`
+ * of the other model, in this one's `lid`. So a reference to it holds when the other model's
+ * parameters change, as references in that model do. It keeps its decals. A replicad shape it
+ * returned has no names to keep and is adopted (`adoptOne`).
+ */
+function through(value: unknown, name: string): Body {
+  if (!(value instanceof Body)) return adoptOne(value, name);
+  const made = new Body(name, copyOf(value.topo, name));
+  setDecals(made, decalsOf(value));
+  return made;
+}
+
+/** What `model()` calls: another model's module, its `main` as the default export and the values it is made with by default. */
+export interface ModelModule {
+  default: (params: Record<string, unknown>) => unknown;
+  defaultParams?: Readonly<Record<string, unknown>>;
+}
+
+const whatIs = (value: unknown) => (value === undefined ? "nothing" : value === null ? "null" : Array.isArray(value) ? "an array" : typeof value);
+
+const callModel = markReusable(defineFeature<{ of: ModelModule; params?: Readonly<Record<string, unknown>> }, Body | Record<string, Body>>({
+  type: "model",
+  ...schemas.model,
+  // A model that fails makes empty bodies, as many as are declared, as a failing body() does.
+  fallback: (_, name, _message, meta) => (meta.destructured ? Object.fromEntries(Object.entries(meta.destructured).map(([k, n]) => [k, emptyBody(n)])) : emptyBody(name)),
+  build({ of, params }, ctx, meta: FeatureMeta) {
+    if (typeof of !== "object" || of === null || typeof of.default !== "function") throw new FeatureError(`of: expected a model, imported as \`import * as lid_model from "…"\`, got ${typeof of === "function" ? "a function" : whatIs(of)}`);
+    const defaults = of.defaultParams;
+    if (params !== undefined && !isNamed(params)) throw new FeatureError(`params: expected values by name, e.g. { width: 80 }, got ${whatIs(params)}`);
+    // A model's parameters are its defaults' keys; one that has none takes any.
+    if (params && isNamed(defaults)) {
+      const unknown = Object.keys(params).filter((k) => !Object.hasOwn(defaults, k));
+      const known = Object.keys(defaults);
+      if (unknown.length > 0) throw new FeatureError(`params: ${unknown.join(", ")} ${unknown.length === 1 ? "isn't a parameter" : "aren't parameters"} of the model, ${known.length > 0 ? `whose parameters are ${known.join(", ")}` : "which has none"}`);
     }
-    // Destructured, it adopts the declared keys only, as destructuring reads only those.
-    const keys = meta.destructured ? Object.keys(meta.destructured) : Object.keys(value);
-    const missing = keys.filter((k) => !Object.hasOwn(value, k));
-    if (missing.length > 0) {
-      const made = Object.keys(value);
-      throw new FeatureError(`${missing.join(", ")} ${missing.length === 1 ? "isn't one" : "aren't"} of its outputs${made.length > 0 ? `, which are ${made.join(", ")}` : "; it has none"}`);
-    }
-    return Object.fromEntries(keys.map((k) => [k, adoptOne(value[k], meta.destructured?.[k] ?? `${ctx.name}.${k}`)]));
+    const main = of.default;
+    return adoptMade(buildApart(() => main({ ...defaults, ...params })), ctx.name, meta, through);
   },
 }));
+
+/**
+ * The bodies of another model, made with values for its parameters, which features use as any
+ * other's: `const { lid, base } = model({ of: lid_model, params: { width: 80 } })`, where
+ * `lid_model` is the model imported as a module, `import * as lid_model from "automerge:…"`. It
+ * calls the model's `main` with its `defaultParams` and `params` over them, and gives what it
+ * returns as `body()` does: a body for a shape, and an object of bodies, destructured or not, for an
+ * object. Their faces are named through it by the other model's features, `lid.lid.side.front`.
+ */
+export function model<R extends Body | Record<string, Body> = Record<string, Body>>(params: { of: ModelModule; params?: Readonly<Record<string, unknown>> }, meta?: FeatureMeta): R {
+  return callModel(params, meta) as R;
+}
 
 /**
  * Adopts shapes made with replicad as bodies that features can use, e.g.

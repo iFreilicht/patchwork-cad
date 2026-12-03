@@ -370,7 +370,7 @@ export function createInserts(props: {
 
   /**
    * Adds another model's bodies to this one as parts (research/27): the model imported as code,
-   * pinned, once, and its bodies adopted with `body()` at the timeline marker by the keys it returns,
+   * pinned, once, and its bodies made with `model()` at the timeline marker by the keys it returns,
    * which its code tells, all of them returned, in one change. Nothing is selected: the bodies show
    * where the model has them, and joints place them.
    */
@@ -388,8 +388,8 @@ export function createInserts(props: {
       const imported = existing ? undefined : defaultImport(url, loaded.value, loaded.heads, local);
       if (!existing && (!imported || imported.type !== undefined || imported.binding.kind !== "namespace")) return undefined;
       taken.add(local);
-      const adopt = `body(() => ${local}.default(${local}.defaultParams))`;
-      // A model that returns an object of bodies is destructured by its keys, as `body()` adopts them.
+      const adopt = `model({ of: ${local} })`;
+      // A model that returns an object of bodies is destructured by its keys, as `model()` adopts them.
       const names = (outputs ?? [baseName(url, loaded.value, name)]).map((key) => {
         const n = importName(key, taken);
         taken.add(n);

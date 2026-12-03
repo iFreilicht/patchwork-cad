@@ -274,7 +274,7 @@ export const hasForm = (type: string): boolean => type !== "body" && type !== "d
 /** Features that are added at the timeline marker: by the toolbar, or as a document's role. */
 export type InsertableType = Exclude<FeatureType, FormlessType>;
 /** Features made of a document, which a role of "Use as" adds rather than the toolbar (research/21, "Roles"). */
-export const OF_DOCUMENT = ["decal", "step"] as const satisfies readonly InsertableType[];
+export const OF_DOCUMENT = ["decal", "step", "model"] as const satisfies readonly InsertableType[];
 export type ToolbarType = Exclude<InsertableType, (typeof OF_DOCUMENT)[number]>;
 export const inToolbar = (type: string): type is ToolbarType => hasForm(type) && !(OF_DOCUMENT as readonly string[]).includes(type);
 

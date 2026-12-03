@@ -6,7 +6,7 @@
 import type { AnyNode, AssignmentProperty, Expression, ObjectExpression, ObjectPattern, Pattern, Property, Statement } from "acorn";
 import { schemas, type ParamSpec } from "@patchwork-cad/features/schema";
 import { isJointKind, JOINT_MOTIONS } from "@patchwork-cad/features/motion";
-import { derivedStatements, propertyKey, type Analysis, type Span } from "./analyze.ts";
+import { analyze, derivedStatements, propertyKey, type Analysis, type Span } from "./analyze.ts";
 import { usesIn } from "./deps.ts";
 import { clashes, declarable, renameProperty } from "./refactor.ts";
 import { indentOf, lines, replaceIdentifier, type Edit } from "./splice.ts";
@@ -438,3 +438,22 @@ export function limits(analysis: Analysis, p: Parameters): Map<string, Limit> {
 
 /** The unit a quantity has in every model: lengths are millimetres, angles degrees (research/17, "Kinds, units, ranges"). */
 export const unitOf = (q: Quantity | undefined): string | undefined => (q === "length" ? "mm" : q === "angle" ? "°" : undefined);
+
+/** Another model's parameters, from its code, by their names, with their defaults as code and their units; undefined if its code doesn't parse (research/27, "Other models as parts"). */
+const modelParamsCache = new Map<string, { key: string; value: string | undefined; unit: string | undefined }[] | undefined>();
+export function paramsOfModel(code: string): { key: string; value: string | undefined; unit: string | undefined }[] | undefined {
+  if (modelParamsCache.has(code)) return modelParamsCache.get(code);
+  let out: { key: string; value: string | undefined; unit: string | undefined }[] | undefined;
+  try {
+    const analysis = analyze(code);
+    const p = parameters(code, analysis);
+    const qs = quantities(analysis, p);
+    out = p.params.map((x) => ({ key: x.key, value: x.value, unit: p.config[x.key]?.unit ?? unitOf(qs.get(x.local)) }));
+  } catch {
+    out = undefined;
+  }
+  // Kept for the codes of a few models at once, as a dialog asks on every render.
+  if (modelParamsCache.size > 20) modelParamsCache.clear();
+  modelParamsCache.set(code, out);
+  return out;
+}

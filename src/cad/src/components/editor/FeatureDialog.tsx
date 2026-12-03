@@ -95,6 +95,15 @@ interface FieldProps {
   disabled: boolean;
   /** Makes a parameter of argument `key` (research/17-parameters.md); says why not, if not. */
   promote?: ((call: FeatureCall, key: string, element?: { path: readonly (string | number)[]; name: string }) => string | undefined) | undefined;
+  /** The parameters of the model a module the code imports as `local` is, if it is one and its code is at hand. */
+  modelParams?: ((local: string) => readonly ModelParam[] | undefined) | undefined;
+}
+
+/** A parameter of another model, as `model()`'s dialog shows it: its name, its default as code and its unit (research/27, "Other models as parts"). */
+export interface ModelParam {
+  key: string;
+  value: string | undefined;
+  unit: string | undefined;
 }
 
 function propNode(call: FeatureCall, key: string): Expression | undefined {
@@ -250,6 +259,80 @@ function RangeField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "rang
               </For>
             </div>
           )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+/**
+ * Values for another model's parameters, `params: { width: 80 }` (research/27, "Other models as
+ * parts"): a row per parameter of the model, empty for its default, which shows; each with ƒ, which
+ * makes a parameter of this model of it. Values of names the model hasn't stay, to be cleared.
+ * Anything but an object of values is edited as it is.
+ */
+function ModelParamsField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "params" }> }) {
+  const node = () => propNode(props.entry.call, props.name);
+  const known = () => {
+    const of = propNode(props.entry.call, props.spec.from);
+    return of?.type === "Identifier" ? props.modelParams?.(of.name) : undefined;
+  };
+  /** The values written, by name, if it is an object of them. */
+  const written = (): Map<string, string> | undefined => {
+    const n = node();
+    if (!n) return new Map();
+    if (n.type !== "ObjectExpression") return undefined;
+    const out = new Map<string, string>();
+    for (const p of n.properties) {
+      const key = p.type === "Property" && !p.computed ? propertyKey(p) : undefined;
+      if (key === undefined || p.type !== "Property") return undefined;
+      out.set(key, textOf(props.source, p.value));
+    }
+    return out;
+  };
+  const rows = (): ModelParam[] => {
+    const params = known() ?? [];
+    const extra = [...(written()?.keys() ?? [])].filter((k) => !params.some((p) => p.key === k));
+    return [...params, ...extra.map((key) => ({ key, value: undefined, unit: undefined }))];
+  };
+  const set = (key: string, text: string) => {
+    const values = new Map(written());
+    if (text === "") values.delete(key);
+    else values.set(key, text);
+    const ordered = rows().flatMap((r) => (values.has(r.key) ? [`${/^[A-Za-z_$][\w$]*$/.test(r.key) ? r.key : JSON.stringify(r.key)}: ${values.get(r.key)}`] : []));
+    return setParam(props.editor, props.name, ordered.length ? `{ ${ordered.join(", ")} }` : "", true);
+  };
+  return (
+    <Show when={written() && known()} fallback={<ExpressionInput label={props.spec.label} value={textOf(props.source, node())} disabled={props.disabled} allowEmpty onCommit={(t) => setParam(props.editor, props.name, t, true)} />}>
+      <div class="cad-editor__ranges">
+        <For each={rows()}>
+          {(row) => {
+            const value = () => written()?.get(row.key) ?? "";
+            const label = () => `${props.spec.label}: ${row.key}`;
+            return (
+              <label class="cad-editor__subfield cad-editor__subfield--row" data-value={row.key}>
+                <span title={row.key}>{row.key}</span>
+                <span class="cad-editor__scalar">
+                  <ExpressionInput label={label()} value={value()} placeholder={row.value ?? ""} allowEmpty disabled={props.disabled} onCommit={(t) => set(row.key, t)} />
+                  <Show when={row.unit}>{(unit) => <span class="cad-editor__muted">{unit()}</span>}</Show>
+                  <Show when={props.promote && NUMBER.test(value())}>
+                    <button
+                      class="cad-editor__link"
+                      title="Make a parameter of this value, with it as the default"
+                      aria-label={`Make a parameter of ${label()}`}
+                      disabled={props.disabled}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        props.editor.setNotice(props.promote?.(props.entry.call, props.name, { path: [row.key], name: row.key }));
+                      }}
+                    >
+                      ƒ
+                    </button>
+                  </Show>
+                </span>
+              </label>
+            );
+          }}
         </For>
       </div>
     </Show>
@@ -855,7 +938,10 @@ function Field(props: FieldProps): JSX.Element {
     case "point":
       return <PointField {...props} />;
     case "file":
+    case "module":
       return <FileField {...props} />;
+    case "params":
+      return <ModelParamsField {...props} spec={spec} />;
     case "connector":
       return <ConnectorField {...props} />;
     case "range":
@@ -925,7 +1011,7 @@ function EditDocuments(props: { editor: Editor; documents: { id: string; title: 
   );
 }
 
-export function FeatureDialog(props: { editor: Editor; entry: FeatureEntry; onEditCode: () => void; promote?: FieldProps["promote"]; documents?: { id: string; title: string }[] }) {
+export function FeatureDialog(props: { editor: Editor; entry: FeatureEntry; onEditCode: () => void; promote?: FieldProps["promote"]; modelParams?: FieldProps["modelParams"]; documents?: { id: string; title: string }[] }) {
   const schema = () => schemaOf(props.entry.type);
   const disabled = () => props.editor.syntaxError() !== undefined;
   const [confirmDelete, setConfirmDelete] = createSignal(false);
@@ -1018,7 +1104,7 @@ export function FeatureDialog(props: { editor: Editor; entry: FeatureEntry; onEd
         {([name, spec]) => (
           <div class="cad-editor__field" data-param={name}>
             <span>{spec.label}</span>
-            <Field editor={props.editor} entry={props.entry} name={name} spec={spec} source={props.editor.source()} disabled={disabled()} promote={props.promote} />
+            <Field editor={props.editor} entry={props.entry} name={name} spec={spec} source={props.editor.source()} disabled={disabled()} promote={props.promote} modelParams={props.modelParams} />
           </div>
         )}
       </For>

@@ -73,7 +73,7 @@ Left out: CATIA and NX, whose part features are a superset of Fusion's and Onsha
 | Plastic-part features | Boss, Snap Fit, Lip, Rest | `gusset` | Dome, Indent, Flex, Deform | – | – | – | – |
 | Surfaces | Surface tab, T-spline forms | a dozen surface features (`bsurf`, `fillSurface`, `ruledSurface`, `offsetSurface`, …) | ✓ | other workbenches | ~ | ✓ faces and shells | – |
 | Sheet metal | ✓ | ✓ | ✓ | other workbenches | – | ~ `make_brake_formed` | – |
-| Parts of other documents | ✓ | ✓ `importDerived`, `importForeign` | ✓ Insert Part | ✓ shape binder, clone | ✓ import | ✓ import | ✓ models as JS ([21](21-embedding.md#implementation)); STEP in `body()` |
+| Parts of other documents | ✓ | ✓ `importDerived`, `importForeign` | ✓ Insert Part | ✓ shape binder, clone | ✓ import | ✓ import | ✓ `model()` with values for a model's parameters ([27](27-assemblies.md#other-models-as-parts)); STEP files with `step()` ([21](21-embedding.md#implementation)) |
 
 ## Overlaps
 

@@ -10,7 +10,8 @@ import { createModel, faceRefs, modelAttributes } from "../createModel.ts";
 import { StatusBar } from "../StatusBar.tsx";
 import { Viewer, type Entity, type Highlight, type ShownCanvas, type ViewerApi } from "../Viewer.tsx";
 import { createEntityName } from "../entityName.ts";
-import { CodeDialog, FeatureDialog } from "./FeatureDialog.tsx";
+import { CodeDialog, FeatureDialog, type ModelParam } from "./FeatureDialog.tsx";
+import { paramsOfModel } from "../../model/params.ts";
 import { createEditor, type Selectable } from "./state.ts";
 import { Timeline } from "./Timeline.tsx";
 import { Toolbar } from "./Toolbar.tsx";
@@ -204,6 +205,11 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     const row = documents.rows().find((r) => r.id === id);
     return row ? [{ id, title: documents.title(row) }] : [];
   });
+  /** The parameters of the model the code imports as `local`, from its code, for model()'s dialog (research/27, "Other models as parts"). */
+  const modelParams = (local: string): ModelParam[] | undefined => {
+    const module = documents.rows().find((r) => r.statements.some((s) => s.name === local))?.module;
+    return module?.kind === "js" ? paramsOfModel(module.code) : undefined;
+  };
   /** Which table of the Parameters dialog was used last: the code pane scrolls to its code. */
   const [paramsSection, setParamsSection] = createSignal<"params" | "derived">("params");
   const [codeFocus, setCodeFocus] = createSignal<Span>();
@@ -899,7 +905,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
         {/* The selected item's dialog (research/19-selection.md): every selected item has one. */}
         <Switch>
           <Match when={editor.open()}>
-            <FeatureDialog editor={editor} entry={dialogEntry()!} onEditCode={editCode} promote={params.promote} documents={documentsOf(editor.timeline().entries.indexOf(dialogEntry()!))} />
+            <FeatureDialog editor={editor} entry={dialogEntry()!} onEditCode={editCode} promote={params.promote} modelParams={modelParams} documents={documentsOf(editor.timeline().entries.indexOf(dialogEntry()!))} />
           </Match>
           <Match when={codeEntry()}>
             <CodeDialog editor={editor} entry={dialogCode()!.entry} index={dialogCode()!.index} onEditCode={() => openCode(dialogCode()!.entry.span)} documents={documentsOf(dialogCode()!.index)} />

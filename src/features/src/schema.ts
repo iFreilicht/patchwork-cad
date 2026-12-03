@@ -25,6 +25,10 @@ export type ParamSpec =
   | { kind: "point"; label: string; optional?: boolean; default?: readonly [number, number] }
   /** A file's content, given by an import, e.g. an image's bytes (research/21, "Files as modules"). */
   | { kind: "file"; label: string; optional?: boolean; accepts: "image" | "step" }
+  /** Another model's module, imported as `import * as lid_model from "automerge:…"`, whose `main` a feature calls. */
+  | { kind: "module"; label: string; optional?: boolean }
+  /** Values for the parameters of the model in parameter `from`, by name, `{ width: 80 }`; one left out is the model's default. */
+  | { kind: "params"; label: string; optional?: boolean; from: string }
   /** A face or an edge whose frame a joint places by, its connector (research/27). */
   | { kind: "connector"; label: string; optional?: boolean }
   /** A range of a joint's value, `[from, to]`, or one per value it moves by, by name, `{ angle: [from, to], … }` (research/27). */
@@ -244,6 +248,16 @@ export const schemas = {
       offset: { kind: "length", label: "Offset", optional: true, default: 0 },
       range: { kind: "range", label: "Range", optional: true, values: ["pitch", "yaw", "roll"] },
       flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  model: {
+    label: "Model",
+    icon: "Package",
+    // Its bodies are new: their faces are all it made.
+    hover: "faces",
+    params: {
+      of: { kind: "module", label: "Model" },
+      params: { kind: "params", label: "Parameters", optional: true, from: "of" },
     },
   },
   body: {
