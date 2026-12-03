@@ -1,6 +1,6 @@
 /** Extrude's options against Fusion's (research/26, "Extrude's options"): intersect, two sides and symmetric, up to a face, and taper. */
 import { beforeAll, expect, test } from "vitest";
-import { circle, extrude, plane, rect, sketch, type Body } from "../src/index.ts";
+import { circle, extrude, plane, polyline, rect, sketch, svg, type Body } from "../src/index.ts";
 import { describe } from "../src/geom.ts";
 import { beginBuild, currentTrace, pick } from "../src/runtime.ts";
 import { oc } from "../src/oc.ts";
@@ -149,4 +149,32 @@ test("a thin extrusion too thick for its profile fails with why", () => {
   extrude({ sketch: square(), distance: 5, thin: true, thickness: 6 }, { name: "solid" });
   expect(currentTrace().at(-1)!.status).toBe("failed");
   expect(currentTrace().at(-1)!.message).toMatch(/^thickness: /);
+});
+
+test("a thin extrusion along a sketch's paths: an open one is a strip to its left, its right or both, a closed one a wall round it", () => {
+  beginBuild({ lenient: false });
+  // An L of two segments, 20 and 10 long.
+  const l = sketch({ plane: plane("XY"), profile: polyline({ a: [0, 0], b: [20, 0], c: [20, 10] }) }, { name: "l" });
+  const centred = extrude({ sketch: l, paths: ["polyline"], thin: true, thickness: 2, wall: "center", distance: 5 }, { name: "centred" });
+  // Mitred at the corner: the centre line is 30 long, the strip 2 wide.
+  expect(volume(centred)).toBeCloseTo(30 * 2 * 5, 3);
+  expect(names(centred)).toEqual(expect.arrayContaining(["ref.centred.side.a", "ref.centred.side.b", "ref.centred.offset(ref.centred.side.a)", "ref.centred.side.start", "ref.centred.side.end", "ref.centred.start", "ref.centred.end"]));
+  // Left of the path, seen from above: inside the L's corner.
+  const left = extrude({ sketch: l, paths: ["polyline"], thin: true, thickness: 1, wall: "inside", distance: 5 }, { name: "left" });
+  expect(volume(left)).toBeCloseTo((20 - 1 + 10) * 1 * 5, 3);
+  const ys = left.topo.faces.map((f) => describe(f, "face").centroid[1]);
+  expect(Math.min(...ys)).toBeGreaterThanOrEqual(-1e-9);
+  // Two closed paths, a square and a circle in it: a wall round each.
+  const washer = sketch({ plane: plane("XY"), profile: svg('<svg xmlns="http://www.w3.org/2000/svg"><rect id="outer" x="-10" y="-10" width="20" height="20"/><circle id="hole" r="4"/></svg>', { scale: 1 }) }, { name: "washer" });
+  const walls = extrude({ sketch: washer, paths: ["outer", "hole"], thin: true, thickness: 1, wall: "center", distance: 3 }, { name: "walls" });
+  expect(volume(walls)).toBeCloseTo((21 * 21 - 19 * 19 + Math.PI * (4.5 * 4.5 - 3.5 * 3.5)) * 3, 3);
+});
+
+test("paths without thin, or that the sketch doesn't have, fail with why", () => {
+  beginBuild({ lenient: true });
+  const l = sketch({ plane: plane("XY"), profile: polyline({ a: [0, 0], b: [20, 0] }) }, { name: "l" });
+  extrude({ sketch: l, paths: ["polyline"], distance: 5 }, { name: "solid" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "paths: an extrusion along a sketch's paths is thin; set thin: true" });
+  extrude({ sketch: l, paths: ["route"], thin: true, distance: 5 }, { name: "nowhere" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: 'paths: l has no path "route"; its paths are polyline' });
 });

@@ -39,6 +39,8 @@ export type ParamSpec = Shown &
   | { kind: "pointId"; label: string; optional?: boolean; from: string }
   /** Some of the points of the sketch in parameter `from`, by their ids, `["a", "b"]`; left out, all of them but the origin. */
   | { kind: "pointIds"; label: string; optional?: boolean; from: string }
+  /** Some of the paths of the sketch in parameter `from`, by their ids, `["a", "b"]`, e.g. what a thin extrusion goes along. */
+  | { kind: "pathIds"; label: string; optional?: boolean; from: string }
   /** A point of a plane, `[x, y]`, e.g. where a decal's middle lies on its face. */
   | { kind: "point"; label: string; optional?: boolean; default?: readonly [number, number] }
   /** A file's content, given by an import, e.g. an image's bytes (research/21, "Files as modules"). */
@@ -116,6 +118,7 @@ export const schemas = {
     params: {
       sketch: { kind: "sketch", label: "Sketch" },
       regions: { kind: "regions", label: "Profiles", optional: true, from: "sketch" },
+      paths: { kind: "pathIds", label: "Paths", optional: true, from: "sketch", when: { thin: ["true"] } },
       distance: { kind: "length", label: "Distance", optional: true, default: 10, when: { extent: ["distance"] } },
       operation: { kind: "choice", label: "Operation", options: OPERATIONS, optional: true, default: "new" },
       target: { kind: "body", label: "Target body", optional: true, when: { operation: TARGETED } },

@@ -45,9 +45,13 @@ test("an extrusion's form shows the fields its direction, extent and operation u
   await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Distance", "Operation", "Extent", "Direction", "Taper", "Thin"]);
   // Thin shows its wall's fields; unchecked, they go from the code too.
   await dialog(page).getByLabel("Thin", { exact: true }).check();
-  await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Distance", "Operation", "Extent", "Direction", "Taper", "Thin", "Wall thickness", "Wall location"]);
+  await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Paths", "Distance", "Operation", "Extent", "Direction", "Taper", "Thin", "Wall thickness", "Wall location"]);
   await chooseField(page, "Wall location", "outside");
   await expect.poll(() => modelSource(page)).toContain(`extrude({ sketch: sketch1, distance: 10, thin: true, wall: "outside" })`);
+  await expect(timelineEntry(page, "plate")).toHaveAttribute("data-status", "ok");
+  // Along the sketch's paths, open or closed, instead of its profiles.
+  await dialog(page).getByLabel("Paths polygon", { exact: true }).check();
+  await expect.poll(() => modelSource(page)).toContain(`extrude({ sketch: sketch1, distance: 10, thin: true, wall: "outside", paths: ["polygon"] })`);
   await expect(timelineEntry(page, "plate")).toHaveAttribute("data-status", "ok");
   await dialog(page).getByLabel("Thin", { exact: true }).uncheck();
   await expect.poll(() => modelSource(page)).toContain(`extrude({ sketch: sketch1, distance: 10 })`);

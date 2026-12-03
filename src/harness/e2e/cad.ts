@@ -78,7 +78,11 @@ export async function openCode(page: Page): Promise<void> {
 export async function hideSidebars(page: Page): Promise<void> {
   for (const name of ["Hide sidebar", "Hide context sidebar"]) {
     const button = page.getByRole("button", { name, exact: true });
-    if (await button.isVisible()) await button.click();
+    if (!(await button.isVisible())) continue;
+    // Patchwork may close a sidebar itself while it boots, between the check and the click: then it is hidden already.
+    await button.click({ timeout: 3_000 }).catch(async (error: unknown) => {
+      if (await button.isVisible()) throw error;
+    });
   }
 }
 

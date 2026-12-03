@@ -4,16 +4,16 @@
  * replicad doesn't expose OCCT's history. And `body`, which adopts shapes made with replicad (research/11).
  */
 import { Shape as ReplicadShape, type AnyShape } from "replicad";
-import { add, cross, describeEdge, describeFace, dot, scale, sub, type Vec } from "./geom.ts";
+import { add, cross, describeEdge, describeFace, dist, dot, scale, sub, unit, type Vec } from "./geom.ts";
 import { imageInfo } from "./image.ts";
 import { key, type Name } from "./names.ts";
-import { boolean, copyShape, listToArray, oc, progress, ShapeIndex, subShapes, type Shape } from "./oc.ts";
+import { boolean, copyShape, listToArray, oc, progress, shapeList, ShapeIndex, subShapes, type Shape } from "./oc.ts";
 import type { Ref } from "./refs.ts";
 import { copyOf, propagate, withTopology, type Hist, type History, type Topo } from "./topo.ts";
-import { Body, buildApart, decalsOf, defineFeature, emptyBody, expectBody, FeatureError, isDatum, markReusable, setDecals, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
-import type { RegionRef } from "./profile.ts";
-import { checkOperation, modification, moveFace, operate, profileFace, simplify, sweepTopo, ZERO_LENGTH, type Operation } from "./ops.ts";
-import { frameOnFace, isFrame, resolvePlane, XY } from "./datums.ts";
+import { Body, buildApart, decalsOf, defineFeature, emptyBody, expectBody, FeatureError, isDatum, pathsOf, markReusable, setDecals, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
+import { curveEdge, endOf, type RegionRef } from "./profile.ts";
+import { checkOperation, distance, modification, moveFace, operate, profileFace, simplify, sweepTopo, vertexAt, ZERO_LENGTH, type Operation } from "./ops.ts";
+import { frameOnFace, isFrame, onPlane, resolvePlane, XY } from "./datums.ts";
 import { schemas } from "./schema.ts";
 
 // ---------- profiles ----------
@@ -109,7 +109,7 @@ const facePoints = (face: Shape): Vec[] =>
  * `to` of `toBody`. `taper` tilts its sides by degrees, outwards for a positive angle.
  */
 export const extrude = markReusable(defineFeature<
-  { sketch: Sketch; regions?: RegionRef | RegionRef[]; distance?: number; operation?: Operation; target?: Body; extent?: Extent; to?: Ref; toBody?: Body; direction?: Direction; distance2?: number; taper?: number; thin?: boolean; thickness?: number; wall?: Wall },
+  { sketch: Sketch; regions?: RegionRef | RegionRef[]; paths?: string[]; distance?: number; operation?: Operation; target?: Body; extent?: Extent; to?: Ref; toBody?: Body; direction?: Direction; distance2?: number; taper?: number; thin?: boolean; thickness?: number; wall?: Wall },
   Body
 >({
   type: "extrude",
@@ -117,13 +117,16 @@ export const extrude = markReusable(defineFeature<
   inputs: ({ target, operation }) => (operation && operation !== "new" ? [target] : []),
   // A join or cut without a valid target has nothing to pass through: it gives an empty body, so that only it and its users fail.
   fallback: (_, name) => emptyBody(name),
-  build({ sketch: given, regions, distance = 10, operation = "new", target, extent = "distance", to, toBody, direction = "one", distance2, taper = 0, thin = false, thickness = 1, wall = "inside" }, ctx) {
-    const { sketch: sk, ...region } = profileFace(given, regions, ctx);
+  build({ sketch: given, regions, paths, distance = 10, operation = "new", target, extent = "distance", to, toBody, direction = "one", distance2, taper = 0, thin = false, thickness = 1, wall = "inside" }, ctx) {
     if (typeof thin !== "boolean") throw new FeatureError(`thin: expected true or false, got ${String(thin)}`);
     if (thin && (typeof thickness !== "number" || !Number.isFinite(thickness) || thickness <= 0)) throw new FeatureError(`thickness: expected a length greater than 0, got ${String(thickness)}`);
     if (thin && !WALLS.includes(wall)) throw new FeatureError(`wall: expected ${WALLS.join(", ")}, got ${String(wall)}`);
-    // A thin extrusion extrudes a wall along the profile's outline (research/26, "Thin extrude").
-    const { face, edges } = thin ? thinProfile(region.face, region.edges, thickness, wall, ctx.name) : region;
+    if (paths !== undefined && !thin) throw new FeatureError("paths: an extrusion along a sketch's paths is thin; set thin: true");
+    // A thin extrusion extrudes a wall along the profile's outline, or along paths of the sketch, open or closed (research/26, "Thin extrude").
+    const { sketch: sk, face, edges } = paths !== undefined ? pathWalls(given, paths, thickness, wall, ctx.name) : (() => {
+      const { sketch: s, ...region } = profileFace(given, regions, ctx);
+      return { sketch: s, ...(thin ? thinProfile(region.face, region.edges, thickness, wall, ctx.name) : region) };
+    })();
     checkOperation(operation, target);
     if (!EXTENTS.includes(extent)) throw new FeatureError(`extent: expected ${EXTENTS.join(", ")}, got ${String(extent)}`);
     if (!DIRECTIONS.includes(direction)) throw new FeatureError(`direction: expected ${DIRECTIONS.join(", ")}, got ${String(direction)}`);
@@ -235,6 +238,116 @@ function thinProfile(face: Shape, edges: { edge: Shape; ids: string[] }[], thick
       return { edge, ids, names: [{ t: "offset", feature: name, face: ids.map((seg): Name => ({ t: "side", feature: name, seg })) }] };
     }),
   };
+}
+
+/**
+ * Walls along paths of a sketch, `paths` by id, as Fusion's thin extrusion of sketch curves: a closed
+ * path's as a region's outline (`thinProfile`); an open path's a strip `thickness` wide, to its left
+ * ("inside", seen against the sketch's normal), its right ("outside") or both ("center"). A strip's
+ * sides along the path are named by its segments, `extrude1.side.a`, the other sides as their offsets,
+ * `extrude1.offset(extrude1.side.a)`, its ends `extrude1.side.start` and `extrude1.side.end`.
+ */
+function pathWalls(given: unknown, ids: unknown, thickness: number, wall: Wall, name: string): { sketch: Sketch; face: Shape; edges: { edge: Shape; ids: string[]; names?: Name[] }[] } {
+  if (!(given instanceof Sketch)) throw new FeatureError("sketch: expected a sketch");
+  if (given.broken) throw new FeatureError(`sketch ${given.name} is broken: ${given.broken}`);
+  const sk = given;
+  if (!Array.isArray(ids) || !ids.length) throw new FeatureError("paths: select the paths to extrude walls along");
+  const all = pathsOf(sk.profile).paths;
+  const o = oc();
+  const faces: Shape[] = [];
+  const named: { edge: Shape; ids: string[]; names?: Name[] }[] = [];
+  const side = (seg: string): Name => ({ t: "side", feature: name, seg });
+  for (const id of ids) {
+    const path = all.find((p) => p.id === id);
+    if (!path) throw new FeatureError(`paths: ${sk.name} has no path ${JSON.stringify(id)}; its paths are ${all.map((p) => p.id).join(", ")}`);
+    const segs: { edge: Shape; id: string }[] = [];
+    let at = path.start;
+    for (const s of path.segments) {
+      const e = curveEdge(sk.frame, at, s.curve);
+      if (e) segs.push({ edge: e, id: s.id });
+      at = endOf(s.curve);
+    }
+    if (!segs.length) throw new FeatureError(`paths: ${JSON.stringify(id)} has no length`);
+    const mk = new o.BRepBuilderAPI_MakeWire();
+    for (const s of segs) mk.Add(o.TopoDS.Edge(s.edge));
+    if (!mk.IsDone()) throw new FeatureError(`paths: ${JSON.stringify(id)} doesn't run end to end`);
+    const wire = mk.Wire();
+    const idOf = (e: Shape) => segs.find((s) => s.edge.IsSame(e))?.id;
+    // The segment an offset edge runs beside where its history doesn't say: the nearest by their middles.
+    const nearestId = (e: Shape) => segs.reduce((best, s) => (dist(describeEdge(s.edge).centroid, describeEdge(e).centroid) < dist(describeEdge(best.edge).centroid, describeEdge(e).centroid) ? s : best)).id;
+    if (path.closed) {
+      const face = new o.BRepBuilderAPI_MakeFace(wire, true).Face();
+      const walls = thinProfile(face, subShapes(face, "edge").map((edge) => ({ edge, ids: [idOf(edge) ?? ""] })), thickness, wall, name);
+      faces.push(walls.face);
+      named.push(...walls.edges);
+      continue;
+    }
+    // An open path's strip: offsets of it to its left and right, joined at its ends.
+    const left = cross(sk.frame.normal, unit(sub(onPlane(sk.frame, endOf(path.segments[0]!.curve)), onPlane(sk.frame, path.start))));
+    const offset = (by: number) => {
+      if (by === 0) return { wire, from: (e: Shape) => e };
+      const off = new o.BRepOffsetAPI_MakeOffset();
+      off.Init(o.GeomAbs_JoinType.GeomAbs_Intersection, true);
+      off.AddWire(o.TopoDS.Wire(wire));
+      off.Perform(by, 0);
+      if (!off.IsDone()) throw new FeatureError(`thickness: ${JSON.stringify(id)} can't be offset by the wall's thickness`);
+      const [made] = subShapes(off.Shape(), "wire");
+      if (!made) throw new FeatureError(`thickness: ${JSON.stringify(id)} can't be offset by the wall's thickness`);
+      const sources = segs.map((s) => ({ e: s.edge, made: listToArray(off.Generated(s.edge)) }));
+      return { wire: made, from: (e: Shape) => sources.find((s) => s.made.some((m) => m.IsSame(e)))?.e };
+    };
+    // Which sign of offset goes left: OCCT's depends on the path's direction.
+    const probe = offset(thickness);
+    const mid0 = describeEdge(segs[0]!.edge).centroid;
+    const leftSign = distance(vertexAt(add(mid0, scale(left, thickness))), probe.wire) < distance(vertexAt(add(mid0, scale(left, -thickness))), probe.wire) ? 1 : -1;
+    const [a, b] = wall === "inside" ? [0, thickness] : wall === "outside" ? [0, -thickness] : [thickness / 2, -thickness / 2];
+    const near = offset(a * leftSign);
+    const far = offset(b * leftSign);
+    const ends = (w: Shape) => {
+      const vs = subShapes(w, "vertex").map((v) => {
+        const p = o.BRep_Tool.Pnt(o.TopoDS.Vertex(v));
+        return [p.X(), p.Y(), p.Z()] as Vec;
+      });
+      const start = onPlane(sk.frame, path.start);
+      const sorted = [...vs].sort((x, y) => dist(x, start) - dist(y, start));
+      return [sorted[0]!, sorted.at(-1)!] as const;
+    };
+    const [n0, n1] = ends(near.wire);
+    const [f0, f1] = ends(far.wire);
+    const capStart = new o.BRepBuilderAPI_MakeEdge(new o.gp_Pnt(...n0), new o.gp_Pnt(...f0)).Edge();
+    const capEnd = new o.BRepBuilderAPI_MakeEdge(new o.gp_Pnt(...n1), new o.gp_Pnt(...f1)).Edge();
+    const strip = new o.BRepBuilderAPI_MakeWire();
+    strip.Add(shapeList([...subShapes(near.wire, "edge"), capEnd, ...subShapes(far.wire, "edge"), capStart]));
+    if (!strip.IsDone()) throw new FeatureError(`thickness: the wall along ${JSON.stringify(id)} doesn't close`);
+    const face = new o.BRepBuilderAPI_MakeFace(strip.Wire(), true).Face();
+    faces.push(face);
+    // The strip's edges by where they lie: the wire builder may make new ones of those it was given.
+    const middle = (e: Shape) => describeEdge(e).centroid;
+    const lying = (e: Shape, among: Shape[]) => among.find((x) => distance(vertexAt(middle(e)), x) < 1e-6);
+    for (const edge of subShapes(face, "edge")) {
+      const onNear = lying(edge, subShapes(near.wire, "edge"));
+      const onFar = onNear ? undefined : lying(edge, subShapes(far.wire, "edge"));
+      if (onNear) named.push({ edge, ids: [idOf(near.from(onNear) ?? onNear) ?? nearestId(onNear)] });
+      else if (onFar) {
+        const seg = idOf(far.from(onFar) ?? onFar) ?? nearestId(onFar);
+        named.push({ edge, ids: [seg], names: [{ t: "offset", feature: name, face: [side(seg)] }] });
+      } else {
+        const mid = middle(edge);
+        named.push({ edge, ids: [dist(mid, onPlane(sk.frame, path.start)) < dist(mid, onPlane(sk.frame, at)) ? "start" : "end"] });
+      }
+    }
+  }
+  const face = faces.length === 1 ? faces[0]! : (() => {
+    const c = new o.TopoDS_Compound();
+    const builder = new o.TopoDS_Builder();
+    builder.MakeCompound(c);
+    for (const f of faces) builder.Add(c, f);
+    builder.delete();
+    return c;
+  })();
+  // The compound's edges in its order, each named as its face's.
+  const byEdge = new ShapeIndex(named.map((x) => x.edge));
+  return { sketch: sk, face, edges: subShapes(face, "edge").map((edge) => named[byEdge.indexOf(edge)] ?? { edge, ids: [] }) };
 }
 
 /**

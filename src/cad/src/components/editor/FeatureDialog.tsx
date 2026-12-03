@@ -715,30 +715,33 @@ function PathField(props: FieldProps) {
  * Points of the sketch in parameter `from`, by id (`points()`): one, chosen from a list, e.g. an
  * instance pattern's origin; or some, checked, all but the origin by default.
  */
-function PointIdsField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "pointId" | "pointIds" }> }) {
+function PointIdsField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "pointId" | "pointIds" | "pathIds" }> }) {
   const node = () => propNode(props.entry.call, props.name);
   const ids = () => {
     const n = propNode(props.entry.call, props.spec.from);
     const name = n?.type === "Identifier" ? n.name : undefined;
     const entry = props.editor.timeline().entries.find((e) => e.kind === "feature" && e.name === name);
-    return entry?.kind === "feature" ? (entry.trace?.pointIds ?? []) : [];
+    return entry?.kind === "feature" ? ((props.spec.kind === "pathIds" ? entry.trace?.paths : entry.trace?.pointIds) ?? []) : [];
   };
+  /** Left out, all of them but the origin, or for paths none. */
+  const byDefault = (): string[] => (props.spec.kind === "pathIds" ? [] : listed());
   const origin = () => stringValue(propNode(props.entry.call, "origin"));
   const chosen = () => {
     const n = node();
     return n?.type === "ArrayExpression" ? n.elements.flatMap((e) => (e && e.type !== "SpreadElement" ? [stringValue(e)].filter((x): x is string => x !== undefined) : [])) : undefined;
   };
-  const listed = () => (props.spec.kind === "pointId" ? ids() : ids().filter((id) => id !== origin()));
+  const listed = () => (props.spec.kind === "pointIds" ? ids().filter((id) => id !== origin()) : ids());
   const toggle = (id: string, on: boolean) => {
-    const now = new Set(chosen() ?? listed());
+    const now = new Set(chosen() ?? byDefault());
     if (on) now.add(id);
     else now.delete(id);
     const next = listed().filter((x) => now.has(x));
-    return setParam(props.editor, props.name, next.length === listed().length ? "" : `[${next.map((x) => JSON.stringify(x)).join(", ")}]`, true);
+    const all = props.spec.kind === "pathIds" ? next.length === 0 : next.length === listed().length;
+    return setParam(props.editor, props.name, all ? "" : `[${next.map((x) => JSON.stringify(x)).join(", ")}]`, true);
   };
   return (
     <Show
-      when={props.spec.kind === "pointIds"}
+      when={props.spec.kind !== "pointId"}
       fallback={
         <select class="cad-editor__input" aria-label={props.spec.label} disabled={props.disabled} value={stringValue(node()) ?? ""} onChange={(e) => e.currentTarget.value && setParam(props.editor, props.name, JSON.stringify(e.currentTarget.value), false)}>
           <Show when={!ids().includes(stringValue(node()) ?? "")}>
@@ -752,7 +755,7 @@ function PointIdsField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "p
         <For each={listed()} fallback={<span class="cad-editor__muted">no points</span>}>
           {(id) => (
             <label>
-              <input type="checkbox" aria-label={`${props.spec.label} ${id}`} disabled={props.disabled} checked={(chosen() ?? listed()).includes(id)} onChange={(e) => toggle(id, e.currentTarget.checked)} />
+              <input type="checkbox" aria-label={`${props.spec.label} ${id}`} disabled={props.disabled} checked={(chosen() ?? byDefault()).includes(id)} onChange={(e) => toggle(id, e.currentTarget.checked)} />
               {id}
             </label>
           )}
@@ -1142,6 +1145,7 @@ function Field(props: FieldProps): JSX.Element {
       return <PathField {...props} />;
     case "pointId":
     case "pointIds":
+    case "pathIds":
       return <PointIdsField {...props} spec={spec} />;
     case "edges":
     case "faces":
