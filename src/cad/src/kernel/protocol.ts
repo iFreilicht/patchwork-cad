@@ -34,6 +34,8 @@ export interface MeshedShape {
   edgeIndex: number[] | undefined;
   /** The body's faces and edges by the feature that created or split them (research/12). */
   features: Owned | undefined;
+  /** The features that made each of the body's faces, by face index, not those that split it: what a pick of features takes (research/26, "Patterns of features"). */
+  creators?: string[][] | undefined;
   /**
    * The body's identity in its worker: the same key, the same body, so the same geometry. Bodies don't
    * change (research/25), so a running build that is done with a returned body tells the view whether
@@ -42,6 +44,8 @@ export interface MeshedShape {
   key: string | undefined;
   /** The images on its faces (research/21, "Decal"). */
   decals?: ShownDecal[] | undefined;
+  /** Its cosmetic threads, each a helix on its face as a polyline in world coordinates (research/26, "Threads"). */
+  threads?: { name: string; points: [number, number, number][] }[] | undefined;
   /** The joints that placed it, from the one nearest the ground to its own (research/27), which a drag moves it by. */
   joints?: ShownJoint[] | undefined;
 }
@@ -123,6 +127,12 @@ export interface FeatureTrace {
   size?: [number, number] | undefined;
   /** A sketch's regions, which an extrusion picks (research/21, "Sketch from a drawing"). */
   regions?: SketchRegion[] | undefined;
+  /** The ids of a sketch's straight segments, which a revolution turns about (`sketch1.line("left")`). */
+  lines?: string[] | undefined;
+  /** The ids of a sketch's paths, which a sweep goes along (`sketch2.path("route")`), open ones first. */
+  paths?: string[] | undefined;
+  /** The ids of a sketch's points (`points()`), which an instance pattern places its instances at. */
+  pointIds?: string[] | undefined;
   /** The feature's body or sketch is used by no later feature and not returned by main, so it doesn't show. */
   unused: boolean;
   /** Milliseconds the feature took, and the part spent naming faces and edges. */

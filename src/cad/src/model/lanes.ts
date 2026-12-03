@@ -4,6 +4,7 @@
  * timeline draws each lineage as a lane beneath its entries ("The timeline with lanes"), the
  * browser lists them, and visibility is kept per lineage.
  */
+import { makesDatum, sweepsProfile } from "@patchwork-cad/features/schema";
 import type { Graph, Use } from "./deps.ts";
 import type { Timeline } from "./timeline.ts";
 import { JOINT_KINDS } from "@patchwork-cad/features/motion";
@@ -84,7 +85,8 @@ function versionsOf(tl: Timeline, g: Graph): Version[] {
   const used = new Map<string, "body" | "sketch">();
   for (const u of g.uses) if (u.role !== "hard" || u.key === "sketch") used.set(u.name, u.key === "sketch" ? "sketch" : (used.get(u.name) ?? "body"));
   return tl.entries.flatMap((entry, index): Version[] => {
-    if (entry.kind === "feature") return entry.names.map((name) => ({ name, entry: index, kind: entry.type === "sketch" ? "sketch" : "body" }));
+    // A construction plane or axis is neither a body nor a sketch: it has no lane (research/26, "Construction geometry").
+    if (entry.kind === "feature") return makesDatum(entry.type) ? [] : entry.names.map((name) => ({ name, entry: index, kind: entry.type === "sketch" ? "sketch" : "body" }));
     return (g.declares[index] ?? []).flatMap((name) => {
       const kind = used.get(name);
       return kind ? [{ name, entry: index, kind }] : [];
@@ -102,9 +104,9 @@ function flowsOf(tl: Timeline, g: Graph, versions: Map<string, Version>): Flow[]
     if (owner?.kind !== "feature") return undefined;
     if (u.role === "consume") return "continue";
     if (u.role === "tool") return "merge";
-    if (u.role === "read" && owner.type === "move") return "copy";
+    if (u.role === "read" && u.key === "body" && owner.type === "copy") return "copy";
     // A sketch becomes the body a new extrusion makes; one that joins or cuts merges it into its target.
-    if (u.role === "hard" && u.key === "sketch" && owner.type === "extrude") return consumes.has(u.owner) ? "merge" : "continue";
+    if (u.role === "hard" && u.key === "sketch" && sweepsProfile(owner.type)) return consumes.has(u.owner) ? "merge" : "continue";
     return undefined;
   };
   return g.uses.flatMap((u) => {

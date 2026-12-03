@@ -189,3 +189,26 @@ test("concurrent edits and moves merge as deletes and inserts of text", () => {
   expect(merged).toBe(moved.content.replace("radius: 1.5", "radius: 2"));
   run(merged);
 });
+
+// A circular pattern whose axis is an edge of the body it works on reads that body (axisBody):
+// moved before later features of the body, both become the version there, not the pattern itself.
+test("a feature that also reads its body moves with both on the version at its new place", () => {
+  const source = `import { sketch, plane, rect, circle, extrude, chamfer, circularPattern, edge } from "@patchwork-cad/features";
+
+export const defaultParams = {};
+
+export default function main() {
+  const plate = extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [-20, -20], to: [20, 20] }) }), distance: 5 });
+  const s2 = sketch({ plane: plane("XY"), profile: circle({ center: [12, 0], radius: 2 }) });
+  const bore = extrude({ sketch: s2, operation: "cut", target: plate, extent: "through" });
+  const chamfer1 = chamfer({ body: bore, edges: [edge(plate.end, plate.side.front)], distance: 1 });
+  const circularPattern1 = circularPattern({ body: chamfer1, features: [bore], axis: edge(plate.side.front, plate.side.right), axisBody: chamfer1, count: 2, angle: 90 });
+  return { plate: circularPattern1 };
+}
+`;
+  expect(volume(run(source))).toBeGreaterThan(0);
+  const moved = move(source, "circularPattern1", indexOf(source, "chamfer1"));
+  expect(moved).toContain("const circularPattern1 = circularPattern({ body: bore, features: [bore], axis: edge(plate.side.front, plate.side.right), axisBody: bore, count: 2, angle: 90 });");
+  expect(moved).toContain("const chamfer1 = chamfer({ body: circularPattern1,");
+  expect(volume(run(moved))).toBeGreaterThan(0);
+});

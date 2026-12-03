@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Slider joint</title>
+  <path d="M7.23 30.12L46 52.5L46 58.72L7.23 36.34Z" fill="#b8c3cf"/>
+  <path d="M56.77 46.29L46 52.5L46 58.72L56.77 52.5Z" fill="#8e9faf"/>
+  <path d="M18 23.9L56.77 46.29L46 52.5L7.23 30.12Z" fill="#e2e8ef"/>
+  <path d="M18 23.9L56.77 46.29L56.77 52.5L46 58.72L7.23 36.34L7.23 30.12Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M7.23 30.12L46 52.5L56.77 46.29" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M46 52.5L46 58.72" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M16.92 28.25L29.85 35.71L29.85 46.91L16.92 39.44Z" fill="#328bd3"/>
+  <path d="M47.08 25.76L29.85 35.71L29.85 46.91L47.08 36.96Z" fill="#236ead"/>
+  <path d="M34.15 18.3L47.08 25.76L29.85 35.71L16.92 28.25Z" fill="#b9ddf8"/>
+  <path d="M34.15 18.3L47.08 25.76L47.08 36.96L29.85 46.91L16.92 39.44L16.92 28.25Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M16.92 28.25L29.85 35.71L47.08 25.76" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M29.85 35.71L29.85 46.91" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M19.75 7.5L44.25 21.64" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M50.31 25.14L41.26 24.82L45.51 17.46Z" fill="#236ead"/>
+  <path d="M13.69 4L22.74 4.32L18.49 11.68Z" fill="#236ead"/>
+</svg>

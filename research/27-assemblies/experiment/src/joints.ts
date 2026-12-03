@@ -14,8 +14,7 @@ import { drawCircle, drawRectangle, drawRoundedRectangle, getOC, measureVolume, 
 import { grown, sweepCopies, sweepExact, volume, type Motion } from "./sweep.ts";
 import { body, type Body } from "@patchwork-cad/features";
 import { beginBuild, currentTrace, FeatureCache, FeatureError } from "@patchwork-cad/features/runtime";
-import { Body as BodyClass, defineFeature, markReusable } from "../../../../src/features/src/feature.ts";
-import { emptyBody } from "../../../../src/features/src/features.ts";
+import { Body as BodyClass, defineFeature, emptyBody, markReusable } from "../../../../src/features/src/feature.ts";
 import { describe } from "../../../../src/features/src/geom.ts";
 import { progress, shapeList, subShapes, type Shape } from "../../../../src/features/src/oc.ts";
 import { Ref } from "../../../../src/features/src/refs.ts";

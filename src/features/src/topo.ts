@@ -92,6 +92,12 @@ export function propagate(h: History, inputs: Topo[], generators: { from: Shape;
   return withTopology(result, faces, faceHist, edges, edgeHist);
 }
 
+/** A topology with every name mapped by `f` (`mapName`), e.g. an instance's names put through its pattern. */
+export function renameTopo(t: Topo, f: (n: Name) => Name): Topo {
+  const rename = (h: Hist): Hist => new Map([...h.values()].map(f).map((n) => [key(n), n]));
+  return { ...t, faceHist: t.faceHist.map(rename), edgeHist: t.edgeHist.map(rename) };
+}
+
 /** Completes a topology: adjacency, and names for edges without history (by their adjacent faces). */
 /** The topology of a copy that copy `by` makes of `t`: its entities named by `by` and their names (`copied`). */
 export function copyOf(t: Topo, by: string): Topo {

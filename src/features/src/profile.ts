@@ -139,7 +139,7 @@ const dir = (v: Vec) => new (oc().gp_Dir)(v[0], v[1], v[2]);
 const CONFUSION = 1e-7;
 
 /** The curve as an edge on the frame, none if it has no length. */
-function curveEdge(fr: Frame, from: Point, c: Curve): Shape | undefined {
+export function curveEdge(fr: Frame, from: Point, c: Curve): Shape | undefined {
   const o = oc();
   if (c.kind === "line") {
     if (len2(sub2(c.to, from)) < CONFUSION) return undefined;

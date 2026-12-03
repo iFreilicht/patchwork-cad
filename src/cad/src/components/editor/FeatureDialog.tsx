@@ -1,15 +1,16 @@
 import { createEffect, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
-import { schemas, type ParamSpec } from "@patchwork-cad/features/schema";
+import { hasTarget, makesDatum, schemas, sweepsProfile, whenDefault, type ParamSpec } from "@patchwork-cad/features/schema";
 import { parseExpressionAt, type Expression } from "acorn";
 import type { RefDiagnostic } from "@patchwork-cad/features/runtime";
-import { propertyKey, type FeatureCall } from "../../model/analyze.ts";
+import { propertyKey, type Analysis, type FeatureCall } from "../../model/analyze.ts";
+import { paramRole } from "../../model/deps.ts";
 import { at, calleeName, keys, span, stringValue, type Step } from "../../model/nodes.ts";
-import { addToReturn, elements, ensureImports, removeElement, removeProp, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions } from "../../model/splice.ts";
+import { addToReturn, elements, ensureImports, removeElement, removeProp, removeProps, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions, type Edit } from "../../model/splice.ts";
 import { sketchVariable } from "./regions.ts";
 import { operationEdits } from "./operation.ts";
 import type { FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
 import type { ValueTarget } from "./inserts.ts";
-import { isJoint, JOINTS, schemaOf, type Editor } from "./state.ts";
+import { derivedBody, isJoint, JOINTS, schemaOf, type Editor } from "./state.ts";
 import { JOINT_MOTIONS, JOINT_VALUES } from "@patchwork-cad/features/motion";
 
 /** Whether `text` is one expression that can replace a parameter's value, e.g. not `1,` or `1 // x`, which would break the code around it. */
@@ -345,7 +346,17 @@ function BooleanField(props: FieldProps) {
   const checked = () => node()?.type === "Literal" && (node() as { value?: unknown }).value === true;
   return (
     <Show when={!node() || (node()!.type === "Literal" && typeof (node() as { value?: unknown }).value === "boolean")} fallback={<ExpressionInput label={props.spec.label} value={textOf(props.source, node())} disabled={props.disabled} allowEmpty onCommit={(t) => setParam(props.editor, props.name, t, true)} />}>
-      <input type="checkbox" aria-label={props.spec.label} checked={checked()} disabled={props.disabled} onChange={(e) => setParam(props.editor, props.name, e.currentTarget.checked ? "true" : "", true)} />
+      <input
+        type="checkbox"
+        aria-label={props.spec.label}
+        checked={checked()}
+        disabled={props.disabled}
+        onChange={(e) => {
+          const on = e.currentTarget.checked;
+          // Unchecked, the fields it showed go too.
+          props.editor.editOpen((call, analysis) => (on ? [...setProp(call, props.name, "true"), ...hiddenEdits(call, analysis, props.entry.name, props.name, "true")] : hiddenEdits(call, analysis, props.entry.name, props.name, "false", [props.name])));
+        }}
+      />
     </Show>
   );
 }
@@ -433,14 +444,14 @@ function ModelField(props: FieldProps) {
 }
 
 /**
- * An extrusion that starts to join or cut needs a target: the body its sketch lies on, as in Fusion,
- * or else the one the user picks next.
+ * An extrusion or revolution that starts to join, cut or intersect needs a target: the body its
+ * sketch lies on, as in Fusion, or else the one the user picks next.
  */
 function targetForOperation(editor: Editor, entry: FeatureEntry, operation: string): boolean {
   let pickNext = false;
   const done = editor.editOpen((call, analysis) => {
-    const edits = setProp(call, "operation", JSON.stringify(operation));
-    if (entry.type !== "extrude" || operation === "new" || call.props?.some((p) => p.key === "target")) return edits;
+    const edits = [...setProp(call, "operation", JSON.stringify(operation)), ...hiddenEdits(call, analysis, entry.name, "operation", operation)];
+    if (!sweepsProfile(entry.type) || operation === "new" || call.props?.some((p) => p.key === "target")) return edits;
     const sketch = call.props?.find((p) => p.key === "sketch")?.node;
     const onFace = sketch?.type === "Identifier" ? analysis.calls.find((c) => c.variable === sketch.name)?.props?.find((p) => p.key === "body")?.node : undefined;
     if (onFace?.type !== "Identifier") {
@@ -456,7 +467,10 @@ function targetForOperation(editor: Editor, entry: FeatureEntry, operation: stri
 function ChoiceField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "choice" }> }) {
   const node = () => propNode(props.entry.call, props.name);
   const value = () => stringValue(node()) ?? (node() ? "" : (props.spec.default ?? ""));
-  const choose = (option: string) => (props.name === "operation" && props.entry.type === "extrude" ? targetForOperation(props.editor, props.entry, option) : setParam(props.editor, props.name, JSON.stringify(option), false));
+  const choose = (option: string) =>
+    props.name === "operation" && sweepsProfile(props.entry.type) && hasTarget(props.entry.type)
+      ? targetForOperation(props.editor, props.entry, option)
+      : props.editor.editOpen((call, analysis) => [...setProp(call, props.name, JSON.stringify(option)), ...hiddenEdits(call, analysis, props.entry.name, props.name, option)]);
   return (
     <select class="cad-editor__input" aria-label={props.spec.label} disabled={props.disabled} value={value()} onChange={(e) => choose(e.currentTarget.value)}>
       <For each={props.spec.options}>{(o) => <option value={o}>{o}</option>}</For>
@@ -492,27 +506,27 @@ function VersionField(props: FieldProps & { of: "body" | "sketch" }) {
   );
 }
 
-/** A list of bodies, e.g. a combine's tools: a chip each, added and removed by picking. */
-function VersionListField(props: FieldProps) {
+/** A list of bodies or sketches, e.g. a combine's tools or a loft's sections: a chip each, added and removed by picking. */
+function VersionListField(props: FieldProps & { of: "body" | "sketch" | "feature" }) {
   const items = () => elements(props.entry.call, props.name).map((s) => props.source.slice(s.start, s.end));
   return (
     <div class="cad-editor__refs">
       <For each={items()} fallback={<span class="cad-editor__muted">nothing selected</span>}>
         {(code, i) => (
-          <span class="cad-editor__version" data-kind="body" title={code}>
+          <span class="cad-editor__version" data-kind={props.of} title={code}>
             <code>{code}</code>
             <button
               class="cad-editor__link"
               aria-label={`remove ${code}`}
               disabled={props.disabled}
-              onClick={() => props.editor.editOpen((call, analysis) => [...removeElement(call, props.name, i()), ...retool(analysis, call, undefined, code)])}
+              onClick={() => props.editor.editOpen((call, analysis) => [...removeElement(call, props.name, i()), ...(props.of === "feature" ? [] : retool(analysis, call, undefined, code))])}
             >
               ×
             </button>
           </span>
         )}
       </For>
-      <PickButton editor={props.editor} param={props.name} kind="body" multi disabled={props.disabled} label="Select bodies" />
+      <PickButton editor={props.editor} param={props.name} kind={props.of} multi disabled={props.disabled} label={props.of === "body" ? "Select bodies" : props.of === "feature" ? "Select features" : "Select sketches"} />
     </div>
   );
 }
@@ -541,7 +555,7 @@ function ReferenceChip(props: { code: string; diagnostic: RefDiagnostic | undefi
   );
 }
 
-export function PickButton(props: { editor: Editor; param: string; kind: "face" | "edge" | "body" | "sketch" | "version" | "region" | "connector" | "document"; multi: boolean; disabled: boolean; label?: string }) {
+export function PickButton(props: { editor: Editor; param: string; kind: "face" | "edge" | "body" | "sketch" | "version" | "region" | "connector" | "feature" | "document"; multi: boolean; disabled: boolean; label?: string }) {
   const active = () => props.editor.pickTarget()?.param === props.param;
   return (
     <button
@@ -617,17 +631,25 @@ function PlaneField(props: FieldProps) {
     const n = origin();
     return n?.type === "CallExpression" ? textOf(props.source, n.arguments[1]) : "";
   };
+  /** The construction planes before the feature, and the one it lies on, if it is one of them. */
+  const constructed = () => datumsBefore(props.editor, props.entry, "plane");
+  const construction = () => {
+    const n = node();
+    return n?.type === "Identifier" && constructed().includes(n.name) ? n.name : undefined;
+  };
   const diagnostic = () => props.entry.trace?.refs.find((d) => d.param === props.name);
-  const setPlane = (plane: string, off: string): boolean =>
-    props.editor.editOpen((call, analysis) => [
-      ...setProp(call, props.name, `plane(${JSON.stringify(plane)}${off && off !== "0" ? `, ${off}` : ""})`),
-      ...removeProp(call, "body"),
-      ...ensureImports(analysis, ["plane"]),
-    ]);
+  /** Sets the plane's code; an origin or a construction plane lies on no body, so the face's body goes. */
+  const setCode = (code: string): boolean =>
+    props.editor.editOpen((call, analysis) => {
+      const body = derivedBody(call.type, props.name);
+      return [...setProp(call, props.name, code), ...(body ? removeProp(call, body) : []), ...ensureImports(analysis, usedFunctions(code))];
+    });
+  const setPlane = (plane: string, off: string): boolean => setCode(`plane(${JSON.stringify(plane)}${off && off !== "0" ? `, ${off}` : ""})`);
+  const choose = (value: string) => (PLANES.includes(value) ? setPlane(value, offset()) : setCode(value));
   return (
     <div class="cad-editor__refs">
       <Show
-        when={origin()}
+        when={origin() || construction()}
         fallback={
           <Show when={node()}>
             <ReferenceChip
@@ -639,12 +661,14 @@ function PlaneField(props: FieldProps) {
           </Show>
         }
       >
-        <select class="cad-editor__input" aria-label="Origin plane" disabled={props.disabled} value={name() ?? ""} onChange={(e) => setPlane(e.currentTarget.value, offset())}>
-          <For each={PLANES}>{(p) => <option value={p}>{p}</option>}</For>
+        <select class="cad-editor__input" aria-label="Origin plane" disabled={props.disabled} value={construction() ?? name() ?? ""} onChange={(e) => choose(e.currentTarget.value)}>
+          <For each={[...PLANES, ...constructed()]}>{(p) => <option value={p}>{p}</option>}</For>
         </select>
-        <ExpressionInput label="Offset" value={offset()} placeholder="0" disabled={props.disabled} allowEmpty onCommit={(t) => setPlane(name() ?? "XY", t)} />
+        <Show when={origin()}>
+          <ExpressionInput label="Offset" value={offset()} placeholder="0" disabled={props.disabled} allowEmpty onCommit={(t) => setPlane(name() ?? "XY", t)} />
+        </Show>
       </Show>
-      <Show when={!origin()}>
+      <Show when={!origin() && !construction()}>
         <button class="cad-editor__button" disabled={props.disabled} onClick={() => setPlane("XY", "")}>
           Origin plane
         </button>
@@ -654,11 +678,196 @@ function PlaneField(props: FieldProps) {
   );
 }
 
+/**
+ * A path to sweep along: a path of a sketch before the feature, chosen from a list, open paths
+ * first, or edges picked in the view, whose body is set with them.
+ */
+function PathField(props: FieldProps) {
+  const node = () => propNode(props.entry.call, props.name);
+  const value = () => textOf(props.source, node());
+  const options = () => {
+    const entries = props.editor.timeline().entries;
+    const index = entries.findIndex((e) => e.kind === "feature" && e.name === props.entry.name);
+    return entries.slice(0, index < 0 ? entries.length : index).flatMap((e) => (e.kind === "feature" && e.type === "sketch" ? (e.trace?.paths ?? []).map((id) => `${e.name}.path(${JSON.stringify(id)})`) : []));
+  };
+  const listed = () => options().includes(value());
+  const edges = () => (node()?.type === "ArrayExpression" ? elements(props.entry.call, props.name).map((s) => props.source.slice(s.start, s.end)) : []);
+  const diagnostic = (index: number) => props.entry.trace?.refs.find((d) => d.param === props.name && d.index === index);
+  const choose = (code: string) => {
+    if (props.editor.pickTarget()?.param === props.name) props.editor.setPickTarget(undefined);
+    return props.editor.editOpen((call) => {
+      const body = derivedBody(call.type, props.name);
+      return [...setProp(call, props.name, code), ...(body ? removeProp(call, body) : [])];
+    });
+  };
+  return (
+    <div class="cad-editor__refs">
+      <select class="cad-editor__input" aria-label={props.spec.label} disabled={props.disabled} value={listed() ? value() : ""} onChange={(e) => e.currentTarget.value && choose(e.currentTarget.value)}>
+        <option value="">{node() && !listed() ? "edges" : "—"}</option>
+        <For each={options()}>{(o) => <option value={o}>{o}</option>}</For>
+      </select>
+      <For each={edges()}>
+        {(code, i) => (
+          <ReferenceChip
+            code={code}
+            diagnostic={diagnostic(i())}
+            disabled={props.disabled}
+            onRemove={() => props.editor.editOpen((call) => removeElement(call, props.name, i()))}
+            onSuggestion={(s) => props.editor.editOpen((call, analysis) => [...replaceElement(call, props.name, i(), s), ...ensureImports(analysis, usedFunctions(s))])}
+          />
+        )}
+      </For>
+      {/* Edges, only where the path may be edges: then it has their body. */}
+      <Show when={derivedBody(props.entry.type, props.name)}>
+        <PickButton editor={props.editor} param={props.name} kind="edge" multi disabled={props.disabled} label="Select edges" />
+      </Show>
+    </div>
+  );
+}
+
+/**
+ * Points of the sketch in parameter `from`, by id (`points()`): one, chosen from a list, e.g. an
+ * instance pattern's origin; or some, checked, all but the origin by default.
+ */
+function PointIdsField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "pointId" | "pointIds" | "pathIds" }> }) {
+  const node = () => propNode(props.entry.call, props.name);
+  const ids = () => {
+    const n = propNode(props.entry.call, props.spec.from);
+    const name = n?.type === "Identifier" ? n.name : undefined;
+    const entry = props.editor.timeline().entries.find((e) => e.kind === "feature" && e.name === name);
+    return entry?.kind === "feature" ? ((props.spec.kind === "pathIds" ? entry.trace?.paths : entry.trace?.pointIds) ?? []) : [];
+  };
+  /** Left out, all of them but the origin, or for paths none. */
+  const byDefault = (): string[] => (props.spec.kind === "pathIds" ? [] : listed());
+  const origin = () => stringValue(propNode(props.entry.call, "origin"));
+  const chosen = () => {
+    const n = node();
+    return n?.type === "ArrayExpression" ? n.elements.flatMap((e) => (e && e.type !== "SpreadElement" ? [stringValue(e)].filter((x): x is string => x !== undefined) : [])) : undefined;
+  };
+  const listed = () => (props.spec.kind === "pointIds" ? ids().filter((id) => id !== origin()) : ids());
+  const toggle = (id: string, on: boolean) => {
+    const now = new Set(chosen() ?? byDefault());
+    if (on) now.add(id);
+    else now.delete(id);
+    const next = listed().filter((x) => now.has(x));
+    const all = props.spec.kind === "pathIds" ? next.length === 0 : next.length === listed().length;
+    return setParam(props.editor, props.name, all ? "" : `[${next.map((x) => JSON.stringify(x)).join(", ")}]`, true);
+  };
+  return (
+    <Show
+      when={props.spec.kind !== "pointId"}
+      fallback={
+        <select class="cad-editor__input" aria-label={props.spec.label} disabled={props.disabled} value={stringValue(node()) ?? ""} onChange={(e) => e.currentTarget.value && setParam(props.editor, props.name, JSON.stringify(e.currentTarget.value), false)}>
+          <Show when={!ids().includes(stringValue(node()) ?? "")}>
+            <option value="">{textOf(props.source, node()) || "—"}</option>
+          </Show>
+          <For each={ids()}>{(id) => <option value={id}>{id}</option>}</For>
+        </select>
+      }
+    >
+      <div class="cad-editor__checks">
+        <For each={listed()} fallback={<span class="cad-editor__muted">no points</span>}>
+          {(id) => (
+            <label>
+              <input type="checkbox" aria-label={`${props.spec.label} ${id}`} disabled={props.disabled} checked={(chosen() ?? byDefault()).includes(id)} onChange={(e) => toggle(id, e.currentTarget.checked)} />
+              {id}
+            </label>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+/** The variables of the construction planes or axes made before the open feature (research/26, "Construction geometry"). */
+function datumsBefore(editor: Editor, entry: FeatureEntry, kind: "plane" | "axis"): string[] {
+  const entries = editor.timeline().entries;
+  const index = entries.findIndex((e) => e.kind === "feature" && e.name === entry.name);
+  return entries.slice(0, index < 0 ? entries.length : index).flatMap((e) => (e.kind === "feature" && makesDatum(e.type) === kind ? [e.name] : []));
+}
+
+/** A point in space, `[x, y, z]`, each an expression; any other expression as it is. */
+function VectorField(props: FieldProps) {
+  const node = () => propNode(props.entry.call, props.name);
+  const part = (i: number) => {
+    const n = node();
+    return n?.type === "ArrayExpression" ? textOf(props.source, n.elements[i] as Expression | undefined) : "";
+  };
+  const set = (i: number, t: string) => {
+    const xyz = [part(0) || "0", part(1) || "0", part(2) || "0"];
+    xyz[i] = t || "0";
+    return setParam(props.editor, props.name, `[${xyz.join(", ")}]`, false);
+  };
+  return (
+    <Show when={!node() || node()!.type === "ArrayExpression"} fallback={<ExpressionInput label={props.spec.label} value={textOf(props.source, node())} disabled={props.disabled} onCommit={(t) => setParam(props.editor, props.name, t, false)} />}>
+      <div class="cad-editor__grid">
+        <For each={["x", "y", "z"] as const}>
+          {(axis, i) => (
+            <label class="cad-editor__subfield">
+              <span>{axis}</span>
+              <ExpressionInput label={`${props.spec.label} ${axis}`} value={part(i())} placeholder="0" allowEmpty disabled={props.disabled} onCommit={(t) => set(i(), t)} />
+            </label>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+const AXES = ["X", "Y", "Z"];
+
+/**
+ * An axis (research/26, "Implementation"): an origin axis, a construction axis or a straight line of
+ * the feature's own sketch, chosen from a list, or an edge or cylindrical face, picked in the view,
+ * whose body is set with it. Any other expression is shown as it is, with its status from the last build.
+ */
+function AxisField(props: FieldProps) {
+  const node = () => propNode(props.entry.call, props.name);
+  const value = () => textOf(props.source, node());
+  const sketch = () => sketchVariable(props.entry.call);
+  const lines = () => {
+    const name = sketch();
+    const entry = props.editor.timeline().entries.find((e) => e.kind === "feature" && e.name === name);
+    return entry?.kind === "feature" ? (entry.trace?.lines ?? []) : [];
+  };
+  /** The options as code: the origin axes, the construction axes before the feature, then the sketch's lines. */
+  const options = () => [
+    ...AXES.map((a) => ({ code: `axis(${JSON.stringify(a)})`, label: `${a} axis` })),
+    ...datumsBefore(props.editor, props.entry, "axis").map((name) => ({ code: name, label: name })),
+    ...lines().map((id) => ({ code: `${sketch()}.line(${JSON.stringify(id)})`, label: `${sketch()} ${id}` })),
+  ];
+  const listed = () => options().some((o) => o.code === value());
+  const diagnostic = () => props.entry.trace?.refs.find((d) => d.param === props.name);
+  const choose = (code: string) => {
+    // A chosen axis ends picking one.
+    if (props.editor.pickTarget()?.param === props.name) props.editor.setPickTarget(undefined);
+    return props.editor.editOpen((call, analysis) => {
+      const body = derivedBody(call.type, props.name);
+      return [...setProp(call, props.name, code), ...(body ? removeProp(call, body) : []), ...ensureImports(analysis, usedFunctions(code))];
+    });
+  };
+  return (
+    <div class="cad-editor__refs">
+      <select class="cad-editor__input" aria-label={props.spec.label} disabled={props.disabled} value={listed() ? value() : ""} onChange={(e) => e.currentTarget.value && choose(e.currentTarget.value)}>
+        <Show when={!listed()}>
+          <option value="">{node() ? "edge or face" : "—"}</option>
+        </Show>
+        <For each={options()}>{(o) => <option value={o.code}>{o.label}</option>}</For>
+      </select>
+      <Show when={node() && !listed()}>
+        <ReferenceChip code={value()} diagnostic={diagnostic()} disabled={props.disabled} onSuggestion={(s) => props.editor.editOpen((call, analysis) => [...setProp(call, props.name, s), ...ensureImports(analysis, usedFunctions(s))])} />
+      </Show>
+      <PickButton editor={props.editor} param={props.name} kind="connector" multi={false} disabled={props.disabled} label="Select edge or face" />
+    </div>
+  );
+}
+
 const PROFILES: Record<string, string> = {
   rect: "rect({ from: [0, 0], to: [20, 10] })",
   circle: "circle({ center: [0, 0], radius: 5 })",
   polygon: "polygon({ a: [0, 0], b: [20, 0], c: [0, 10] })",
   text: 'text("Text", { size: 10 })',
+  points: "points({ o: [0, 0], a: [20, 0] })",
 };
 
 /** The sketch's profile: rectangle, circle or polygon, each value an expression. */
@@ -709,12 +918,12 @@ function ProfileField(props: FieldProps) {
         </code>
         <SvgFields {...props} size={props.entry.trace?.size} />
       </Show>
-      <Show when={kind() === "polygon"}>
+      <Show when={kind() === "polygon" || kind() === "points"}>
         <div class="cad-editor__grid cad-editor__grid--segments">
           <For each={segments()}>
             {(id) => (
               <>
-                <code title="segment id: the name its side face gets">{id}</code>
+                <code title={kind() === "points" ? "point id: what an instance pattern places by" : "segment id: the name its side face gets"}>{id}</code>
                 {field(`${id} x`, [id, 0])}
                 {field(`${id} y`, [id, 1])}
               </>
@@ -943,12 +1152,26 @@ function Field(props: FieldProps): JSX.Element {
     case "sketch":
       return <VersionField {...props} of="sketch" />;
     case "bodies":
-      return <VersionListField {...props} />;
+      return <VersionListField {...props} of="body" />;
+    case "sketches":
+      return <VersionListField {...props} of="sketch" />;
+    case "features":
+      return <VersionListField {...props} of="feature" />;
+    case "path":
+      return <PathField {...props} />;
+    case "pointId":
+    case "pointIds":
+    case "pathIds":
+      return <PointIdsField {...props} spec={spec} />;
     case "edges":
     case "faces":
       return <ReferenceListField {...props} spec={spec} />;
     case "plane":
       return <PlaneField {...props} />;
+    case "axis":
+      return <AxisField {...props} />;
+    case "vector":
+      return <VectorField {...props} />;
     case "point":
       return <PointField {...props} />;
     case "file":
@@ -980,6 +1203,47 @@ function Field(props: FieldProps): JSX.Element {
  */
 const PARAMS = Object.fromEntries(Object.entries(schemas).map(([type, schema]) => [type, (Object.entries(schema.params) as [string, ParamSpec][]).filter(([, spec]) => spec.kind !== "body" || !spec.from)]));
 
+/**
+ * Whether the open feature's form shows a parameter (`ParamSpec.when`): while the choices it depends
+ * on have the values it needs, as the code has them or by default. A choice the code gives as any
+ * other expression could be anything, so it shows.
+ */
+function shown(entry: FeatureEntry, spec: ParamSpec): boolean {
+  return shownIn(entry.call, spec);
+}
+
+/** Whether a parameter of `call` shows (`shown`), with choice `chosen.param` set to `chosen.value` if given. */
+function shownIn(call: FeatureCall, spec: ParamSpec, chosen?: { param: string; value: string }): boolean {
+  const params = schemaOf(call.type).params as Record<string, ParamSpec>;
+  return Object.entries(spec.when ?? {}).every(([param, values]) => {
+    if (chosen?.param === param) return values.includes(chosen.value);
+    const node = propNode(call, param);
+    // A choice's string or a flag's `true` or `false`, as written.
+    const written = node?.type === "Literal" && typeof (node as { value?: unknown }).value === "boolean" ? String((node as { value?: unknown }).value) : stringValue(node);
+    if (node && written === undefined) return true;
+    const value = written ?? whenDefault(params[param]);
+    return value !== undefined && values.includes(value);
+  });
+}
+
+/**
+ * The edits that take the arguments a choice hides out of the call once it is `value`, e.g. a second
+ * distance once an extrusion goes to one side, so that the code holds only what applies, and the
+ * bodies their faces lie on; a target it consumed comes back into the result.
+ */
+function hiddenEdits(call: FeatureCall, analysis: Analysis, name: string, param: string, value: string, alsoRemove: readonly string[] = []): Edit[] {
+  const params = schemaOf(call.type).params as Record<string, ParamSpec>;
+  const has = (key: string) => call.props?.some((p) => p.key === key) ?? false;
+  const hidden = Object.entries(params).flatMap(([key, spec]) => (spec.when && has(key) && shownIn(call, spec) && !shownIn(call, spec, { param, value }) ? [key] : []));
+  const bodies = Object.entries(params).flatMap(([key, spec]) => (spec.kind === "body" && spec.from && hidden.includes(spec.from) && has(key) ? [key] : []));
+  const keys = [...hidden, ...bodies];
+  const back = keys.flatMap((key) => {
+    const node = propNode(call, key);
+    return paramRole(call.type, key) === "consume" && node?.type === "Identifier" ? retarget(analysis, call, name, node.name, undefined) : [];
+  });
+  return [...removeProps(call, [...keys, ...alsoRemove]), ...back];
+}
+
 /** A body the open feature names, shown, not edited; hovering it hovers its lineage, as its row in the browser does. */
 function BodyName(props: { editor: Editor; entry: FeatureEntry; param: string; title: (name: string) => string; prefix?: string }) {
   const value = () => textOf(props.editor.source(), propNode(props.entry.call, props.param));
@@ -1003,7 +1267,8 @@ function BodyName(props: { editor: Editor; entry: FeatureEntry; param: string; t
  * mounts it on, "mounts lid on base" (research/27).
  */
 function OnBody(props: { editor: Editor; entry: FeatureEntry }) {
-  const param = () => Object.entries(schemaOf(props.entry.type).params as Record<string, ParamSpec>).find(([, spec]) => spec.kind === "body" && spec.from)?.[0];
+  // A body another parameter's faces or edges decide, the one it works on: not one an axis or a plane only lies on.
+  const param = () => Object.entries(schemaOf(props.entry.type).params as Record<string, ParamSpec>).find(([name, spec]) => name === "body" && spec.kind === "body" && spec.from)?.[0];
   return (
     <Show when={isJoint(props.entry.type)} fallback={<Show when={param()}>{(p) => <BodyName editor={props.editor} entry={props.entry} param={p()} prefix="on" title={(n) => `Works on ${n}`} />}</Show>}>
       <BodyName editor={props.editor} entry={props.entry} param="part" prefix="mounts" title={(n) => `Moves ${n}`} />
@@ -1117,10 +1382,12 @@ export function FeatureDialog(props: { editor: Editor; entry: FeatureEntry; onEd
       </Show>
       <For each={PARAMS[props.entry.type]}>
         {([name, spec]) => (
-          <div class="cad-editor__field" data-param={name}>
-            <span>{spec.label}</span>
-            <Field editor={props.editor} entry={props.entry} name={name} spec={spec} source={props.editor.source()} disabled={disabled()} promote={props.promote} modelParams={props.modelParams} />
-          </div>
+          <Show when={shown(props.entry, spec)}>
+            <div class="cad-editor__field" data-param={name}>
+              <span>{spec.label}</span>
+              <Field editor={props.editor} entry={props.entry} name={name} spec={spec} source={props.editor.source()} disabled={disabled()} promote={props.promote} modelParams={props.modelParams} />
+            </div>
+          </Show>
         )}
       </For>
       <footer class="cad-editor__dialog-footer">

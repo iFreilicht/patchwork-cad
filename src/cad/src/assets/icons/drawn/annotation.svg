@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Annotation</title>
+  <path d="M4.8 42.2L24.2 53.4L24.2 56.6L4.8 45.4Z" fill="#b8c3cf"/>
+  <path d="M43.6 42.2L24.2 53.4L24.2 56.6L43.6 45.4Z" fill="#8e9faf"/>
+  <path d="M24.2 31L43.6 42.2L24.2 53.4L4.8 42.2Z" fill="#e2e8ef"/>
+  <path d="M24.2 31L43.6 42.2L43.6 45.4L24.2 56.6L4.8 45.4L4.8 42.2Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M4.8 42.2L24.2 53.4L43.6 42.2" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M24.2 53.4L24.2 56.6" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M24.2 42.2L40.2 37.4" fill="none" stroke="#ffffff" stroke-width="5.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M24.2 42.2L40.2 37.4" fill="none" stroke="#236ead" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M36.2 7.4L51.2 7.4L59.2 15.4L59.2 37.4L36.2 37.4Z" fill="#e2e8ef"/>
+  <path d="M36.2 7.4L51.2 7.4L59.2 15.4L59.2 37.4L36.2 37.4Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M51.2 7.4L51.2 15.4L59.2 15.4" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M41.2 21.4L54.2 21.4" fill="none" stroke="#6f879c" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M41.2 26.4L54.2 26.4" fill="none" stroke="#6f879c" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M41.2 31.4L48.2 31.4" fill="none" stroke="#6f879c" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="24.2" cy="42.2" r="4.2" fill="#236ead"/>
+</svg>

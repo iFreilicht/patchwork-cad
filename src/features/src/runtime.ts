@@ -1,14 +1,28 @@
 /** What the editor needs beyond the model API: build control, the trace, picking and the feature schemas. */
+export { sketchPoints, threadsOf } from "./feature.ts";
+export type { CosmeticThread } from "./feature.ts";
 export { beginBuild, BuildStopped, decalsOf, placementOf, currentTrace, stoppedAt, liveBodies, pick, entityIndex, outline, pickRegion, pathsOf, FeatureError, shapeOf } from "./feature.ts";
 export { FeatureCache, keyed } from "./cache.ts";
 export { extentOf, samplePath } from "./profile.ts";
-export type { Decal, Joint, Matrix, Placement, TraceEntry, RefDiagnostic, FeatureContext, BuildOptions } from "./feature.ts";
+export type { Datum, Decal, Joint, Matrix, Placement, TraceEntry, RefDiagnostic, FeatureContext, BuildOptions } from "./feature.ts";
 export { resolve, capture } from "./refs.ts";
 export type { Resolution } from "./refs.ts";
 export type { Topo } from "./topo.ts";
 export { describe } from "./geom.ts";
-import { body, chamfer, combine, decal, delay, extrude, fillet, model, move, sketch, step } from "./features.ts";
+export { sketchLines } from "./datums.ts";
+import { body, chamfer, combine, decal, delay, extrude, fillet, model, sketch, step } from "./features.ts";
 import { ball, cylindrical, pinSlot, planar, revolute, rigid, slider } from "./joints.ts";
+import { loft, revolve, sweep } from "./sweeps.ts";
+import { draft, offsetFace, shell } from "./offsets.ts";
+import { split } from "./split.ts";
+import { hole } from "./hole.ts";
+import { thread } from "./thread.ts";
+import { rib } from "./rib.ts";
+import { emboss } from "./emboss.ts";
+import { box, cylinder, sphere, torus } from "./primitives.ts";
+import { anglePlane, offsetPlane, planesAxis, pointsAxis, pointsPlane } from "./construct.ts";
+export { datumOutline } from "./construct.ts";
+import { circularPattern, copy, instancePattern, linearPattern, mirror, move, rotate, scale } from "./transforms.ts";
 export { draggedJoint } from "./joints.ts";
 export { compose, gimbal, IDENTITY, invert, jointMotion, local, transformDir, transformPoint } from "./motion.ts";
 import { pick as pickRef, type Body, type TraceEntry } from "./feature.ts";
@@ -20,7 +34,7 @@ import { entities } from "./topo.ts";
 import { describe as describeEntity } from "./geom.ts";
 
 /** The built-in features by function name, for recognizing calls and rendering their forms. */
-export const builtins = { sketch, extrude, fillet, chamfer, combine, move, decal, step, rigid, revolute, slider, cylindrical, pinSlot, planar, ball, model, body, delay } as const;
+export const builtins = { sketch, extrude, revolve, sweep, loft, box, cylinder, sphere, torus, fillet, chamfer, shell, draft, offsetFace, split, hole, thread, rib, emboss, combine, move, rotate, scale, copy, mirror, linearPattern, circularPattern, instancePattern, offsetPlane, anglePlane, pointsPlane, pointsAxis, planesAxis, decal, step, rigid, revolute, slider, cylindrical, pinSlot, planar, ball, model, body, delay } as const;
 
 /** A shape's triangles and its edges' polylines, as replicad's `mesh` and `meshEdges` give them. */
 interface Meshes {
@@ -104,6 +118,11 @@ export function owners(b: Body): Owned {
     edgeFaces.forEach((adjacent, edge) => adjacent.some((f) => faces.has(f)) && owned.edges.push(edge));
   }
   return out;
+}
+
+/** The features that made each face of `b`, by face index: the one that created it, or the copy or pattern it is in, not those that split it; several for a merged face. */
+export function creators(b: Body): string[][] {
+  return b.topo.faceHist.map((hist) => [...new Set([...hist.values()].map((n) => owningFeatures(n)[0]).filter((f): f is string => f !== undefined))]);
 }
 
 /** The code for picking entity `index` of `b` at `point`, with feature names printed as variables where `trace` (that build's) has them. */

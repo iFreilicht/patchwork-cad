@@ -8,7 +8,7 @@ import { sketchBody } from "./operation.ts";
 import { getCursor, getCursorPosition } from "@automerge/automerge";
 import type { DocHandle } from "@automerge/automerge-repo";
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
-import { schemas, type FeatureType, type ParamSpec } from "@patchwork-cad/features/schema";
+import { hasTarget, makesDatum, schemas, sweepsProfile, type FeatureType, type ParamSpec } from "@patchwork-cad/features/schema";
 import { isJointKind, JOINT_KINDS } from "@patchwork-cad/features/motion";
 import { analyze, returnedOutputs, type Analysis, type FeatureCall } from "../../model/analyze.ts";
 import { allowedRange, canMove, graph, inputOf, paramRole, relations, type Graph, type Relation } from "../../model/deps.ts";
@@ -60,7 +60,7 @@ export interface PickTarget {
    * `connector` a face or an edge, a joint's connector (research/27); `document` a model in the
    * browser's documents, which `model()` calls (research/27, "Other models as parts").
    */
-  kind: EntityKind | "body" | "sketch" | "version" | "region" | "connector" | "document";
+  kind: EntityKind | "body" | "sketch" | "version" | "region" | "connector" | "document" | "feature";
   /** Whether picks are added to a list (edges, tools) or replace the value (a sketch plane, a target). */
   multi: boolean;
 }
@@ -161,6 +161,10 @@ export interface Editor {
   pickedVersions: Accessor<string[]>;
   /** Whether a body or sketch field is picked. */
   pickingVersion: Accessor<boolean>;
+  /** Whether features are picked, e.g. those a pattern repeats: hovering shows a feature's faces, and a click takes the feature that made the face. */
+  pickingFeature: Accessor<boolean>;
+  /** Whether a click on a timeline entry picks it: while a version or a feature is picked. */
+  pickingEntry: Accessor<boolean>;
   /** The version of entry `index`, if it has exactly one, e.g. to pick it. */
   versionAt(index: number): string | undefined;
   /** While a face, edge, body or sketch is picked, the open feature's entry, before which the view is rolled back. */
@@ -283,9 +287,44 @@ const DEFAULTS: Record<ToolbarType, (d: { sketch: string; body: string }) => str
   combine: ({ body }) => `combine({ target: ${body}, tools: [] })`,
   sketch: () => `sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [20, 10] }) })`,
   extrude: ({ sketch }) => `extrude({ sketch: ${sketch}, distance: 10 })`,
+  // Its axis is picked next, as Fusion's revolve asks for it.
+  revolve: ({ sketch }) => `revolve({ sketch: ${sketch} })`,
+  // Its path is picked next; a loft's other sections.
+  sweep: ({ sketch }) => `sweep({ sketch: ${sketch} })`,
+  loft: ({ sketch }) => `loft({ sections: [${sketch}] })`,
   fillet: ({ body }) => `fillet({ body: ${body}, edges: [], radius: 1 })`,
   chamfer: ({ body }) => `chamfer({ body: ${body}, edges: [], distance: 1 })`,
+  // Their faces are picked next, as Fusion's shell and draft ask for them.
+  shell: ({ body }) => `shell({ body: ${body}, faces: [], thickness: 1 })`,
+  draft: ({ body }) => `draft({ body: ${body}, faces: [], angle: 3, plane: plane("XY") })`,
+  split: ({ body }) => `split({ body: ${body}, plane: plane("XY") })`,
+  // Its face is picked next, as Fusion's hole asks for one.
+  hole: ({ body }) => `hole({ body: ${body}, diameter: 5, depth: 10 })`,
+  offsetFace: ({ body }) => `offsetFace({ body: ${body}, faces: [], distance: 2 })`,
+  // Its cylindrical face is picked next.
+  thread: ({ body }) => `thread({ body: ${body}, pitch: 1.5 })`,
+  // Its path is a sketch's, chosen next.
+  rib: ({ body }) => `rib({ body: ${body}, thickness: 2 })`,
+  // Its face is picked next.
+  emboss: ({ sketch, body }) => `emboss({ sketch: ${sketch}, body: ${body}, depth: 1 })`,
+  box: () => `box({ plane: plane("XY"), width: 20, depth: 20, height: 20 })`,
+  cylinder: () => `cylinder({ plane: plane("XY"), radius: 10, height: 20 })`,
+  sphere: () => `sphere({ radius: 10 })`,
+  torus: () => `torus({ plane: plane("XY"), radius: 20, tube: 5 })`,
   move: ({ body }) => `move({ body: ${body}, x: 20 })`,
+  rotate: ({ body }) => `rotate({ body: ${body}, axis: axis("Z"), angle: 90 })`,
+  scale: ({ body }) => `scale({ body: ${body}, factor: 2 })`,
+  copy: ({ body }) => `copy({ body: ${body} })`,
+  mirror: ({ body }) => `mirror({ body: ${body}, plane: plane("YZ") })`,
+  linearPattern: ({ body }) => `linearPattern({ body: ${body}, count: 3, x: 20 })`,
+  offsetPlane: () => `offsetPlane({ plane: plane("XY"), distance: 10 })`,
+  anglePlane: () => `anglePlane({ axis: axis("X"), plane: plane("XY"), angle: 45 })`,
+  pointsPlane: () => `pointsPlane({ a: [0, 0, 0], b: [10, 0, 0], c: [0, 10, 10] })`,
+  pointsAxis: () => `pointsAxis({ a: [0, 0, 0], b: [0, 0, 10] })`,
+  planesAxis: () => `planesAxis({ plane: plane("XY"), plane2: plane("XZ") })`,
+  circularPattern: ({ body }) => `circularPattern({ body: ${body}, axis: axis("Z"), count: 4 })`,
+  // Its origin is chosen next, of the sketch's points.
+  instancePattern: ({ body, sketch }) => `instancePattern({ body: ${body}, sketch: ${sketch} })`,
   // A joint's connectors are picked next, the part's first, as Fusion's first snap is on the part that moves (research/27).
   rigid: () => `rigid({ angle: 0 })`,
   revolute: () => `revolute({ angle: 0 })`,
@@ -294,6 +333,22 @@ const DEFAULTS: Record<ToolbarType, (d: { sketch: string; body: string }) => str
   pinSlot: () => `pinSlot({ angle: 0, slide: 0 })`,
   planar: () => `planar({ x: 0, y: 0, angle: 0 })`,
   ball: () => `ball({ pitch: 0, yaw: 0, roll: 0 })`,
+};
+
+/** What a new feature of a type picks first, as Fusion's tools ask for it; an extrusion its profiles and a joint its connectors where they lack them. */
+const FIRST_PICK: Partial<Record<InsertableType, PickTarget>> = {
+  fillet: { param: "edges", kind: "edge", multi: true },
+  chamfer: { param: "edges", kind: "edge", multi: true },
+  shell: { param: "faces", kind: "face", multi: true },
+  draft: { param: "faces", kind: "face", multi: true },
+  hole: { param: "face", kind: "face", multi: false },
+  thread: { param: "face", kind: "face", multi: false },
+  emboss: { param: "face", kind: "face", multi: false },
+  offsetFace: { param: "faces", kind: "face", multi: true },
+  combine: { param: "tools", kind: "body", multi: true },
+  revolve: { param: "axis", kind: "connector", multi: false },
+  sweep: { param: "path", kind: "edge", multi: true },
+  loft: { param: "sections", kind: "sketch", multi: true },
 };
 
 /** The joint features (research/27). */
@@ -473,7 +528,11 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     const text = doc().content;
     const { analysis: a } = tryAnalyze(text);
     if (!a) return;
-    const name = freshName(text, type);
+    // A feature that makes several bodies is destructured by their keys, each its own variable, e.g. `const { above, below } = split(…)`.
+    const outputs = (schemas[type] as { outputs?: readonly string[] }).outputs;
+    const outputNames = outputs?.map((key) => (new RegExp(`\\b${key}\\b`).test(text) ? freshName(text, key) : key));
+    const name = outputNames?.[0] ?? freshName(text, type);
+    const declared = outputs && outputNames ? `{ ${outputs.map((key, i) => (key === outputNames[i] ? key : `${key}: ${outputNames[i]}`)).join(", ")} }` : name;
     const tl = timeline(text, a, []);
     // New features go to the marker; before it, the timeline is what the model is up to there.
     const position = markerIn(tl, ui.marker());
@@ -489,16 +548,31 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
       .find((name) => name !== undefined && declaredBefore(name));
     const body = (returned.length === 1 ? returned[0] : undefined) ?? nextInput ?? lastOf(before, "body") ?? "undefined";
     const sketch = lastOf(before, "sketch");
-    // An extrusion of a sketch on a body's face joins that body, away from the face (research/21, "Sketch from a drawing").
-    const onFace = type === "extrude" ? sketchBody(a, sketch) : undefined;
+    // An extrusion or revolution of a sketch on a body's face joins that body, an extrusion away from the face (research/21, "Sketch from a drawing").
+    const profile = sweepsProfile(type);
+    const onFace = profile && hasTarget(type) ? sketchBody(a, sketch) : undefined;
     // An extrusion of a text extrudes its letters (research/21, "Text"), which are as many profiles as it has outlines.
-    const letters = type === "extrude" && calleeName(a.calls.find((c) => c.variable === sketch)?.props?.find((p) => p.key === "profile")?.node) === "text" ? `regions: ${sketch}.filled, ` : "";
-    const made = custom ? custom(text, a, { body }) : inToolbar(type) ? { code: onFace ? `extrude({ sketch: ${sketch}, ${letters}distance: 10, operation: "join", target: ${onFace} })` : letters ? `extrude({ sketch: ${sketch}, ${letters}distance: 10 })` : DEFAULTS[type]({ sketch: sketch ?? "undefined", body }), edits: [] } : undefined;
+    const letters = profile && calleeName(a.calls.find((c) => c.variable === sketch)?.props?.find((p) => p.key === "profile")?.node) === "text";
+    const sweep = (...rest: string[]) => `${type}({ ${[`sketch: ${sketch}`, ...(letters ? [`regions: ${sketch}.filled`] : []), ...rest, ...(onFace ? [`operation: "join"`, `target: ${onFace}`] : [])].join(", ")} })`;
+    const made = custom
+      ? custom(text, a, { body })
+      : profile && (onFace || letters)
+        ? { code: type === "extrude" ? sweep("distance: 10") : type === "emboss" ? sweep(`body: ${body}`, "depth: 1") : sweep(), edits: [] }
+        : inToolbar(type)
+          ? { code: DEFAULTS[type]({ sketch: sketch ?? "undefined", body }), edits: [] }
+          : undefined;
     if (!made) return;
     const { code } = made;
-    const consumes = "consumes" in made ? made.consumes : type === "fillet" || type === "chamfer" || type === "combine" ? body : onFace;
-    const hides = type === "extrude" ? sketch : undefined;
-    apply(handle, [...made.edits, ...insertFeatureAt(text, a, tl, name, code, position, { shows: true, ...(consumes ? { consumes } : {}), ...(hides ? { hides } : {}) })]);
+    // A new feature consumes the body it works on, as Fusion's go on with it; a combine its target.
+    const consumes = "consumes" in made ? made.consumes : type === "combine" || paramRole(type, "body") === "consume" ? body : onFace;
+    const hides = profile || type === "loft" ? sketch : undefined;
+    apply(handle, [...made.edits, ...insertFeatureAt(text, a, tl, name, code, position, { shows: !makesDatum(type), ...(consumes ? { consumes } : {}), ...(hides ? { hides } : {}) }, declared)]);
+    // Its other bodies show beside the first.
+    for (const other of outputNames?.slice(1) ?? []) {
+      const now = doc().content;
+      const at = tryAnalyze(now).analysis;
+      if (at && returnedVariables(at).length) apply(handle, addToReturn(now, at, other));
+    }
     const after = tryAnalyze(doc().content).analysis;
     const entries = after ? timeline(doc().content, after, []).entries : [];
     const index = entries.findIndex((e) => e.kind === "feature" && e.name === name);
@@ -510,10 +584,10 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
       setSelection({ kind: "feature", id: cursor, from: "toolbar" });
     });
     // An extrusion of a sketch with several profiles starts with picking them, as Fusion's does (research/21, "Sketch from a drawing").
-    const profiles = type === "extrude" && !letters ? (model.trace().find((t) => t.name === sketch)?.regions?.length ?? 0) : 0;
+    const profiles = profile && !letters ? (model.trace().find((t) => t.name === sketch)?.regions?.length ?? 0) : 0;
     // A joint picks the connector it lacks, its part's first.
     const joint = isJoint(type) ? (["to", "at"] as const).find((p) => !entry.call.props?.some((x) => x.key === p)) : undefined;
-    setPickTarget(type === "fillet" || type === "chamfer" ? { param: "edges", kind: "edge", multi: true } : type === "combine" ? { param: "tools", kind: "body", multi: true } : profiles > 1 ? { param: "regions", kind: "region", multi: true } : joint ? { param: joint, kind: "connector", multi: false } : undefined);
+    setPickTarget(profiles > 1 ? { param: "regions", kind: "region", multi: true } : joint ? { param: joint, kind: "connector", multi: false } : FIRST_PICK[type]);
   };
 
   const insertStatement: Editor["insertStatement"] = (make) => {
@@ -598,7 +672,7 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     });
     // A joint picks its other connector next, if it has none.
     const other = target.param === "to" ? "at" : "to";
-    const next = target.kind === "connector" && !current()?.call.props?.some((p) => p.key === other) ? other : undefined;
+    const next = target.kind === "connector" && isJoint(open()?.type ?? "") && !current()?.call.props?.some((p) => p.key === other) ? other : undefined;
     if (next) setPickTarget({ param: next, kind: "connector", multi: false });
     else if (!target.multi) setPickTarget(undefined);
   };
@@ -620,7 +694,10 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     const version = lanes()?.versions.get(name);
     // The return can take any version.
     if (target?.param === RETURN) return !!version;
-    if (!target || !entry || !version || version.kind !== target.kind) return false;
+    // A feature is picked by its result, a body of a feature entry.
+    const kind = target?.kind === "feature" ? "body" : target?.kind;
+    if (!target || !entry || !version || version.kind !== kind) return false;
+    if (target.kind === "feature" && tl().entries[version.entry]?.kind !== "feature") return false;
     const index = tl().entries.indexOf(entry);
     return version.entry < index;
   };
@@ -633,7 +710,7 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
       return undefined;
     }
     const entry = open();
-    if (!target || !entry || (target.kind !== "body" && target.kind !== "sketch")) return undefined;
+    if (!target || !entry || (target.kind !== "body" && target.kind !== "sketch" && target.kind !== "feature")) return undefined;
     if (!pickable(name)) return `${name} isn't a ${target.kind} before ${entry.name}.`;
     let why: string | undefined;
     const valueOf = (call: FeatureCall, text: string, key: string) => {
@@ -641,6 +718,11 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
       return p?.node.type === "Identifier" ? text.slice(p.value.start, p.value.end) : undefined;
     };
     editOpen((call, a, text) => {
+      // Features are only named: picking one changes nothing else.
+      if (target.kind === "feature") {
+        const at = elements(call, target.param).map((s) => text.slice(s.start, s.end)).indexOf(name);
+        return at >= 0 ? removeElement(call, target.param, at) : appendElement(call, target.param, name);
+      }
       if (target.multi) {
         const items = elements(call, target.param).map((s) => text.slice(s.start, s.end));
         const at = items.indexOf(name);
@@ -734,6 +816,8 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     const kind = pickTarget()?.kind;
     return kind === "body" || kind === "sketch" || kind === "version";
   };
+  const pickingFeature = () => pickTarget()?.kind === "feature";
+  const pickingEntry = () => pickingVersion() || pickingFeature();
   /** The version of entry `index`, if it has exactly one. */
   const versionAt = (index: number): string | undefined => {
     const versions = [...(lanes()?.versions.values() ?? [])].filter((v) => v.entry === index);
@@ -1024,9 +1108,11 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     pickVersion,
     pickable,
     pickingVersion,
+    pickingFeature,
+    pickingEntry,
     pickedVersions: () => {
       const target = pickTarget();
-      if (!target || !pickingVersion()) return [];
+      if (!target || !pickingEntry()) return [];
       if (target.param === RETURN) return [...(lanes()?.returned ?? [])];
       const value = open()?.call.props?.find((p) => p.key === target.param)?.node;
       return value?.type === "Identifier" ? [value.name] : value?.type === "ArrayExpression" ? value.elements.flatMap((e) => (e?.type === "Identifier" ? [e.name] : [])) : [];

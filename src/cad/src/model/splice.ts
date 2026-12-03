@@ -3,6 +3,7 @@
  * shape"): each edit replaces only the source span it changes, so it merges with concurrent typing
  * and keeps formatting and comments.
  */
+import { makesDatum } from "@patchwork-cad/features/schema";
 import { splice } from "@automerge/automerge";
 import type { DocHandle } from "@automerge/automerge-repo";
 import type { AnyNode, ArrayExpression, CallExpression, Expression, Program } from "acorn";
@@ -81,6 +82,27 @@ export function removeProp(call: FeatureCall, key: string): Edit[] {
   return [removeFromList(props.map((p) => p.span), index, call.object)];
 }
 
+/** Removes several properties of a call at once, with the commas between them, so that no two edits overlap. */
+export function removeProps(call: FeatureCall, keys: readonly string[]): Edit[] {
+  const props = call.props ?? [];
+  if (!call.object) return [];
+  const removed = props.map((p) => keys.includes(p.key));
+  const items = props.map((p) => p.span);
+  const edits: Edit[] = [];
+  for (let i = 0; i < props.length; i++) {
+    if (!removed[i]) continue;
+    let j = i;
+    while (j + 1 < props.length && removed[j + 1]) j++;
+    const next = items[j + 1];
+    const previous = items[i - 1];
+    if (next) edits.push({ start: items[i]!.start, end: next.start, text: "" });
+    else if (previous) edits.push({ start: previous.end, end: items[j]!.end, text: "" });
+    else edits.push({ start: call.object.start + 1, end: call.object.end - 1, text: "" });
+    i = j;
+  }
+  return edits;
+}
+
 const arrayOf = (call: FeatureCall, key: string): ArrayExpression | undefined => {
   const node = prop(call, key)?.node;
   return node?.type === "ArrayExpression" ? node : undefined;
@@ -125,9 +147,9 @@ export function ensureImports(analysis: Analysis, names: readonly string[]): Edi
 
 /** Library functions a piece of generated code calls, so that they can be imported. */
 export const usedFunctions = (code: string): string[] => [
-  ...["sketch", "extrude", "fillet", "chamfer", "combine", "move", "decal", "plane", "rect", "circle", "polygon", "svg", "edge", "any", "ref"].filter((f) => new RegExp(`(^|[^.\\w$])${f}\\b`).test(code)),
-  // Only as calls: `text` is also a word in strings, e.g. an import's `type: "text"`, and `step`, `body` and the joints usual variables.
-  ...(["text", "step", "model", "body", "rigid", "revolute", "slider", "cylindrical", "pinSlot", "planar", "ball"] as const).filter((f) => new RegExp(`(^|[^.\\w$])${f}\\s*\\(`).test(code)),
+  ...["sketch", "extrude", "revolve", "sweep", "loft", "fillet", "chamfer", "shell", "draft", "offsetFace", "combine", "move", "rotate", "mirror", "split", "hole", "thread", "rib", "emboss", "linearPattern", "circularPattern", "instancePattern", "offsetPlane", "anglePlane", "pointsPlane", "pointsAxis", "planesAxis", "decal", "plane", "rect", "circle", "polygon", "polyline", "svg", "edge", "any", "ref"].filter((f) => new RegExp(`(^|[^.\\w$])${f}\\b`).test(code)),
+  // Only as calls: `text` is also a word in strings, e.g. an import's `type: "text"`, `axis` a parameter, `scale` an option of svg(), `copy` a usual variable, and `step`, `body`, the primitives and the joints usual variables.
+  ...(["text", "points", "axis", "scale", "copy", "box", "cylinder", "sphere", "torus", "step", "model", "body", "rigid", "revolute", "slider", "cylindrical", "pinSlot", "planar", "ball"] as const).filter((f) => new RegExp(`(^|[^.\\w$])${f}\\s*\\(`).test(code)),
 ];
 
 export function indentOf(source: string, offset: number): string {
@@ -215,12 +237,12 @@ export function setReturned(returned: { node: Expression; outputs: Out[] }, outs
   return same ? [] : [{ start: returned.node.start, end: returned.node.end, text: printReturn(outs) }];
 }
 
-/** Inserts `const name = code;` as the last feature of `main`, before its `return`, which changes by `effect`. */
-export function insertFeature(source: string, analysis: Analysis, name: string, code: string, effect: InsertEffect): Edit[] {
+/** Inserts `const name = code;` as the last feature of `main`, before its `return`, which changes by `effect`; `declared` is what it declares if not `name` alone, e.g. `{ above, below }`, `name` being the first. */
+export function insertFeature(source: string, analysis: Analysis, name: string, code: string, effect: InsertEffect, declared = name): Edit[] {
   if (!analysis.main) return [];
   const edits: Edit[] = [...ensureImports(analysis, usedFunctions(code))];
   const ret = analysis.main.statements.at(-1);
-  const statement = `const ${name} = ${code};`;
+  const statement = `const ${declared} = ${code};`;
   if (ret?.type === "ReturnStatement") {
     edits.push({ start: ret.start, end: ret.start, text: `${statement}\n${indentOf(source, ret.start)}` });
     const returned = returnedOutputs(analysis);
@@ -303,7 +325,7 @@ export function freshName(source: string, base: string): string {
 
 /** The variable of the last feature entry that produces a body or a sketch, for defaults of new features. */
 export function lastOf(tl: Timeline, kind: "sketch" | "body"): string | undefined {
-  return tl.entries.filter((e): e is FeatureEntry => e.kind === "feature" && (kind === "sketch" ? e.type === "sketch" : e.type !== "sketch")).at(-1)?.name;
+  return tl.entries.filter((e): e is FeatureEntry => e.kind === "feature" && (kind === "sketch" ? e.type === "sketch" : e.type !== "sketch" && !makesDatum(e.type))).at(-1)?.name;
 }
 
 /** Whether a feature call other than `except` uses the body `name` as its `body` or `target`, or as one of its `tools`. */
@@ -424,12 +446,12 @@ const renameUse = (u: Use, text: string): Edit => (u.output?.key === text ? { ..
  * later feature and the return that used that version of the body use the new feature instead.
  * At the end, it is `insertFeature`.
  */
-export function insertFeatureAt(source: string, analysis: Analysis, tl: Timeline, name: string, code: string, position: number, effect: InsertEffect): Edit[] {
-  if (position >= tl.entries.length) return insertFeature(source, analysis, name, code, effect);
+export function insertFeatureAt(source: string, analysis: Analysis, tl: Timeline, name: string, code: string, position: number, effect: InsertEffect, declared = name): Edit[] {
+  if (position >= tl.entries.length) return insertFeature(source, analysis, name, code, effect, declared);
   const at = insertionPoint(source, analysis, tl, position);
   if (at === undefined) return [];
   const g = graph(analysis, tl);
-  const edits: Edit[] = [...ensureImports(analysis, usedFunctions(code)), { start: at, end: at, text: `${indentOf(source, tl.entries[position]!.span.start)}const ${name} = ${code};\n` }];
+  const edits: Edit[] = [...ensureImports(analysis, usedFunctions(code)), { start: at, end: at, text: `${indentOf(source, tl.entries[position]!.span.start)}const ${declared} = ${code};\n` }];
   const returned = returnedOutputs(analysis);
   if (effect.consumes) {
     // A feature in a chain of bodies doesn't use a sketch, so there is none to hide.
@@ -551,6 +573,9 @@ export function moveEntry(source: string, analysis: Analysis, tl: Timeline, inde
     const inputUse = g.uses.findIndex((u) => u.owner === index && u.role === "consume");
     // The bodies it reads or uses as tools: each becomes the version at the new place.
     const readUses = g.uses.flatMap((u, k) => (u.owner === index && (u.role === "read" || u.role === "tool") ? [k] : []));
+    // Found before the chain is rewired: after it, walking back from a later version can reach the moved feature itself.
+    const readVersions = readUses.map((k) => versionHere(names[k]!));
+    if (readVersions.some((v) => v === undefined)) return [];
     if (inputUse >= 0) {
       const input = names[inputUse]!;
       names.forEach((name, k) => {
@@ -564,11 +589,7 @@ export function moveEntry(source: string, analysis: Analysis, tl: Timeline, inde
         if (k !== inputUse && name === version && u.role !== "hard" && u.owner !== index && pos(u.owner) > here) names[k] = own;
       });
     }
-    for (const k of readUses) {
-      const version = versionHere(names[k]!);
-      if (version === undefined) return [];
-      names[k] = version;
-    }
+    readUses.forEach((k, i) => (names[k] = readVersions[i]!));
   }
 
   const range = lines(source, entry.span);

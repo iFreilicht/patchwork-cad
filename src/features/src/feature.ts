@@ -2,13 +2,13 @@
  * Feature types (research/02, "Feature types"): a build function wrapped with a parameter schema
  * and metadata. Calling a feature runs it, records it in the current build's trace and names it.
  */
-import { cast, type AnyShape } from "replicad";
+import { cast, Shape as ReplicadShape, type AnyShape } from "replicad";
 import { refForm, setFeaturePrinter, type Vec } from "./names.ts";
-import type { Joint, Matrix } from "./motion.ts";
-import type { Kind, Shape } from "./oc.ts";
+import { transformDir, transformPoint, type Joint, type Matrix } from "./motion.ts";
+import { oc, type Kind, type Shape } from "./oc.ts";
 import { argsKey, type FeatureCache, type Outcome } from "./cache.ts";
 import { capture, Named, Ref, resolveAll, weighted } from "./refs.ts";
-import { entities, indexOf, namingTime, type Topo } from "./topo.ts";
+import { entities, indexOf, namingTime, withTopology, type Topo } from "./topo.ts";
 import { arrange, extentOf, RegionRef, regionCode, regionRef, resolveRegion, samplePath, type Arrangement, type Fill, type Frame, type Path, type Region } from "./profile.ts";
 
 import type { ParamSpec } from "./schema.ts";
@@ -75,6 +75,26 @@ export class Body extends Named {
 }
 
 /**
+ * Checks that parameter `param` is a body of this library. A replicad shape is the likely mistake:
+ * it has no history to name its faces by, and `body()` adopts it (research/11).
+ */
+export function expectBody(value: unknown, param: string): asserts value is Body {
+  if (value instanceof Body) return;
+  if (value instanceof ReplicadShape) throw new FeatureError(`${param}: a replicad shape, not a feature body; wrap it with body(…)`);
+  throw new FeatureError(`${param}: expected a body, got ${value === undefined ? "nothing" : typeof value}`);
+}
+
+/** A body without faces: what a feature that made no body gives in a lenient build, so that the build goes on. */
+export function emptyBody(name: string): Body {
+  const o = oc();
+  const compound = new o.TopoDS_Compound();
+  const builder = new o.TopoDS_Builder();
+  builder.MakeCompound(compound);
+  builder.delete();
+  return new Body(name, withTopology(compound, [], []));
+}
+
+/**
  * An image on a body's faces (research/21, "Decal"): a rectangle in a plane, which the view fills
  * with the image on the faces of the body that lie in it. The kernel never decodes the image.
  */
@@ -102,6 +122,43 @@ export const decalsOf = (b: Body): readonly Decal[] => decalMap.get(b) ?? [];
 /** Gives a body that was just made its decals, in place of those it would carry from its inputs. */
 export function setDecals(b: Body, decals: readonly Decal[]): void {
   decalMap.set(b, Object.freeze([...new Set(decals)]));
+}
+
+/**
+ * A cosmetic thread (research/26, "Threads"): a helix that a view draws on a cylindrical face, as
+ * Fusion's thread without "Modeled", while the face stays as it is. It starts at `origin` on the
+ * axis, at `x` from it, and goes `length` along `axis`, turning `pitch` apart.
+ */
+export interface CosmeticThread {
+  name: string;
+  origin: Vec;
+  axis: Vec;
+  x: Vec;
+  radius: number;
+  pitch: number;
+  length: number;
+  lefthand: boolean;
+  internal: boolean;
+}
+
+/** The cosmetic threads each body carries: its feature's, and those of the bodies it was made from (`finish`). */
+const threadMap = new WeakMap<Body, readonly CosmeticThread[]>();
+
+export const threadsOf = (b: Body): readonly CosmeticThread[] => threadMap.get(b) ?? [];
+
+export function setThreads(b: Body, threads: readonly CosmeticThread[]): void {
+  threadMap.set(b, Object.freeze([...new Set(threads)]));
+}
+
+/** Threads moved by a transformation, which may scale or mirror them, as their body is. */
+export function movedThreads(threads: readonly CosmeticThread[], m: Matrix): CosmeticThread[] {
+  const det = m[0]! * (m[5]! * m[10]! - m[6]! * m[9]!) - m[1]! * (m[4]! * m[10]! - m[6]! * m[8]!) + m[2]! * (m[4]! * m[9]! - m[5]! * m[8]!);
+  const factor = Math.cbrt(Math.abs(det));
+  const unit = (v: Vec): Vec => {
+    const n = Math.hypot(v[0], v[1], v[2]);
+    return [v[0] / n, v[1] / n, v[2] / n];
+  };
+  return threads.map((t) => ({ ...t, origin: transformPoint(m, t.origin), axis: unit(transformDir(m, t.axis)), x: unit(transformDir(m, t.x)), radius: t.radius * factor, pitch: t.pitch * factor, length: t.length * factor, lefthand: det < 0 ? !t.lefthand : t.lefthand }));
 }
 
 export type { Joint, Matrix } from "./motion.ts";
@@ -149,6 +206,26 @@ function frozen<T>(value: T): T {
   }
   return value;
 }
+
+/**
+ * A construction plane or axis that a feature made (research/26, "Construction geometry"), as the
+ * plain data an origin plane or axis is: a plane's frame, an axis's origin and direction. One that
+ * failed is broken, and features that use it fail.
+ */
+export type Datum =
+  | { readonly kind: "plane"; readonly origin: Vec; readonly normal: Vec; readonly xDir: Vec }
+  | { readonly kind: "axis"; readonly origin: Vec; readonly dir: Vec }
+  | { readonly kind: "plane" | "axis"; readonly name: string; readonly broken: string };
+
+const datums = new WeakSet<object>();
+
+/** Marks what a construction feature returns as its result, frozen, which the trace then has (`TraceEntry.datum`). */
+export function markDatum<D extends Datum>(d: D): D {
+  datums.add(d);
+  return Object.freeze(d);
+}
+
+export const isDatum = (x: unknown): x is Datum => typeof x === "object" && x !== null && datums.has(x);
 
 /** Each sketch's regions, computed when they are first asked for. */
 const arrangements = new WeakMap<Sketch, Arrangement>();
@@ -199,6 +276,16 @@ export class Sketch {
   get filled(): RegionRef {
     return new RegionRef(this.name, "filled");
   }
+
+  /** Its path `id` as a path to sweep along, from its start to its end, e.g. `sketch2.path("route")`. */
+  path(id: string): { readonly sketch: Sketch; readonly path: string } {
+    return Object.freeze({ sketch: this, path: id });
+  }
+
+  /** Its straight segment `id` as an axis, from its start to its end, e.g. `sketch1.line("left")` to revolve about. */
+  line(id: string): { readonly sketch: Sketch; readonly line: string } {
+    return Object.freeze({ sketch: this, line: id });
+  }
 }
 
 export type { Frame };
@@ -222,13 +309,23 @@ export function outline(sketch: Sketch): { points: [number, number, number][]; c
   const yDir: Vec = [normal[1] * xDir[2] - normal[2] * xDir[1], normal[2] * xDir[0] - normal[0] * xDir[2], normal[0] * xDir[1] - normal[1] * xDir[0]];
   const to3 = ([x, y]: [number, number]): [number, number, number] => [0, 1, 2].map((i) => origin[i]! + xDir[i]! * x + yDir[i]! * y) as [number, number, number];
   const { paths } = pathsOf(sketch.profile);
-  const extent = extentOf(paths);
-  const size = extent ? Math.max(extent.max[0] - extent.min[0], extent.max[1] - extent.min[1]) : 1;
-  return paths.map((p) => {
-    const points = samplePath(p, size / 1000).map(to3);
-    // A closed path's last point is its first.
-    return { points: p.closed ? points.slice(0, -1) : points, closed: p.closed };
-  });
+  const marks = Object.values(sketchPoints(sketch.profile));
+  const extent = extentOf([...paths, ...marks.map((m): Path => ({ id: "", start: m, segments: [], closed: false }))]);
+  const size = extent ? Math.max(extent.max[0] - extent.min[0], extent.max[1] - extent.min[1], 1e-9) : 1;
+  // A point is drawn as a small cross.
+  const arm = Math.max(size / 40, 0.5);
+  const crosses = marks.flatMap(([x, y]) => [
+    { points: [to3([x - arm, y]), to3([x + arm, y])], closed: false },
+    { points: [to3([x, y - arm]), to3([x, y + arm])], closed: false },
+  ]);
+  return [
+    ...paths.map((p) => {
+      const points = samplePath(p, size / 1000).map(to3);
+      // A closed path's last point is its first.
+      return { points: p.closed ? points.slice(0, -1) : points, closed: p.closed };
+    }),
+    ...crosses,
+  ];
 }
 
 /** The code that names region `index` of a sketch, e.g. for a pick in the view. */
@@ -238,8 +335,14 @@ export type Profile =
   /** Segment `ids[i]` runs from `points[i]` to the next point. */
   | { kind: "polygon"; points: [number, number][]; ids: string[] }
   | { kind: "circle"; center: [number, number]; radius: number; id: string }
-  /** Paths of lines, Bézier curves and arcs, e.g. of an SVG (`svg()`), what is filled, and what of the source couldn't be drawn. */
-  | { kind: "paths"; paths: Path[]; fills: Fill[]; warnings: string[]; error?: string };
+  /**
+   * Paths of lines, Bézier curves and arcs, e.g. of an SVG (`svg()`), what is filled, and what of the
+   * source couldn't be drawn; and points by id, e.g. where an instance pattern places its instances (`points()`).
+   */
+  | { kind: "paths"; paths: Path[]; fills: Fill[]; warnings: string[]; error?: string; points?: Readonly<Record<string, [number, number]>> };
+
+/** A sketch's points by id, on its plane (`points()`). */
+export const sketchPoints = (p: Profile): Readonly<Record<string, [number, number]>> => (p.kind === "paths" ? (p.points ?? {}) : {});
 
 // ---------- build context and trace ----------
 
@@ -291,6 +394,8 @@ export interface TraceEntry {
   names?: string[];
   /** The feature's result, if it is a sketch. */
   sketch?: Sketch;
+  /** The feature's result, if it is a construction plane or axis. */
+  datum?: Datum;
   /** What of its input it couldn't use, e.g. an SVG's elements that aren't drawn. */
   warnings?: string[];
   /** Milliseconds the feature took, and how many of them went into naming its result's faces and edges. */
@@ -395,6 +500,20 @@ export function beginBuild(options: BuildOptions): void {
     for (const calls of context.printing) calls.push([feature, printed]);
     return printed;
   });
+}
+
+/** The call that made each feature's result, to run again elsewhere, e.g. as an instance of a feature pattern. */
+const calls = new WeakMap<object, { definition: FeatureDefinition<Record<string, unknown>, unknown>; params: Record<string, unknown>; name: string }>();
+
+/** The call that made `result`, a feature's result, if it is one. */
+export const callOf = (result: unknown) => (typeof result === "object" && result !== null ? calls.get(result) : undefined);
+
+/**
+ * Runs a feature's build again with other parameters, as feature `name`, outside the build's trace:
+ * its references resolve against the bodies it gets, and a broken one throws as it would.
+ */
+export function rerun(definition: FeatureDefinition<Record<string, unknown>, unknown>, params: Record<string, unknown>, name: string): unknown {
+  return definition.build(params, makeContext(name, []), {});
 }
 
 /** Feature definitions whose calls may be reused: those whose result depends on their arguments alone, the library's own. */
@@ -538,12 +657,14 @@ export interface FeatureDefinition<P extends Record<string, unknown>, R> {
   inputs?(params: P): (Body | undefined)[];
   /** The result in a lenient build when the feature fails and has no input body to pass through. */
   fallback?(params: P, name: string, message: string, meta: FeatureMeta): R;
+  /** The result in a lenient build when the feature fails, in place of its first input, e.g. that input among several bodies it makes. */
+  failed?(inputs: Body[], name: string, meta: FeatureMeta): R | undefined;
   build(params: P, ctx: FeatureContext, meta: FeatureMeta): R;
 }
 
 export type Feature<P extends Record<string, unknown>, R> = ((params: P, meta?: FeatureMeta) => R) & { readonly definition: FeatureDefinition<P, R> };
 
-export function defineFeature<P extends Record<string, unknown>, R extends Body | Sketch | Record<string, Body>>(def: FeatureDefinition<P, R>): Feature<P, R> {
+export function defineFeature<P extends Record<string, unknown>, R extends Body | Sketch | Record<string, Body> | Datum>(def: FeatureDefinition<P, R>): Feature<P, R> {
   const call = (params: P, given: FeatureMeta = {}): R => {
     const meta = given.imported && !context.apart ? {} : given;
     if (context.stopAt !== undefined && meta.line !== undefined && meta.line >= context.stopAt) {
@@ -591,12 +712,13 @@ export function defineFeature<P extends Record<string, unknown>, R extends Body 
       const liveAtStart = context.live;
       try {
         outcome = { status: "ok", refs: entry.refs, value: def.build(params, makeContext(name, entry.refs), meta), failed: false };
+        if (typeof outcome.value === "object" && outcome.value !== null) calls.set(outcome.value, { definition: def as unknown as FeatureDefinition<Record<string, unknown>, unknown>, params, name });
         timed();
       } catch (error) {
         timed();
         const status = error instanceof FeatureError && error.refs.some((r) => r.status !== "ok") ? "broken" : "failed";
         const message = error instanceof Error ? error.message : String(error);
-        const passThrough = inputs[0] ?? def.fallback?.(params, name, message, meta);
+        const passThrough = def.failed?.(inputs, name, meta) ?? inputs[0] ?? def.fallback?.(params, name, message, meta);
         if (!context.lenient || !passThrough) {
           Object.assign(entry, { status, message, cost: entry.ms, after: [...context.live] });
           onFeature?.(entry, true);
@@ -638,6 +760,12 @@ function finish(entry: TraceEntry, outcome: Outcome, uses: Set<Body | Sketch> | 
     onFeature?.(entry, true);
     return outcome.value;
   }
+  if (isDatum(outcome.value)) {
+    entry.datum = outcome.value;
+    entry.after = [...context.live];
+    onFeature?.(entry, true);
+    return outcome.value;
+  }
   // A plain object of bodies is new in every call, as the model may change it.
   const result = outcome.value instanceof Body || outcome.value instanceof Sketch ? outcome.value : { ...(outcome.value as Record<string, Body>) };
   if (result instanceof Sketch) {
@@ -648,6 +776,7 @@ function finish(entry: TraceEntry, outcome: Outcome, uses: Set<Body | Sketch> | 
   if (uses) for (const b of bodies) if (!lineage.has(b)) lineage.set(b, [...uses]);
   // A body keeps the decals of the bodies it was made from, unless its feature gave it its own (research/21, "Decal").
   for (const b of bodies) if (!decalMap.has(b)) setDecals(b, entry.inputs.flatMap(decalsOf));
+  for (const b of bodies) if (!threadMap.has(b)) setThreads(b, entry.inputs.flatMap(threadsOf));
   // And where its first input lies, e.g. a fillet of a placed part moves with its joints (research/27).
   for (const b of bodies) if (!placementMap.has(b) && entry.inputs[0]) setPlacement(b, placementOf(entry.inputs[0]));
   if (bodies.length > 0) {

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, untrack, type JSX } from "solid-js";
-import { schemas } from "@patchwork-cad/features/schema";
+import { isFeatureType, schemas } from "@patchwork-cad/features/schema";
 import type { FeatureTrace } from "../../kernel/protocol.ts";
 import type { Span } from "../../model/analyze.ts";
 import type { Entry, FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
@@ -14,15 +14,12 @@ import markerSvg from "../../assets/timeline-marker.svg?raw";
 import { lanesHeight, type Columns, type LaneTarget } from "./laneGeometry.ts";
 import { ReturnGlyph, TimelineLanes, type NodeData } from "./TimelineLanes.tsx";
 import { NameField } from "./NameField.tsx";
+import { CadIcon } from "../icons.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
-
-// U+FE0E asks for the text form of each symbol: browsers may draw some as emoji, which ignore CSS colors.
-const GLYPHS: Record<string, string> = { sketch: "✎\uFE0E", extrude: "⬆\uFE0E", fillet: "◜\uFE0E", chamfer: "◸\uFE0E", combine: "⊕\uFE0E", move: "✥\uFE0E", decal: "▤\uFE0E", step: "◇\uFE0E", body: "◆\uFE0E" };
-
 
 /** Picks a version for the open feature, entry `index`'s only one if none is given; says why not, if not. */
 const pickEntry = (editor: Editor, index: number, version = editor.versionAt(index)) => {
-  editor.setNotice(version ? editor.pickVersion(version) : "That entry isn't one body or sketch.");
+  editor.setNotice(version ? editor.pickVersion(version) : editor.pickingFeature() ? "That entry isn't a feature with one body." : "That entry isn't one body or sketch.");
 };
 
 /** A feature's trace, with its status and message from the running build once that is done with it (research/23). */
@@ -79,7 +76,9 @@ function FeatureItem(props: { entry: FeatureEntry; states: BuildStates | undefin
       title={`${label()} ${names()}${trace()?.message ? `\n${trace()!.message}` : ""}${trace()?.unused ? UNUSED : ""}${took(props.entry.trace)}`}
       onClick={() => props.onSelect()}
     >
-      <span class="cad-editor__glyph">{GLYPHS[props.entry.type]}</span>
+      <span class="cad-editor__glyph">
+        <CadIcon name={schemas[props.entry.type].icon} />
+      </span>
       <span>{names()}</span>
     </button>
   );
@@ -101,7 +100,9 @@ function ScriptItem(props: { entry: ScriptEntry; states: BuildStates | undefined
       title={`Custom Script, lines ${props.entry.lines.join("–")}`}
       onClick={() => props.onSelect()}
     >
-      <span class="cad-editor__glyph">{"{ }"}</span>
+      <span class="cad-editor__glyph">
+        <CadIcon name="code" />
+      </span>
       <span>
         lines {props.entry.lines[0]}–{props.entry.lines[1]}
       </span>
@@ -114,7 +115,7 @@ function ScriptItem(props: { entry: ScriptEntry; states: BuildStates | undefined
             data-build={props.states ? (props.states.running?.name === f.name ? "running" : props.states.done.has(f.name) ? "done" : "waiting") : undefined}
             title={`${f.type} ${f.name}${live(f, props.states)?.message ? `\n${live(f, props.states)!.message}` : ""}${f.unused ? UNUSED : ""}${took(f)}`}
           >
-            {GLYPHS[f.type]} {f.name}
+            {isFeatureType(f.type) ? <CadIcon name={schemas[f.type].icon} size={12} /> : null} {f.name}
           </span>
         )}
       </For>
@@ -251,7 +252,7 @@ export function Timeline(props: {
    */
   const selectEntry = (index: number, toggle: boolean, version?: string) => {
     if (!entryAt(index)) return;
-    if (editor.pickingVersion()) return pickEntry(editor, index, version);
+    if (editor.pickingEntry()) return pickEntry(editor, index, version);
     const item = { kind: "entry", index } as const;
     editor.select(toggle && editor.isSelected(item) ? undefined : item, "timeline");
   };
@@ -305,7 +306,7 @@ export function Timeline(props: {
       return editor.pickedVersions().includes(version) ? "true" : undefined;
     },
     get "data-pickable"() {
-      return editor.pickingVersion() ? (editor.pickable(version) ? "true" : "false") : undefined;
+      return editor.pickingEntry() ? (editor.pickable(version) ? "true" : "false") : undefined;
     },
     get "data-peer"() {
       return peerColor(index) ? "true" : undefined;
@@ -479,7 +480,7 @@ export function Timeline(props: {
       return version && editor.pickedVersions().includes(version) ? "true" : undefined;
     },
     get "data-pickable"() {
-      if (!editor.pickingVersion()) return undefined;
+      if (!editor.pickingEntry()) return undefined;
       const version = editor.versionAt(index);
       return version && editor.pickable(version) ? "true" : "false";
     },
@@ -721,8 +722,8 @@ export function Timeline(props: {
               title={`The model's parameters: ${parameters().count}`}
               onClick={() => parameters().onOpen()}
             >
-              <span class="cad-editor__glyph" aria-hidden="true">
-                ƒ
+              <span class="cad-editor__glyph">
+                <CadIcon name="params" />
               </span>
               <span>params</span>
             </button>

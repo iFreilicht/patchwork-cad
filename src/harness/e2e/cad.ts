@@ -78,7 +78,11 @@ export async function openCode(page: Page): Promise<void> {
 export async function hideSidebars(page: Page): Promise<void> {
   for (const name of ["Hide sidebar", "Hide context sidebar"]) {
     const button = page.getByRole("button", { name, exact: true });
-    if (await button.isVisible()) await button.click();
+    if (!(await button.isVisible())) continue;
+    // Patchwork may close a sidebar itself while it boots, between the check and the click: then it is hidden already.
+    await button.click({ timeout: 3_000 }).catch(async (error: unknown) => {
+      if (await button.isVisible()) throw error;
+    });
   }
 }
 
@@ -192,7 +196,48 @@ export async function chooseField(page: Page, label: string, value: string): Pro
 }
 
 /** The toolbar's group of each feature it adds. */
-const TOOL_GROUPS: Record<string, string> = { Sketch: "Create", Extrude: "Create", Fillet: "Modify", Chamfer: "Modify", Combine: "Modify", Move: "Modify", Rigid: "Assemble", Revolute: "Assemble", Slider: "Assemble", Cylindrical: "Assemble", "Pin-slot": "Assemble", Planar: "Assemble", Ball: "Assemble" };
+const TOOL_GROUPS: Record<string, string> = {
+  Sketch: "Create",
+  Extrude: "Create",
+  Revolve: "Create",
+  Sweep: "Create",
+  Loft: "Create",
+  Hole: "Create",
+  Thread: "Create",
+  Rib: "Create",
+  Emboss: "Create",
+  Box: "Create",
+  Cylinder: "Create",
+  Sphere: "Create",
+  Torus: "Create",
+  "Offset face": "Modify",
+  Mirror: "Create",
+  "Linear pattern": "Create",
+  "Circular pattern": "Create",
+  "Instance pattern": "Create",
+  Fillet: "Modify",
+  Chamfer: "Modify",
+  Shell: "Modify",
+  Draft: "Modify",
+  Split: "Modify",
+  Combine: "Modify",
+  Move: "Modify",
+  Rotate: "Modify",
+  Scale: "Modify",
+  Copy: "Modify",
+  "Offset plane": "Construct",
+  "Plane at angle": "Construct",
+  "Plane through points": "Construct",
+  "Axis through points": "Construct",
+  "Axis of two planes": "Construct",
+  Rigid: "Assemble",
+  Revolute: "Assemble",
+  Slider: "Assemble",
+  Cylindrical: "Assemble",
+  "Pin-slot": "Assemble",
+  Planar: "Assemble",
+  Ball: "Assemble",
+};
 
 /** A feature the toolbar adds, whose click opens its group's menu and clicks its item there; or another of its buttons, e.g. Code. */
 export const toolbarButton = (page: Page, label: string) => ({

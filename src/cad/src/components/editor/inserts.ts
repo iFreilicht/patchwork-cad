@@ -43,6 +43,8 @@ export interface Role {
   title: string;
   /** What documents it takes, e.g. in the toolbar's Insert menu. */
   takes: string;
+  /** Its icon in the toolbar's Insert menu, by its name in the editor's icons. */
+  icon: string;
   allows(value: unknown, path: boolean): boolean;
 }
 
@@ -71,18 +73,18 @@ export function callsAsModel(value: unknown): boolean {
 
 export const ROLES: readonly Role[] = [
   // Another model's bodies, placed on this one's by a joint (research/27).
-  { id: "part", label: "Part", title: "Add its bodies, to place them by joints", takes: "a CAD model", allows: (value, path) => !path && isModel(value) },
+  { id: "part", label: "Part", title: "Add its bodies, to place them by joints", takes: "a CAD model", icon: "component", allows: (value, path) => !path && isModel(value) },
   // The curves of an SVG in a sketch, to extrude (research/21, "Sketch from a drawing").
-  { id: "sketch", label: "Sketch", title: "Draw its curves in a sketch, to extrude them", takes: "an SVG drawing", allows: (value, path) => !path && isFile(value) && fileKind(value) === "svg" },
+  { id: "sketch", label: "Sketch", title: "Draw its curves in a sketch, to extrude them", takes: "an SVG drawing", icon: "svg", allows: (value, path) => !path && isFile(value) && fileKind(value) === "svg" },
   // A STEP file's shapes as a body (research/21, "Files as modules").
-  { id: "body", label: "Body", title: "Make a body of its shapes", takes: "a STEP file", allows: (value, path) => !path && isFile(value) && fileKind(value) === "step" },
+  { id: "body", label: "Body", title: "Make a body of its shapes", takes: "a STEP file", icon: "import", allows: (value, path) => !path && isFile(value) && fileKind(value) === "step" },
   // An image on a face, part of the product (research/21, "Decal").
-  { id: "decal", label: "Decal", title: "Put it on a face, as part of the model", takes: "an image", allows: (value, path) => !path && isImage(value) },
+  { id: "decal", label: "Decal", title: "Put it on a face, as part of the model", takes: "an image", icon: "decal", allows: (value, path) => !path && isImage(value) },
   // An image on a plane, drawn in the view only (research/21, "Canvas").
-  { id: "canvas", label: "Canvas", title: "Show it on a plane, to trace or compare", takes: "an image or a document", allows: (value, path) => !path && (isImage(value) || (value as { "@patchwork"?: { type?: unknown } } | undefined)?.["@patchwork"]?.type !== "cad-model") },
-  { id: "import", label: "Import", title: "Import it in the code", takes: "data, code or a file", allows: (value, path) => path || importKinds(value).length > 0 },
+  { id: "canvas", label: "Canvas", title: "Show it on a plane, to trace or compare", takes: "an image or a document", icon: "canvas", allows: (value, path) => !path && (isImage(value) || (value as { "@patchwork"?: { type?: unknown } } | undefined)?.["@patchwork"]?.type !== "cad-model") },
+  { id: "import", label: "Import", title: "Import it in the code", takes: "data, code or a file", icon: "code", allows: (value, path) => path || importKinds(value).length > 0 },
   // A view of the whole document, which the embed frame shows (research/21, "Annotation").
-  { id: "annotation", label: "Annotation", title: "Show it at a place on the model", takes: "any document", allows: (_, path) => !path },
+  { id: "annotation", label: "Annotation", title: "Show it at a place on the model", takes: "any document", icon: "annotation", allows: (_, path) => !path },
 ];
 
 /** A number field a value is dropped on: a feature's argument, a parameter's default, or a configuration's value. */

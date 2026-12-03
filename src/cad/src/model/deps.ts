@@ -10,8 +10,8 @@ import { JOINT_KINDS } from "@patchwork-cad/features/motion";
 
 /**
  * How an entry uses a name:
- * - `consume`: the body a fillet, chamfer or joining/cutting extrude works on (`body:`, `target:`), or the part a joint places
- * - `read`: the body a sketch's plane lies on (`body:` of a sketch), that a move copies, or a joint's base (research/27)
+ * - `consume`: the body a fillet, chamfer, shell, draft, move, rotation, scale, mirror, pattern or joining/cutting extrude works on (`body:`, `target:`), or the part a joint places
+ * - `read`: the body a sketch's plane lies on (`body:` of a sketch), that a copy copies, a joint's base (research/27), or one a feature only measures, e.g. the body of a revolution's axis
  * - `tool`: a body a combine consumes besides its target (an element of `tools:`), which ends its chain there
  * - `return`: an identifier `main` returns
  * - `hard`: anything else, e.g. `sketch: sketch1`, `notch.side.c` or Custom Script code
@@ -44,10 +44,35 @@ export interface Graph {
 const VERSION_PARAMS: Record<string, Record<string, "consume" | "read" | "tool">> = {
   fillet: { body: "consume" },
   chamfer: { body: "consume" },
-  extrude: { target: "consume" },
+  shell: { body: "consume" },
+  draft: { body: "consume", planeBody: "read" },
+  split: { body: "consume", planeBody: "read", tool: "read" },
+  hole: { body: "consume" },
+  thread: { body: "consume" },
+  rib: { body: "consume" },
+  emboss: { body: "consume" },
+  offsetFace: { body: "consume" },
+  box: { target: "consume", planeBody: "read" },
+  cylinder: { target: "consume", planeBody: "read" },
+  sphere: { target: "consume" },
+  torus: { target: "consume", planeBody: "read" },
+  extrude: { target: "consume", toBody: "read" },
+  revolve: { target: "consume", axisBody: "read" },
+  sweep: { target: "consume", pathBody: "read" },
+  loft: { target: "consume" },
   combine: { target: "consume", tools: "tool" },
   sketch: { body: "read" },
-  move: { body: "read" },
+  offsetPlane: { planeBody: "read" },
+  anglePlane: { axisBody: "read", planeBody: "read" },
+  planesAxis: { planeBody: "read", plane2Body: "read" },
+  move: { body: "consume" },
+  rotate: { body: "consume", axisBody: "read" },
+  scale: { body: "consume" },
+  copy: { body: "read" },
+  mirror: { body: "consume", planeBody: "read" },
+  linearPattern: { body: "consume" },
+  circularPattern: { body: "consume", axisBody: "read" },
+  instancePattern: { body: "consume" },
   delay: { body: "consume" },
   // A joint consumes the part it places and reads its base (research/27).
   ...Object.fromEntries(JOINT_KINDS.map((kind) => [kind, { base: "read", part: "consume" } as const])),

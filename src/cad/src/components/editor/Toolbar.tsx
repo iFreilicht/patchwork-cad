@@ -4,17 +4,45 @@ import { ROLES, type Role } from "./inserts.ts";
 import { Menu, type MenuItem } from "./Menu.tsx";
 import type { Editor, ToolbarType } from "./state.ts";
 
-/** The toolbar's groups, as Fusion's Solid tab has them: what makes bodies, what changes them, what comes from documents, what places parts. */
-type Group = "Create" | "Modify" | "Insert" | "Assemble";
+/** The toolbar's groups, as Fusion's Solid tab has them: what makes bodies, what changes them, planes and axes to place them by, what comes from documents, what places parts. */
+type Group = "Create" | "Modify" | "Construct" | "Insert" | "Assemble";
 
-/** The group of each feature the toolbar adds; every one has one. A move makes a copy, but is in Modify, where Fusion has Move/Copy. */
+/** The group of each feature the toolbar adds; every one has one. Copy is in Modify, where Fusion has Move/Copy. */
 const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
   sketch: "Create",
   extrude: "Create",
+  revolve: "Create",
+  sweep: "Create",
+  loft: "Create",
+  hole: "Create",
+  thread: "Create",
+  rib: "Create",
+  emboss: "Create",
+  box: "Create",
+  cylinder: "Create",
+  sphere: "Create",
+  torus: "Create",
   fillet: "Modify",
   chamfer: "Modify",
+  shell: "Modify",
+  draft: "Modify",
+  offsetFace: "Modify",
+  split: "Modify",
   combine: "Modify",
   move: "Modify",
+  rotate: "Modify",
+  scale: "Modify",
+  copy: "Modify",
+  // Fusion has them in Create: they make new material.
+  mirror: "Create",
+  linearPattern: "Create",
+  circularPattern: "Create",
+  instancePattern: "Create",
+  offsetPlane: "Construct",
+  anglePlane: "Construct",
+  pointsPlane: "Construct",
+  pointsAxis: "Construct",
+  planesAxis: "Construct",
   rigid: "Assemble",
   revolute: "Assemble",
   slider: "Assemble",
@@ -24,7 +52,7 @@ const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
   ball: "Assemble",
 };
 
-const GROUPS: readonly Group[] = ["Create", "Modify", "Insert", "Assemble"];
+const GROUPS: readonly Group[] = ["Create", "Modify", "Construct", "Insert", "Assemble"];
 
 /**
  * Adds features at the timeline marker, from a menu per group, those with a form; body() adopts
@@ -37,8 +65,8 @@ export function Toolbar(props: { editor: Editor; codeOpen: boolean; onToggleCode
   const [open, setOpen] = createSignal<{ group: Group; at: { x: number; y: number }; button: HTMLButtonElement }>();
   const items = (group: Group): MenuItem[] =>
     group === "Insert"
-      ? [{ label: "Any document…", run: () => props.onInsert(undefined) }, ...ROLES.map((r): MenuItem => ({ label: `${r.label}…`, detail: r.takes, run: () => props.onInsert(r.id) }))]
-      : (Object.keys(GROUP_OF) as ToolbarType[]).filter((t) => GROUP_OF[t] === group).map((type) => ({ label: schemas[type].label, run: () => props.editor.insert(type) }));
+      ? [{ label: "Any document…", icon: "open", run: () => props.onInsert(undefined) }, ...ROLES.map((r): MenuItem => ({ label: `${r.label}…`, detail: r.takes, icon: r.icon, run: () => props.onInsert(r.id) }))]
+      : (Object.keys(GROUP_OF) as ToolbarType[]).filter((t) => GROUP_OF[t] === group).map((type) => ({ label: schemas[type].label, icon: schemas[type].icon, run: () => props.editor.insert(type) }));
   /** The group whose menu a press elsewhere just closed: a press on its own button closes it, and the click that follows doesn't open it again. */
   let closed: { group: Group; at: number } | undefined;
   const toggle = (group: Group, button: HTMLButtonElement) => {
