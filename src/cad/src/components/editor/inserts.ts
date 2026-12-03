@@ -49,6 +49,26 @@ export interface Role {
 /** Whether a document is a CAD model. */
 const isModel = (value: unknown) => (value as { "@patchwork"?: { type?: unknown } } | undefined)?.["@patchwork"]?.type === "cad-model";
 
+/** Whether a document is code: a CAD model or a JS file, which the browser lists as Models & Code. */
+export const isCode = (value: unknown): boolean => isModel(value) || (isFile(value) && fileKind(value) === "js");
+
+const callable = new WeakMap<object, boolean>();
+/** Whether `model()` can call a document (research/27, "Other models as parts"): code that exports a `main` by default, as a CAD model does. */
+export function callsAsModel(value: unknown): boolean {
+  if (!isCode(value) || typeof value !== "object" || value === null) return false;
+  let known = callable.get(value);
+  if (known === undefined) {
+    try {
+      const code = isFile(value) ? fileText(value) : undefined;
+      known = code !== undefined && analyze(code).main !== undefined;
+    } catch {
+      known = false;
+    }
+    callable.set(value, known);
+  }
+  return known;
+}
+
 export const ROLES: readonly Role[] = [
   // Another model's bodies, placed on this one's by a joint (research/27).
   { id: "part", label: "Part", title: "Add its bodies, to place them by joints", takes: "a CAD model", allows: (value, path) => !path && isModel(value) },
@@ -70,7 +90,7 @@ export type ValueTarget = { kind: "argument"; feature: string; param: string; la
 
 /** Where a drop lands, by the `data-drop` of the element under the pointer and its `data-drop-value`. */
 export type DropTarget =
-  | { kind: "import" | "insert" | "document" | "refuse"; element: Element | undefined }
+  | { kind: "import" | "insert" | "document" | "model" | "refuse"; element: Element | undefined }
   | { kind: "value"; element: Element; target: ValueTarget }
   | { kind: "face"; element: Element; face: Entity };
 
@@ -177,6 +197,8 @@ export interface Inserts {
   targetLabel(target: ValueTarget): string;
   /** What JS file `doc` exports, as far as it is JSON, at the version the model imports it at, else its current one; rejects with what it threw. */
   exportsOf(doc: AutomergeUrl): Promise<unknown>;
+  /** Makes the model of `url` the one the open `model()` calls: imported as code, pinned, unless it is already. */
+  useAsModel(url: string, name: string | undefined): Promise<void>;
 }
 
 /** How long a drag may leave the editor's elements before its highlight goes: Safari's `dragleave` has no `relatedTarget`, and every element boundary looks like leaving. */
@@ -402,6 +424,27 @@ export function createInserts(props: {
   };
 
   /**
+   * Makes the open `model()` call the model of `url` (research/27, "Other models as parts"): its
+   * import as a module, `import * as lid_model from …`, if the code has one, else a new one, pinned,
+   * and `of` in one change.
+   */
+  const useAsModel = async (url: string, name: string | undefined) => {
+    if (docOf(url) === docOf(handle.url)) return editor.setNotice("A model can't call itself.");
+    const loaded = await load(url as AutomergeUrl).catch((error: unknown) => ({ problem: String((error as Error)?.message ?? error) }));
+    if ("problem" in loaded) return editor.setNotice(`${titleOf(url, name)} can't be read: ${loaded.problem}.`);
+    if (!callsAsModel(loaded.value)) return editor.setNotice(`${titleOf(url, name)} isn't a model, which Model takes.`);
+    let importable = true;
+    const done = editor.editOpen((call, analysis, source) => {
+      const existing = documentStatements(source, analysis.program).find((s) => s.id === documentId(url, undefined) && s.name && s.node.type === "ImportDeclaration" && s.node.specifiers[0]?.type === "ImportNamespaceSpecifier")?.name;
+      const local = existing ?? importName(`${baseName(url as AutomergeUrl, loaded.value, name)} model`, namesIn(analysis));
+      const imported = existing ? undefined : defaultImport(url as AutomergeUrl, loaded.value, loaded.heads, local);
+      if (!existing && imported?.binding.kind !== "namespace") return ((importable = false), []);
+      return [...setProp(call, "of", local), ...(imported ? insertImports(source, analysis.program, [imported]) : [])];
+    });
+    editor.setNotice(done && importable ? undefined : `${titleOf(url, name)} can't be imported as a module.`);
+  };
+
+  /**
    * Puts an image on a face as a decal at the timeline marker (research/21, "Decal"): on the face it was
    * dropped on, centred where it was dropped, half as wide as the model; elsewhere, on the body a new
    * feature works on, whose face is picked next. Imported as bytes, an SVG as text, once. The import
@@ -601,6 +644,8 @@ export function createInserts(props: {
         return target && !node.querySelector("input:disabled") ? { kind: "value", element: node, target } : { kind: "refuse", element: undefined };
       }
       if (kind === "document") return { kind: "document", element: node };
+      // The model a model() calls (research/27, "Other models as parts").
+      if (kind === "model") return node.querySelector("input:disabled") ? { kind: "refuse", element: undefined } : { kind: "model", element: node };
       if (kind === "import" || kind === "insert") return input ? { kind: "refuse", element: undefined } : { kind, element: node };
       if (node.matches("input, textarea, select")) input = true;
       // A face of the model, which a document is pinned to (research/21, "Annotation").
@@ -621,6 +666,7 @@ export function createInserts(props: {
     if (target.kind === "import") return imported ? `Select ${title}` : docs.length > 1 ? `Import ${title} and ${docs.length - 1} more` : `Import ${title}`;
     if (target.kind === "value") return (target.target.kind === "override" ? `Link ${title} to ${target.target.key}` : `Use ${title} for ${targetLabel(target.target)}`) + others;
     if (target.kind === "document") return (pending() ? `Insert ${title}` : `Replace with ${title}`) + others;
+    if (target.kind === "model") return `Use ${title} as the model${others}`;
     if (target.kind === "insert") return `Insert ${title}${others}`;
     if (target.kind === "face") {
       const role = first ? preselects(target, props.info(docOf(first.url) ?? first.url).value) : "annotation";
@@ -647,7 +693,7 @@ export function createInserts(props: {
     if (!kind || !event.dataTransfer) return;
     const target = targetOf(event);
     if (!target) return end();
-    const takes = kind === "documents" ? target.kind !== "refuse" : kind === "text" && (target.kind === "insert" || target.kind === "face" || target.kind === "value" || target.kind === "document") && !target.element?.closest("[data-drop=import]");
+    const takes = kind === "documents" ? target.kind !== "refuse" : kind === "text" && (target.kind === "insert" || target.kind === "face" || target.kind === "value" || target.kind === "document" || target.kind === "model") && !target.element?.closest("[data-drop=import]");
     if (kind === "text" && !takes) return;
     // Accepted, or refused so that no field or the code pane takes the URL as text.
     event.preventDefault();
@@ -684,6 +730,7 @@ export function createInserts(props: {
     if (target.kind === "import") return void importDocuments(docs);
     editor.setNotice(others);
     if (target.kind === "value") return void dropValue(first, target.target);
+    if (target.kind === "model") return void useAsModel(first.url, first.name);
     if (target.kind === "face") return void dropOnFace(first, target.face, props.pointAt(event.clientX, event.clientY));
     if (target.kind === "document") {
       const s = editor.selection();
@@ -791,6 +838,7 @@ export function createInserts(props: {
       });
     },
     choose,
+    useAsModel,
     async pick(path) {
       const p = pending();
       const d = p && documentOf(p);

@@ -419,6 +419,20 @@ function FileField(props: FieldProps) {
 }
 
 /**
+ * The model a `model()` calls, as code (research/27, "Other models as parts"): Select document picks
+ * one in the browser's documents, where those it can call stand out, and a document dropped here is
+ * used too; either imports it as a module if the code doesn't yet.
+ */
+function ModelField(props: FieldProps) {
+  return (
+    <div class="cad-editor__refs" data-drop="model">
+      <ExpressionInput label={props.spec.label} value={textOf(props.source, propNode(props.entry.call, props.name))} disabled={props.disabled} onCommit={(t) => setParam(props.editor, props.name, t, false)} />
+      <PickButton editor={props.editor} param={props.name} kind="document" multi={false} disabled={props.disabled} label="Select document" />
+    </div>
+  );
+}
+
+/**
  * An extrusion that starts to join or cut needs a target: the body its sketch lies on, as in Fusion,
  * or else the one the user picks next.
  */
@@ -527,7 +541,7 @@ function ReferenceChip(props: { code: string; diagnostic: RefDiagnostic | undefi
   );
 }
 
-export function PickButton(props: { editor: Editor; param: string; kind: "face" | "edge" | "body" | "sketch" | "version" | "region" | "connector"; multi: boolean; disabled: boolean; label?: string }) {
+export function PickButton(props: { editor: Editor; param: string; kind: "face" | "edge" | "body" | "sketch" | "version" | "region" | "connector" | "document"; multi: boolean; disabled: boolean; label?: string }) {
   const active = () => props.editor.pickTarget()?.param === props.param;
   return (
     <button
@@ -938,8 +952,9 @@ function Field(props: FieldProps): JSX.Element {
     case "point":
       return <PointField {...props} />;
     case "file":
-    case "module":
       return <FileField {...props} />;
+    case "module":
+      return <ModelField {...props} />;
     case "params":
       return <ModelParamsField {...props} spec={spec} />;
     case "connector":

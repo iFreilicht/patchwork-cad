@@ -57,9 +57,10 @@ export interface PickTarget {
    * A face or edge of a body, or a body or sketch as a whole, which is picked as its variable
    * (research/15, "Availability"); `version` is either, e.g. for the return (`param: "return"`);
    * `region` a region of the open extrusion's sketch (research/21, "Sketch from a drawing");
-   * `connector` a face or an edge, a joint's connector (research/27).
+   * `connector` a face or an edge, a joint's connector (research/27); `document` a model in the
+   * browser's documents, which `model()` calls (research/27, "Other models as parts").
    */
-  kind: EntityKind | "body" | "sketch" | "version" | "region" | "connector";
+  kind: EntityKind | "body" | "sketch" | "version" | "region" | "connector" | "document";
   /** Whether picks are added to a list (edges, tools) or replace the value (a sketch plane, a target). */
   multi: boolean;
 }

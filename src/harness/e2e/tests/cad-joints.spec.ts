@@ -427,3 +427,59 @@ export default function main({ width, height }) {
   await expect.poll(() => modelSource(page)).toContain("const { lid } = model({ of: partsModel });");
   await expect(timelineEntry(page, "lid")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
 });
+
+test("models and code have a section of their own; Select document picks the model a model() calls among them, and a drop on Model does too", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  const parts = (x: number) => `import { sketch, plane, rect, extrude } from "@patchwork-cad/features";
+export const defaultParams = { width: 15 };
+export default function main({ width }) {
+  const lid = extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [${x}, 0], to: [${x} + width, 10] }) }), distance: 3 });
+  return { lid };
+}
+`;
+  await open(page, model(), "block");
+  const docs = await sidebarDocuments(page, {
+    Parts: { data: { "@patchwork": { type: "cad-model" }, title: "Parts", content: parts(65), mimeType: "application/javascript", cad: {} } },
+    Bracket: { data: { "@patchwork": { type: "cad-model" }, title: "Bracket", content: parts(-40), mimeType: "application/javascript", cad: {} } },
+    Helpers: { file: "helpers.js", mimeType: "application/javascript", text: "export const gap = 2;\n" },
+    Notes: { data: { title: "Notes", gap: 2 } },
+  });
+  await drag(page, "Parts", await pointNear(page, "plate", [30, 20, 6]));
+  await page.locator('.cad-editor__dialog[data-feature="insert"]').getByRole("radio", { name: "Part" }).click();
+  await expect.poll(() => modelSource(page)).toContain("  const { lid } = model({ of: partsModel });");
+  await page.keyboard.press("Escape");
+
+  // Models and JS files under Models & Code, data under Documents.
+  const section = (heading: string) => page.locator(".cad-editor__documents").filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
+  for (const title of ["Bracket", "Helpers", "Notes"]) {
+    await drag(page, title, page.locator(".cad-editor__documents").first());
+    await expect(page.locator(".cad-editor__document-row", { hasText: title })).toHaveCount(1);
+  }
+  await expect(section("Models & Code").locator(".cad-editor__document-row")).toHaveCount(3);
+  for (const title of ["Parts", "Bracket", "Helpers"]) await expect(section("Models & Code").locator(".cad-editor__document-row", { hasText: title })).toHaveCount(1);
+  await expect(section("Documents").locator(".cad-editor__document-row")).toHaveText([/Notes/]);
+
+  // Select document: the models stand out, the rest fade; a click on one uses it, through its import.
+  await timelineEntry(page, "lid").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "lid");
+  await dialog(page).getByRole("button", { name: "Select document" }).click();
+  await expect(status(page)).toContainText("Select a model in Models & Code");
+  const row = (title: string) => page.locator(".cad-editor__document-row", { hasText: title });
+  for (const [title, pickable] of [["Parts", "true"], ["Bracket", "true"], ["Helpers", "false"], ["Notes", "false"]] as const) await expect(row(title)).toHaveAttribute("data-pickable", pickable);
+  await row("Notes").locator(".cad-editor__browser-name").click({ force: true });
+  expect(await modelSource(page)).toContain("model({ of: partsModel })");
+  await row("Bracket").locator(".cad-editor__browser-name").click();
+  const bracket = /import \* as (\w+) from "[^"]+";/g;
+  await expect.poll(() => modelSource(page)).toMatch(/model\(\{ of: bracket \}\)/);
+  expect([...(await modelSource(page)).matchAll(bracket)].map((m) => m[1])).toEqual(["partsModel", "bracket", "helpers"]);
+  await expect(row("Parts")).not.toHaveAttribute("data-pickable", /./);
+  await expect(timelineEntry(page, "lid")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+  await expect.poll(async () => (await faceNear(page, "lid", [-32.5, 5, 3])).at[0]!, { timeout: 30_000 }).toBeLessThan(-20);
+
+  // Dropped on Model, a model is used too: through its import, which there is.
+  await drag(page, "Parts", dialog(page).locator('[data-param="of"] [data-drop="model"]'));
+  await expect.poll(() => modelSource(page)).toContain("model({ of: partsModel })");
+  expect((await modelSource(page)).match(new RegExp(docs["Parts"]!, "g"))).toHaveLength(1);
+});

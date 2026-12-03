@@ -1922,6 +1922,23 @@
   font-family: var(--cad-model-family);
 }
 
+/* While a field picks a document, e.g. the model a model() calls: those it takes stand out, the others fade. */
+.cad-editor__document-row[data-pickable="true"] {
+  box-shadow: inset 2px 0 0 var(--cad-model-accent);
+}
+
+.cad-editor__document-row[data-pickable="true"] .cad-editor__browser-name {
+  cursor: crosshair;
+}
+
+.cad-editor__document-row[data-pickable="false"] {
+  opacity: 0.4;
+}
+
+.cad-editor__document-row[data-pickable="false"] .cad-editor__browser-name {
+  cursor: not-allowed;
+}
+
 .cad-editor__document-state[data-state="newer"] {
   color: var(--cad-model-accent-text);
 }

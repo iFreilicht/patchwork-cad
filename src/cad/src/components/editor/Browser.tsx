@@ -12,6 +12,7 @@ import { Menu, type MenuItem } from "./Menu.tsx";
 import { NameField } from "./NameField.tsx";
 import type { Editor, Selectable } from "./state.ts";
 import { rowDragUrl, type DocumentRow, type Documents } from "./documents.ts";
+import { callsAsModel, isCode } from "./inserts.ts";
 import { Icon } from "../icons.tsx";
 import { anchorLabel } from "../../model/annotations.ts";
 import { planeLabel } from "../../model/canvases.ts";
@@ -217,6 +218,8 @@ export function Browser(props: {
   /** Whether a document is dragged over the editor. */
   dragging: boolean;
   canvases: CanvasesSection;
+  /** Picks a document's row for the field that picks documents, the model a `model()` calls (research/27, "Other models as parts"). */
+  onPickDocument: (row: DocumentRow) => void;
 }) {
   let aside!: HTMLElement;
   const [renaming, setRenaming] = createSignal<string>();
@@ -244,7 +247,10 @@ export function Browser(props: {
   ];
   // Canvases have a section of their own, with an eye each.
   const canvasRows = () => props.documents.rows().filter((r) => r.role === "canvas");
-  const documentRows = () => props.documents.rows().filter((r) => r.role !== "canvas");
+  // Models and JS files, which the model calls, apart from the documents it reads data and files from.
+  const isCodeRow = (r: DocumentRow) => (r.role === "import" || r.role === "indirect") && (r.module?.kind === "js" || isCode(props.documents.info(r).value));
+  const codeRows = () => props.documents.rows().filter(isCodeRow);
+  const documentRows = () => props.documents.rows().filter((r) => r.role !== "canvas" && !isCodeRow(r));
   const at = () => {
     const n = props.editor.timeline().entries.length;
     if (props.editor.pickingAt() !== undefined) return `Before ${props.editor.open()?.name ?? "the open feature"}`;
@@ -262,11 +268,14 @@ export function Browser(props: {
           <BodyList editor={props.editor} bodies={props.bodies} kind="sketch" state={state} />
         </Show>
         <Show when={canvasRows().length > 0}>
-          <DocumentList heading="Canvases" rows={canvasRows()} canvases={props.canvases} documents={props.documents} editor={props.editor} openMenu={(m) => setMenu(m)} peers={() => props.peers} dragFrom={() => aside} />
+          <DocumentList heading="Canvases" rows={canvasRows()} canvases={props.canvases} documents={props.documents} editor={props.editor} openMenu={(m) => setMenu(m)} peers={() => props.peers} dragFrom={() => aside} onPick={props.onPickDocument} />
+        </Show>
+        <Show when={codeRows().length > 0}>
+          <DocumentList heading="Models & Code" rows={codeRows()} documents={props.documents} editor={props.editor} openMenu={(m) => setMenu(m)} peers={() => props.peers} dragFrom={() => aside} onPick={props.onPickDocument} />
         </Show>
         {/* While a document is dragged, also when the model refers to none: a drop there imports it (research/21). */}
         <Show when={documentRows().length > 0 || props.dragging}>
-          <DocumentList heading="Documents" rows={documentRows()} documents={props.documents} editor={props.editor} openMenu={(m) => setMenu(m)} peers={() => props.peers} dragFrom={() => aside} />
+          <DocumentList heading="Documents" rows={documentRows()} documents={props.documents} editor={props.editor} openMenu={(m) => setMenu(m)} peers={() => props.peers} dragFrom={() => aside} onPick={props.onPickDocument} />
         </Show>
         <ViewList section={props.views} editor={props.editor} renaming={renaming} setRenaming={setRenaming} openMenu={(m) => setMenu(m)} dragFrom={() => aside} peers={() => props.peers} />
         <ConfigurationList params={props.params} onHover={props.onHoverConfiguration} embed={props.embedConfiguration} editor={props.editor} renaming={renaming} setRenaming={setRenaming} openMenu={(m) => setMenu(m)} dragFrom={() => aside} peers={() => props.peers} />
@@ -658,7 +667,7 @@ export function documentActions(documents: Documents, row: DocumentRow): (MenuIt
  * "Canvas") are a list of their own, by their names, each with an eye that shows or hides it for
  * this user only, as bodies have.
  */
-function DocumentList(props: { heading: string; rows: DocumentRow[]; canvases?: CanvasesSection; documents: Documents; editor: Editor; openMenu: OpenMenu; peers: () => BrowserPeer[]; dragFrom: () => HTMLElement }) {
+function DocumentList(props: { heading: string; rows: DocumentRow[]; canvases?: CanvasesSection; documents: Documents; editor: Editor; openMenu: OpenMenu; peers: () => BrowserPeer[]; dragFrom: () => HTMLElement; onPick: (row: DocumentRow) => void }) {
   const name = (row: DocumentRow) => row.canvas?.name ?? props.documents.title(row);
   const open = (row: DocumentRow, x: number, y: number) => {
     const c = row.canvas;
@@ -685,6 +694,9 @@ function DocumentList(props: { heading: string; rows: DocumentRow[]; canvases?: 
               return parent && props.documents.title(parent);
             };
             const visible = () => (row().canvas && props.canvases ? props.canvases.visible(row().canvas!.id) : undefined);
+            // While a field picks a document, those it takes stand out and a click picks one; the others fade.
+            const picking = () => props.editor.pickTarget()?.kind === "document";
+            const pickable = () => picking() && (row().role === "import" || row().role === "indirect") && callsAsModel(info().value);
             const placement = () => {
               const c = row().canvas;
               const placed = c && props.canvases?.placed().find((x) => x.canvas.id === c.id);
@@ -700,6 +712,7 @@ function DocumentList(props: { heading: string; rows: DocumentRow[]; canvases?: 
                 data-name={name(row())}
                 data-state={state().state}
                 data-visible={visible() === undefined ? undefined : visible() ? "true" : "false"}
+                data-pickable={picking() ? (pickable() ? "true" : "false") : undefined}
                 data-selected={selected() ? "true" : undefined}
                 data-hovered={hovered() ? "true" : undefined}
                 data-peer={peer() ? "true" : undefined}
@@ -750,7 +763,8 @@ function DocumentList(props: { heading: string; rows: DocumentRow[]; canvases?: 
                       : `${props.documents.title(row())}${row().path ?? ""}${row().role === "indirect" ? `, imported by ${via() ?? "an imported file"}` : row().role === "link" ? ", linked to by a configuration" : row().annotation ? `, an annotation on ${anchorLabel(row().annotation!)}` : ""}`
                   }
                   aria-pressed={selected()}
-                  onClick={(event) => toggle(props.editor, item(), event, selected())}
+                  aria-disabled={picking() && !pickable() ? "true" : undefined}
+                  onClick={(event) => (picking() ? pickable() && props.onPick(row()) : toggle(props.editor, item(), event, selected()))}
                   onKeyDown={(event) => {
                     if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
                       event.preventDefault();

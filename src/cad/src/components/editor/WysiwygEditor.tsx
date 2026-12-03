@@ -205,6 +205,11 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     const row = documents.rows().find((r) => r.id === id);
     return row ? [{ id, title: documents.title(row) }] : [];
   });
+  // Picking a document for a field happens in the browser's documents, which open for it.
+  createEffect(() => {
+    if (editor.pickTarget()?.kind === "document" && !untrack(ui.browserOpen)) ui.setBrowserOpen(true);
+  });
+  const documentPickStatus = () => (editor.pickTarget()?.kind === "document" ? "Select a model in Models & Code, or drop one on Model" : undefined);
   /** The parameters of the model the code imports as `local`, from its code, for model()'s dialog (research/27, "Other models as parts"). */
   const modelParams = (local: string): ModelParam[] | undefined => {
     const module = documents.rows().find((r) => r.statements.some((s) => s.name === local))?.module;
@@ -859,13 +864,17 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
           embedConfiguration={(configuration) => createEmbed(props.handle, { configuration })}
           dragging={inserts.dragging()}
           canvases={{ placed: placedCanvases, visible: canvasVisible, setVisible: setCanvasVisible }}
+          onPickDocument={(row) => {
+            editor.setPickTarget(undefined);
+            void inserts.useAsModel(row.specifier, documents.title(row));
+          }}
         />
       </Show>
       <div class="cad-editor__stage" ref={stage} tabindex="-1" data-drop="insert">
         <Viewer
           shapes={rolledBack() || model.shown() ? shown() : undefined}
           stale={stale()}
-          pick={editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" ? undefined : editor.pickTarget()?.kind === "connector" ? "any" : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
+          pick={editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" || editor.pickTarget()?.kind === "document" ? undefined : editor.pickTarget()?.kind === "connector" ? "any" : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
           drag={rolledBack() ? undefined : joints.drag}
           pose={joints.pose()}
           onPick={pick}
@@ -1019,7 +1028,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
           onOpen: () => toggle({ kind: "params" }),
         }}
       />
-      <StatusBar model={model} notice={editor.notice()} action={inserts.status() ?? calibration.status() ?? regionStatus() ?? joints.status()} problems={[...undialogued(), ...heldBack(), ...params.problems()]} context={shownWith()} reference={selectedName.name() ? { code: selectedName.name()!, selected: true } : hoverName.name() ? { code: hoverName.name()!, selected: false } : undefined} />
+      <StatusBar model={model} notice={editor.notice()} action={inserts.status() ?? calibration.status() ?? regionStatus() ?? documentPickStatus() ?? joints.status()} problems={[...undialogued(), ...heldBack(), ...params.problems()]} context={shownWith()} reference={selectedName.name() ? { code: selectedName.name()!, selected: true } : hoverName.name() ? { code: hoverName.name()!, selected: false } : undefined} />
     </div>
   );
 }
