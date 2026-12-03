@@ -211,8 +211,8 @@ test("sketches that no feature uses show in the view", async ({ users }) => {
   await expect(timelineEntry(page, "sketch3")).toHaveAttribute("data-status", "ok");
 });
 
-// Move copies a body: the copy joins the result next to the original, and its offset is a form field.
-test("a move copies the result next to it", async ({ users }) => {
+// Move moves a body in place, and its offset is a form field; Copy copies it, and the copy joins the result next to it.
+test("a move moves the result, and a copy copies it next to it", async ({ users }) => {
   const [a] = await users(1);
   if (!a) throw new Error("users(1) returned no user");
   const { page } = a;
@@ -223,14 +223,20 @@ test("a move copies the result next to it", async ({ users }) => {
 
   await toolbarButton(page, "Move").click();
   await expect.poll(() => modelSource(page)).toContain("const move1 = move({ body: fillet1, x: 20 });");
-  await expect.poll(() => modelSource(page)).toContain("return { plate: fillet1, move1 };");
+  await expect.poll(() => modelSource(page)).toContain("return { plate: move1 };");
   await expect(timelineEntry(page, "move1")).toHaveAttribute("data-status", "ok");
   await expect(view).toHaveAttribute("data-state", "ready");
-  await expect.poll(async () => new Set((await entities(page, "face")).map((e) => e.body))).toEqual(new Set(["fillet1", "move1"]));
+  await expect.poll(async () => new Set((await entities(page, "face")).map((e) => e.body))).toEqual(new Set(["move1"]));
 
   await setField(page, "Y", "-50");
   await expect.poll(() => modelSource(page)).toContain("move({ body: fillet1, x: 20, y: -50 })");
   await expect(timelineEntry(page, "move1")).toHaveAttribute("data-status", "ok");
+
+  await toolbarButton(page, "Copy").click();
+  await expect.poll(() => modelSource(page)).toContain("const copy1 = copy({ body: move1 });");
+  await expect.poll(() => modelSource(page)).toContain("return { plate: move1, copy1 };");
+  await expect(timelineEntry(page, "copy1")).toHaveAttribute("data-status", "ok");
+  await expect.poll(async () => new Set((await entities(page, "face")).map((e) => e.body))).toEqual(new Set(["move1", "copy1"]));
   await page.mouse.move(0, 0);
   if (shots) await page.screenshot({ path: `${shots}/editor-move.png` });
 });

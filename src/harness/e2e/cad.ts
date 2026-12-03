@@ -219,6 +219,7 @@ const TOOL_GROUPS: Record<string, string> = {
   Move: "Modify",
   Rotate: "Modify",
   Scale: "Modify",
+  Copy: "Modify",
   "Offset plane": "Construct",
   "Plane at angle": "Construct",
   "Plane through points": "Construct",

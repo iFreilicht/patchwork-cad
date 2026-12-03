@@ -10,8 +10,8 @@ import { JOINT_KINDS } from "@patchwork-cad/features/motion";
 
 /**
  * How an entry uses a name:
- * - `consume`: the body a fillet, chamfer, shell, draft, mirror, pattern or joining/cutting extrude works on (`body:`, `target:`), or the part a joint places
- * - `read`: the body a sketch's plane lies on (`body:` of a sketch), that a move or rotation copies, a joint's base (research/27), or one a feature only measures, e.g. the body of a revolution's axis
+ * - `consume`: the body a fillet, chamfer, shell, draft, move, rotation, scale, mirror, pattern or joining/cutting extrude works on (`body:`, `target:`), or the part a joint places
+ * - `read`: the body a sketch's plane lies on (`body:` of a sketch), that a copy copies, a joint's base (research/27), or one a feature only measures, e.g. the body of a revolution's axis
  * - `tool`: a body a combine consumes besides its target (an element of `tools:`), which ends its chain there
  * - `return`: an identifier `main` returns
  * - `hard`: anything else, e.g. `sketch: sketch1`, `notch.side.c` or Custom Script code
@@ -65,9 +65,10 @@ const VERSION_PARAMS: Record<string, Record<string, "consume" | "read" | "tool">
   offsetPlane: { planeBody: "read" },
   anglePlane: { axisBody: "read", planeBody: "read" },
   planesAxis: { planeBody: "read", plane2Body: "read" },
-  move: { body: "read" },
-  rotate: { body: "read", axisBody: "read" },
-  scale: { body: "read" },
+  move: { body: "consume" },
+  rotate: { body: "consume", axisBody: "read" },
+  scale: { body: "consume" },
+  copy: { body: "read" },
   mirror: { body: "consume", planeBody: "read" },
   linearPattern: { body: "consume" },
   circularPattern: { body: "consume", axisBody: "read" },

@@ -1,7 +1,7 @@
 /** combine: booleans between bodies, which consume the target and the tools (research/15). */
 import { measureVolume, type Shape3D } from "replicad";
 import { beforeAll, expect, test } from "vitest";
-import { Body, combine, edge, extrude, fillet, move, plane, rect, sketch } from "../src/index.ts";
+import { Body, combine, edge, extrude, fillet, copy, move, plane, rect, sketch } from "../src/index.ts";
 import { beginBuild, changedVolume, currentTrace } from "../src/runtime.ts";
 import { loadOC } from "./oc.ts";
 
@@ -47,8 +47,8 @@ test("faces keep the names of both inputs, so a fillet refers to them", () => {
 test("several tools, one of them a copy of the target", () => {
   beginBuild({ lenient: false });
   const { block, post } = blocks();
-  const copy = move({ body: block, y: 5 }, { name: "copy" });
-  const combine1 = combine({ target: block, tools: [post, copy], operation: "join" }, { name: "combine1" });
+  const moved = move({ body: copy({ body: block }, { name: "copy1" }), y: 5 }, { name: "moved" });
+  const combine1 = combine({ target: block, tools: [post, moved], operation: "join" }, { name: "combine1" });
   expect(volume(combine1)).toBeCloseTo(20 * 15 * 10 + 10 * 10 * 10, 3);
 });
 
@@ -73,7 +73,7 @@ test.each([
 test("an intersection of bodies that don't overlap fails", () => {
   beginBuild({ lenient: true });
   const { block } = blocks();
-  const away = move({ body: block, x: 100 }, { name: "away" });
+  const away = move({ body: copy({ body: block }, { name: "copy1" }), x: 100 }, { name: "away" });
   combine({ target: block, tools: [away], operation: "intersect" }, { name: "combine1" });
   expect(currentTrace().at(-1)).toMatchObject({ name: "combine1", status: "failed", message: "the intersect leaves nothing" });
 });

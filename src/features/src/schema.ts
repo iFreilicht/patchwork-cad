@@ -368,7 +368,7 @@ export const schemas = {
   move: {
     label: "Move",
     icon: "Move",
-    // A copy: its body is all it made.
+    // The body where it was and where it is: the volume shows both.
     hover: "difference",
     params: {
       body: { kind: "body", label: "Body" },
@@ -380,7 +380,7 @@ export const schemas = {
   rotate: {
     label: "Rotate",
     icon: "Rotate3d",
-    // A copy: its body is all it made.
+    // The body where it was and where it is: the volume shows both.
     hover: "difference",
     params: {
       body: { kind: "body", label: "Body" },
@@ -392,12 +392,21 @@ export const schemas = {
   scale: {
     label: "Scale",
     icon: "Scaling",
-    // A copy: its body is all it made.
+    // The body as it was and as it is: the volume shows both.
     hover: "difference",
     params: {
       body: { kind: "body", label: "Body" },
       factor: { kind: "number", label: "Factor" },
       center: { kind: "vector", label: "Center", optional: true, default: [0, 0, 0] },
+    },
+  },
+  copy: {
+    label: "Copy",
+    icon: "Copy",
+    // A copy: its body is all it made.
+    hover: "difference",
+    params: {
+      body: { kind: "body", label: "Body" },
     },
   },
   mirror: {

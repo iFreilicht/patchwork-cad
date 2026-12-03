@@ -2,7 +2,7 @@
 import { beforeAll, expect, test } from "vitest";
 import { axis, circle, circularPattern, edge, extrude, fillet, linearPattern, mirror, plane, rect, rotate, scale, sketch, type Body, type Named } from "../src/index.ts";
 import { describe } from "../src/geom.ts";
-import { beginBuild, currentTrace, owners, pick } from "../src/runtime.ts";
+import { beginBuild, currentTrace, pick } from "../src/runtime.ts";
 import { isValid } from "../src/ops.ts";
 import { oc, subShapes } from "../src/oc.ts";
 import { loadOC } from "./oc.ts";
@@ -23,30 +23,28 @@ const prop = (b: Named, feature: string) => (b as unknown as Record<string, Name
 const block = () => extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [10, 4] }) }, { name: "sketch1" }), distance: 2 }, { name: "block" });
 const round = (v: readonly number[]) => v.map((x) => Math.round(x * 1e6) / 1e6 + 0);
 
-test("a rotated copy is a body of its own, named through the rotation, and the body stays", () => {
+test("a rotation turns its body in place, its faces keeping their names", () => {
   beginBuild({ lenient: false });
   const b = block();
   const rotate1 = rotate({ body: b, axis: axis("Z"), angle: 90 }, { name: "rotate1" });
   expect(volume(rotate1)).toBeCloseTo(80, 6);
-  const end = rotate1.topo.faces.findIndex((_, i) => String(pick(rotate1, "face", i)) === "ref.rotate1.block.end");
+  const end = rotate1.topo.faces.findIndex((_, i) => String(pick(rotate1, "face", i)) === "ref.block.end");
   // Turned counterclockwise about +Z: the block now runs along +y.
   expect(round(describe(rotate1.topo.faces[end]!, "face").centroid)).toEqual([-2, 5, 2]);
-  expect(currentTrace().at(-1)!.after).toEqual([b, rotate1]);
-  expect(String(prop(rotate1, "block").end)).toBe("ref.rotate1.block.end");
-  // A reference through the copy works on it.
-  fillet({ body: rotate1, edges: [edge(prop(rotate1, "block").end, prop(rotate1, "block").side["front"]!)], radius: 0.5 }, { name: "fillet1" });
+  expect(currentTrace().at(-1)).toMatchObject({ inputs: [b], after: [rotate1] });
+  // A reference written for the body works on it.
+  fillet({ body: rotate1, edges: [edge(b.end, b.side["front"]!)], radius: 0.5 }, { name: "fillet1" });
   expect(currentTrace().at(-1)).toMatchObject({ status: "ok" });
-  expect(Object.keys(owners(rotate1))).toEqual(["rotate1"]);
 });
 
-test("a rotation about a body's edge turns the copy about it", () => {
+test("a rotation about a body's edge turns it about it", () => {
   beginBuild({ lenient: false });
   const b = block();
   // About the block's top front edge, along x at y = 0, z = 2: half a turn puts it below and in front.
   const flipped = rotate({ body: b, axis: edge(b.end, b.side["front"]!), axisBody: b, angle: 180 }, { name: "flipped" });
   const at = (n: string) => round(describe(flipped.topo.faces[flipped.topo.faces.findIndex((_, i) => String(pick(flipped, "face", i)) === n)]!, "face").centroid);
-  expect(at("ref.flipped.block.end")).toEqual([5, 0 - 2 + 0, 2]);
-  expect(at("ref.flipped.block.start")).toEqual([5, -2, 4]);
+  expect(at("ref.block.end")).toEqual([5, -2, 2]);
+  expect(at("ref.block.start")).toEqual([5, -2, 4]);
 });
 
 test("a mirror joins the body and its image: across a face of its own, one solid twice as large", () => {
@@ -116,13 +114,13 @@ test("patterns with a bad count or no step fail with why, and pass their body th
   expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "axis: a planar face has no axis; select a straight or circular edge or a cylindrical face" });
 });
 
-test("a scaled copy is a body of its own, scaled about a point", () => {
+test("a scale scales its body in place about a point", () => {
   beginBuild({ lenient: false });
   const b = block();
   const twice = scale({ body: b, factor: 2, center: [0, 0, 0] }, { name: "twice" });
   expect(volume(twice)).toBeCloseTo(80 * 8, 6);
-  expect(currentTrace().at(-1)!.after).toEqual([b, twice]);
-  const end = twice.topo.faces.findIndex((_, i) => String(pick(twice, "face", i)) === "ref.twice.block.end");
+  expect(currentTrace().at(-1)).toMatchObject({ inputs: [b], after: [twice] });
+  const end = twice.topo.faces.findIndex((_, i) => String(pick(twice, "face", i)) === "ref.block.end");
   expect(round(describe(twice.topo.faces[end]!, "face").centroid)).toEqual([10, 4, 4]);
 });
 

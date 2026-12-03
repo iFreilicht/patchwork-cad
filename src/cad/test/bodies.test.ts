@@ -11,7 +11,7 @@ import { addToReturn, apply, chainMode, deleteFeature, insertFeatureAt, moveEntr
 import { timeline, type FeatureEntry } from "../src/model/timeline.ts";
 import type { CadModelDoc } from "../src/types.ts";
 
-const model = (body: string) => `import { sketch, plane, rect, extrude, fillet, chamfer, combine, move } from "@patchwork-cad/features";
+const model = (body: string) => `import { sketch, plane, rect, extrude, fillet, chamfer, combine, move, copy } from "@patchwork-cad/features";
 
 export default function main() {
 ${body
@@ -37,7 +37,7 @@ const SKETCH = `sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [
 const base = `
 const sketch1 = ${SKETCH};
 const plate = extrude({ sketch: sketch1, distance: 5 });
-const boss = move({ body: plate, x: 5 });
+const boss = copy({ body: plate });
 const fillet1 = fillet({ body: boss, edges: [], radius: 1 });
 const combine1 = combine({ target: plate, tools: [fillet1], operation: "cut" });
 const chamfer1 = chamfer({ body: combine1, edges: [], distance: 1 });

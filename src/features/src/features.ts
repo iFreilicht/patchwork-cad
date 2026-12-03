@@ -1,6 +1,6 @@
 /**
  * The built-in feature subset of PoC 2 (research/07): sketch, extrude (new, join, cut), fillet,
- * chamfer, combine (research/15) and move. The modelling operations are ported from research/03's prototype (model.ts), because
+ * chamfer and combine (research/15). The modelling operations are ported from research/03's prototype (model.ts), because
  * replicad doesn't expose OCCT's history. And `body`, which adopts shapes made with replicad (research/11).
  */
 import { Shape as ReplicadShape, type AnyShape } from "replicad";
@@ -10,7 +10,7 @@ import { key, type Name } from "./names.ts";
 import { boolean, copyShape, listToArray, oc, progress, ShapeIndex, subShapes, type Shape } from "./oc.ts";
 import type { Ref } from "./refs.ts";
 import { copyOf, propagate, withTopology, type Hist, type History, type Topo } from "./topo.ts";
-import { Body, buildApart, decalsOf, defineFeature, emptyBody, expectBody, FeatureError, isDatum, markReusable, placementOf, setDecals, setPlacement, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
+import { Body, buildApart, decalsOf, defineFeature, emptyBody, expectBody, FeatureError, isDatum, markReusable, setDecals, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
 import type { RegionRef } from "./profile.ts";
 import { checkOperation, modification, moveFace, operate, profileFace, simplify, sweepTopo, ZERO_LENGTH, type Operation } from "./ops.ts";
 import { frameOnFace, isFrame, resolvePlane, XY } from "./datums.ts";
@@ -305,32 +305,6 @@ export const combine = markReusable(defineFeature<{ target: Body; tools: Body[];
     const made = new Body(ctx.name, topo);
     // A cut keeps the target's decals; the tools' faces it keeps are the target's now, inside it (research/21, "Decal").
     if (operation === "cut") setDecals(made, decalsOf(target));
-    return made;
-  },
-}));
-
-/**
- * A copy of a body, translated by `x`, `y` and `z`. The input stays a body of its own, so it is not an
- * input that the copy consumes. Its faces and edges are named by the copy and their names in the
- * original, `lid.plate.end`, so that references tell the copy from the original and from other copies.
- */
-export const move = markReusable(defineFeature<{ body: Body; x?: number; y?: number; z?: number }, Body>({
-  type: "move",
-  ...schemas.move,
-  fallback: (_, name) => emptyBody(name),
-  build({ body, x = 0, y = 0, z = 0 }, ctx) {
-    expectBody(body, "body");
-    for (const [axis, v] of [["x", x], ["y", y], ["z", z]] as const) if (!Number.isFinite(v)) throw new FeatureError(`${axis}: expected a finite length, got ${v}`);
-    const o = oc();
-    const t = new o.gp_Trsf();
-    t.SetTranslation(new o.gp_Vec(x, y, z));
-    const mk = new o.BRepBuilderAPI_Transform(body.topo.shape, t, true, false);
-    if (!mk.IsDone()) throw new FeatureError("the move failed");
-    const made = new Body(ctx.name, copyOf(propagate(mk as unknown as History, [body.topo], [], mk.Shape(), ctx.name), ctx.name));
-    // The copy's decals move with it, and a placed body's copy lies where it was moved (research/27).
-    setDecals(made, decalsOf(body).map((d) => ({ ...d, center: add(d.center, [x, y, z]) })));
-    const placement = placementOf(body);
-    if (placement) setPlacement(made, { ...placement, matrix: placement.matrix.map((v, i) => (i === 3 ? v + x : i === 7 ? v + y : i === 11 ? v + z : v)) });
     return made;
   },
 }));

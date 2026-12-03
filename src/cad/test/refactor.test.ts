@@ -168,15 +168,15 @@ export default function main() {
   expect(applied(unused, deleteScript(unused, analyze(unused), tlOf(unused), 0))).not.toContain("let r = 5;");
 });
 
-const copies = `import { sketch, plane, rect, extrude, move, chamfer, edge } from "@patchwork-cad/features";
+const copies = `import { sketch, plane, rect, extrude, copy, chamfer, edge } from "@patchwork-cad/features";
 
 export const defaultParams = {};
 
 export default function main() {
   const sketch1 = sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [20, 10] }) });
   const extrude1 = extrude({ sketch: sketch1, distance: 5 });
-  const lid = move({ body: extrude1, z: 30 });
-  const lid2 = move({ body: lid, x: 30 });
+  const lid = copy({ body: extrude1 });
+  const lid2 = copy({ body: lid });
   const chamfer1 = chamfer({ body: lid2, edges: [edge(lid2.lid.extrude1.end, lid2.lid.extrude1.side.right)], distance: 1 });
   return [extrude1, chamfer1];
 }
@@ -188,7 +188,7 @@ test("renaming a copied feature renames it in the copies' references, through of
   // To a property of bodies: `of("end")`, which doesn't touch `end` itself, the cap.
   const reserved = applied(copies, rename(analyze(copies), tlOf(copies), index, "extrude1", "end"));
   expect(reserved).toContain('edges: [edge(lid2.lid.of("end").end, lid2.lid.of("end").side.right)]');
-  expect(reserved).toContain("const lid = move({ body: end, z: 30 });");
+  expect(reserved).toContain("const lid = copy({ body: end });");
   expect(run(reserved).trace.at(-1)).toMatchObject({ name: "chamfer1", status: "ok" });
   // And back to a plain name.
   const plain = applied(reserved, rename(analyze(reserved), tlOf(reserved), index, "end", "plate"));

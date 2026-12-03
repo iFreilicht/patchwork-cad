@@ -7,7 +7,7 @@ import type { Editor, ToolbarType } from "./state.ts";
 /** The toolbar's groups, as Fusion's Solid tab has them: what makes bodies, what changes them, planes and axes to place them by, what comes from documents, what places parts. */
 type Group = "Create" | "Modify" | "Construct" | "Insert" | "Assemble";
 
-/** The group of each feature the toolbar adds; every one has one. A move makes a copy, but is in Modify, where Fusion has Move/Copy. */
+/** The group of each feature the toolbar adds; every one has one. Copy is in Modify, where Fusion has Move/Copy. */
 const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
   sketch: "Create",
   extrude: "Create",
@@ -32,6 +32,7 @@ const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
   move: "Modify",
   rotate: "Modify",
   scale: "Modify",
+  copy: "Modify",
   // Fusion has them in Create: they make new material.
   mirror: "Create",
   linearPattern: "Create",

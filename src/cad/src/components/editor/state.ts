@@ -309,6 +309,7 @@ const DEFAULTS: Record<ToolbarType, (d: { sketch: string; body: string }) => str
   move: ({ body }) => `move({ body: ${body}, x: 20 })`,
   rotate: ({ body }) => `rotate({ body: ${body}, axis: axis("Z"), angle: 90 })`,
   scale: ({ body }) => `scale({ body: ${body}, factor: 2 })`,
+  copy: ({ body }) => `copy({ body: ${body} })`,
   mirror: ({ body }) => `mirror({ body: ${body}, plane: plane("YZ") })`,
   linearPattern: ({ body }) => `linearPattern({ body: ${body}, count: 3, x: 20 })`,
   offsetPlane: () => `offsetPlane({ plane: plane("XY"), distance: 10 })`,

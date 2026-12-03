@@ -1,8 +1,8 @@
 /**
- * Copies of bodies, transformed (research/26, "Copies"): a rotated copy, as a move makes a translated
- * one; a body joined with its mirror image; and a body joined with copies of it in a row or round an
- * axis. A copy's faces are named through the feature that made it, as a move names its copy's
- * (research/07, "The reference syntax"): `rotate1.plate.end`. A pattern's copies are told apart by
+ * Transforms and copies of bodies (research/26, "Copies"): a body moved, turned or scaled in place,
+ * its faces keeping their names; a copy of it; a body joined with its mirror image; and a body joined
+ * with copies of it in a row or round an axis. A copy's faces are named through the feature that
+ * made it (research/07, "The reference syntax"): `copy1.plate.end`. A pattern's copies are told apart by
  * their number, the body itself being the first: `pattern1.copy2.plate.end`.
  */
 import type { gp_Trsf } from "replicad-opencascadejs";
@@ -84,26 +84,68 @@ function joined(body: Body, copies: Topo[], name: string): Topo {
 }
 
 /**
- * A copy of a body, turned by `angle` degrees about `axis`, counterclockwise looking against its
- * direction: an origin axis, `axis("Z")`, or a straight or circular edge or a cylindrical face of
- * `axisBody`. As a move's, the copy is a body of its own, its faces named through it,
- * `rotate1.plate.end`, and the body stays.
+ * A body transformed by `t` in place: it consumes the body, as Fusion's Move does without "Create
+ * Copy", and its faces and edges keep their names, so that references to them hold. Its decals go
+ * with it, and so does a placed body's placement where `t` is rigid (research/27).
+ */
+function transformed(body: Body, t: gp_Trsf, name: string, rigid: boolean): Body {
+  const mk = new (oc().BRepBuilderAPI_Transform)(body.topo.shape, t, true, false);
+  if (!mk.IsDone()) throw new FeatureError("the transformation failed");
+  const made = new Body(name, propagate(mk as unknown as History, [body.topo], [], mk.Shape(), name));
+  const m = matrixOf(t);
+  const factor = Math.cbrt(Math.abs(m[0]! * (m[5]! * m[10]! - m[6]! * m[9]!) - m[1]! * (m[4]! * m[10]! - m[6]! * m[8]!) + m[2]! * (m[4]! * m[9]! - m[5]! * m[8]!)));
+  setDecals(made, movedDecals(decalsOf(body), m).map((d) => (rigid ? d : { ...d, u: unitOf(d.u), v: unitOf(d.v), normal: unitOf(d.normal), width: d.width * factor, height: d.height * factor })));
+  const placement = placementOf(body);
+  if (placement && rigid) setPlacement(made, { ...placement, matrix: compose(m, placement.matrix) });
+  return made;
+}
+
+/** A body moved by `x`, `y` and `z`, in place: its faces keep their names. `copy()` makes a copy to move. */
+export const move = markReusable(
+  defineFeature<{ body: Body; x?: number; y?: number; z?: number }, Body>({
+    type: "move",
+    ...schemas.move,
+    inputs: ({ body }) => [body],
+    build({ body, x = 0, y = 0, z = 0 }, ctx) {
+      expectBody(body, "body");
+      for (const [axis, v] of [["x", x], ["y", y], ["z", z]] as const) if (!finite(v)) throw new FeatureError(`${axis}: expected a finite length, got ${String(v)}`);
+      return transformed(body, translation([x, y, z]), ctx.name, true);
+    },
+  }),
+);
+
+/**
+ * A body turned by `angle` degrees about `axis`, counterclockwise looking against its direction, in
+ * place: an origin axis, `axis("Z")`, or a straight or circular edge or a cylindrical face of `axisBody`.
  */
 export const rotate = markReusable(
   defineFeature<{ body: Body; axis: Axis | SketchLine | Ref; axisBody?: Body; angle: number }, Body>({
     type: "rotate",
     ...schemas.rotate,
-    fallback: (_, name) => emptyBody(name),
+    inputs: ({ body }) => [body],
     build({ body, axis, axisBody, angle }, ctx) {
       expectBody(body, "body");
       if (!finite(angle)) throw new FeatureError(`angle: expected a number of degrees, got ${String(angle)}`);
-      const t = rotation(resolveAxis(axis, axisBody, "axis", "axisBody", ctx), angle);
-      const made = new Body(ctx.name, transformedCopy(body.topo, t, [ctx.name], ctx.name));
-      const m = matrixOf(t);
-      setDecals(made, movedDecals(decalsOf(body), m));
-      // A placed body's copy lies where it was turned (research/27).
-      const placement = placementOf(body);
-      if (placement) setPlacement(made, { ...placement, matrix: compose(m, placement.matrix) });
+      return transformed(body, rotation(resolveAxis(axis, axisBody, "axis", "axisBody", ctx), angle), ctx.name, true);
+    },
+  }),
+);
+
+/**
+ * A copy of a body, a body of its own beside it, which features can move, turn or change without the
+ * body: its faces and edges are named by the copy and their names in the body, `lid.plate.end`, so
+ * that references tell the copy from the body and from other copies (research/07, "The reference syntax").
+ */
+export const copy = markReusable(
+  defineFeature<{ body: Body }, Body>({
+    type: "copy",
+    ...schemas.copy,
+    fallback: (_, name) => emptyBody(name),
+    build({ body }, ctx) {
+      expectBody(body, "body");
+      const made = new Body(ctx.name, transformedCopy(body.topo, new (oc().gp_Trsf)(), [ctx.name], ctx.name));
+      setDecals(made, decalsOf(body));
+      setPlacement(made, placementOf(body));
       return made;
     },
   }),
@@ -187,27 +229,19 @@ export const circularPattern = markReusable(
   }),
 );
 
-/**
- * A copy of a body scaled by `factor` about `center`, a point in space, the origin by default. As a
- * move's, the copy is a body of its own, its faces named through it, `scale1.plate.end`, and the body stays.
- */
+/** A body scaled by `factor` about `center`, a point in space, the origin by default, in place: its faces keep their names. */
 export const scale = markReusable(
   defineFeature<{ body: Body; factor: number; center?: Vec }, Body>({
     type: "scale",
     ...schemas.scale,
-    fallback: (_, name) => emptyBody(name),
+    inputs: ({ body }) => [body],
     build({ body, factor, center = [0, 0, 0] }, ctx) {
       expectBody(body, "body");
       if (!finite(factor) || factor <= 0) throw new FeatureError(`factor: expected a number greater than 0, got ${String(factor)}`);
       if (!Array.isArray(center) || center.length !== 3 || !center.every(finite)) throw new FeatureError(`center: expected [x, y, z], got ${JSON.stringify(center)}`);
-      const o = oc();
-      const t = new o.gp_Trsf();
-      t.SetScale(new o.gp_Pnt(center[0], center[1], center[2]), factor);
-      const made = new Body(ctx.name, transformedCopy(body.topo, t, [ctx.name], ctx.name));
-      const m = matrixOf(t);
-      // A decal grows with the body.
-      setDecals(made, movedDecals(decalsOf(body), m).map((d) => ({ ...d, u: unitOf(d.u), v: unitOf(d.v), normal: unitOf(d.normal), width: d.width * factor, height: d.height * factor })));
-      return made;
+      const t = new (oc().gp_Trsf)();
+      t.SetScale(new (oc().gp_Pnt)(center[0], center[1], center[2]), factor);
+      return transformed(body, t, ctx.name, false);
     },
   }),
 );

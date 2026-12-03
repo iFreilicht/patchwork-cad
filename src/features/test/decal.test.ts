@@ -3,7 +3,7 @@
  * a face's plane, and decals kept by later features.
  */
 import { beforeAll, expect, test } from "vitest";
-import { combine, decal, extrude, fillet, move, plane, rect, sketch, type Body } from "../src/index.ts";
+import { combine, copy, decal, extrude, fillet, move, plane, rect, sketch, type Body } from "../src/index.ts";
 import { beginBuild, currentTrace, decalsOf, FeatureCache } from "../src/runtime.ts";
 import { imageInfo } from "../src/image.ts";
 import { edge } from "../src/refs.ts";
@@ -59,9 +59,11 @@ test("later features keep a body's decals; a move moves them, and a cut keeps on
   const labelled = decal({ body: p, face: p.end, image: png(10, 10), width: 5 }, { name: "decal1" });
   const filleted = fillet({ body: labelled, edges: [edge(p.end, p.side["front"]!)], radius: 1 }, { name: "fillet1" });
   expect(decalsOf(filleted)).toEqual(decalsOf(labelled));
-  const moved = move({ body: filleted, z: 5 }, { name: "move1" });
+  const copied = copy({ body: filleted }, { name: "copy1" });
+  expect(decalsOf(copied)).toEqual(decalsOf(filleted));
+  const moved = move({ body: copied, z: 5 }, { name: "move1" });
   expect(decalsOf(moved)[0]!.center[2]).toBeCloseTo(15);
-  const tool = decal({ body: moved, face: moved.of("plate").end, image: png(10, 10), width: 5 }, { name: "decal2" });
+  const tool = decal({ body: moved, face: copied.of("plate").end, image: png(10, 10), width: 5 }, { name: "decal2" });
   expect(decalsOf(tool).map((d) => d.name)).toEqual(["decal1", "decal2"]);
   const joined = combine({ target: filleted, tools: [tool] }, { name: "combine1" });
   expect(decalsOf(joined).map((d) => d.name)).toEqual(["decal1", "decal1", "decal2"]);

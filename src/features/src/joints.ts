@@ -99,7 +99,7 @@ function rangesOf(kind: JointKind, range: JointParams["range"]): Record<string, 
  * moved and turned by its values in the base connector's frame (`local` of `motion.ts`): `offset`
  * along z and `angle` about it, a pin-slot's `slide` along x, a planar's `x` and `y`, a ball's `yaw`,
  * `pitch` and `roll`. The values it moves its part by (`JOINT_MOTIONS`) may have ranges, and a value
- * outside its range fails the joint. The copy's faces are named through the joint, as a move names its
+ * outside its range fails the joint. The copy's faces are named through the joint, as `copy()` names its
  * copy's (`hinge.lid.faceAt([…])`), and it consumes the part: a joint that fails leaves the part where it is.
  */
 function joint(kind: JointKind) {

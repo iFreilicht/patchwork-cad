@@ -37,13 +37,13 @@ const RAN: Record<string, string[][]> = {
     ["cut_plate", "left", "boss", "lifted"],
   ],
   m4: [
-    ["sketch1", "plate", "sketch2", "boss", "fillet1", "joined", "rounded", "corner", "notched", "lid"],
+    ["sketch1", "plate", "sketch2", "boss", "fillet1", "joined", "rounded", "cutter", "corner", "notched", "blank", "lid"],
     ["lid"],
     ["rounded"],
     ["fillet1", "joined", "notched"],
-    ["plate", "sketch2", "boss", "fillet1", "joined", "rounded", "corner", "notched", "lid"],
-    ["sketch1", "plate", "sketch2", "boss", "fillet1", "joined", "rounded", "corner", "notched", "lid"],
-    ["plate", "sketch2", "boss", "fillet1", "joined", "rounded", "corner", "notched", "lid"],
+    ["plate", "sketch2", "boss", "fillet1", "joined", "rounded", "cutter", "corner", "notched", "blank", "lid"],
+    ["sketch1", "plate", "sketch2", "boss", "fillet1", "joined", "rounded", "cutter", "corner", "notched", "blank", "lid"],
+    ["plate", "sketch2", "boss", "fillet1", "joined", "rounded", "cutter", "corner", "notched", "blank", "lid"],
     [],
   ],
 };

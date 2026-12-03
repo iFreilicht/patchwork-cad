@@ -41,6 +41,7 @@ const GLYPHS: Record<string, string> = {
   move: "✥\uFE0E",
   rotate: "⟳\uFE0E",
   scale: "⤢\uFE0E",
+  copy: "❐\uFE0E",
   mirror: "⇆\uFE0E",
   linearPattern: "⋯\uFE0E",
   circularPattern: "⊛\uFE0E",

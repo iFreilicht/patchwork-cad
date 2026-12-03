@@ -104,7 +104,7 @@ function flowsOf(tl: Timeline, g: Graph, versions: Map<string, Version>): Flow[]
     if (owner?.kind !== "feature") return undefined;
     if (u.role === "consume") return "continue";
     if (u.role === "tool") return "merge";
-    if (u.role === "read" && u.key === "body" && (owner.type === "move" || owner.type === "rotate" || owner.type === "scale")) return "copy";
+    if (u.role === "read" && u.key === "body" && owner.type === "copy") return "copy";
     // A sketch becomes the body a new extrusion makes; one that joins or cuts merges it into its target.
     if (u.role === "hard" && u.key === "sketch" && sweepsProfile(owner.type)) return consumes.has(u.owner) ? "merge" : "continue";
     return undefined;
