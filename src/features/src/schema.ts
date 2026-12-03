@@ -165,6 +165,19 @@ export const schemas = {
       target: { kind: "body", label: "Target body", optional: true, when: { operation: TARGETED } },
     },
   },
+  thread: {
+    label: "Thread",
+    icon: "Spline",
+    // A cut: the volume shows what it removed.
+    hover: "difference",
+    params: {
+      body: { kind: "body", label: "Body", from: "face" },
+      face: { kind: "faces", label: "Face", multi: false },
+      pitch: { kind: "length", label: "Pitch" },
+      depth: { kind: "length", label: "Depth", optional: true },
+      lefthand: { kind: "boolean", label: "Left-hand", optional: true, default: false },
+    },
+  },
   box: {
     label: "Box",
     icon: "Box",

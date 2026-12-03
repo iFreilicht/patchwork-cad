@@ -19,6 +19,7 @@ export type { SketchPath } from "./sweeps.ts";
 export { shell, draft, offsetFace } from "./offsets.ts";
 export { split } from "./split.ts";
 export { hole } from "./hole.ts";
+export { thread } from "./thread.ts";
 export { box, cylinder, sphere, torus } from "./primitives.ts";
 export { offsetPlane, anglePlane, pointsPlane, pointsAxis, planesAxis } from "./construct.ts";
 export { rotate, mirror, linearPattern, circularPattern } from "./transforms.ts";

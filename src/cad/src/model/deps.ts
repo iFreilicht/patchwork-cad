@@ -48,6 +48,7 @@ const VERSION_PARAMS: Record<string, Record<string, "consume" | "read" | "tool">
   draft: { body: "consume", planeBody: "read" },
   split: { body: "consume", planeBody: "read" },
   hole: { body: "consume" },
+  thread: { body: "consume" },
   offsetFace: { body: "consume" },
   box: { target: "consume", planeBody: "read" },
   cylinder: { target: "consume", planeBody: "read" },

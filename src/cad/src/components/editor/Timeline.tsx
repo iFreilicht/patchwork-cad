@@ -29,6 +29,7 @@ const GLYPHS: Record<string, string> = {
   draft: "⊿\uFE0E",
   split: "✂\uFE0E",
   hole: "⊚\uFE0E",
+  thread: "⌇\uFE0E",
   offsetFace: "⇡\uFE0E",
   box: "▣\uFE0E",
   cylinder: "◎\uFE0E",

@@ -15,6 +15,7 @@ const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
   sweep: "Create",
   loft: "Create",
   hole: "Create",
+  thread: "Create",
   box: "Create",
   cylinder: "Create",
   sphere: "Create",

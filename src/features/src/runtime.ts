@@ -14,6 +14,7 @@ import { loft, revolve, sweep } from "./sweeps.ts";
 import { draft, offsetFace, shell } from "./offsets.ts";
 import { split } from "./split.ts";
 import { hole } from "./hole.ts";
+import { thread } from "./thread.ts";
 import { box, cylinder, sphere, torus } from "./primitives.ts";
 import { anglePlane, offsetPlane, planesAxis, pointsAxis, pointsPlane } from "./construct.ts";
 export { datumOutline } from "./construct.ts";
@@ -29,7 +30,7 @@ import { entities } from "./topo.ts";
 import { describe as describeEntity } from "./geom.ts";
 
 /** The built-in features by function name, for recognizing calls and rendering their forms. */
-export const builtins = { sketch, extrude, revolve, sweep, loft, box, cylinder, sphere, torus, fillet, chamfer, shell, draft, offsetFace, split, hole, combine, move, rotate, mirror, linearPattern, circularPattern, offsetPlane, anglePlane, pointsPlane, pointsAxis, planesAxis, decal, step, rigid, revolute, slider, cylindrical, pinSlot, planar, ball, model, body, delay } as const;
+export const builtins = { sketch, extrude, revolve, sweep, loft, box, cylinder, sphere, torus, fillet, chamfer, shell, draft, offsetFace, split, hole, thread, combine, move, rotate, mirror, linearPattern, circularPattern, offsetPlane, anglePlane, pointsPlane, pointsAxis, planesAxis, decal, step, rigid, revolute, slider, cylindrical, pinSlot, planar, ball, model, body, delay } as const;
 
 /** A shape's triangles and its edges' polylines, as replicad's `mesh` and `meshEdges` give them. */
 interface Meshes {

@@ -296,6 +296,8 @@ const DEFAULTS: Record<ToolbarType, (d: { sketch: string; body: string }) => str
   // Its face is picked next, as Fusion's hole asks for one.
   hole: ({ body }) => `hole({ body: ${body}, diameter: 5, depth: 10 })`,
   offsetFace: ({ body }) => `offsetFace({ body: ${body}, faces: [], distance: 2 })`,
+  // Its cylindrical face is picked next.
+  thread: ({ body }) => `thread({ body: ${body}, pitch: 1.5 })`,
   box: () => `box({ plane: plane("XY"), width: 20, depth: 20, height: 20 })`,
   cylinder: () => `cylinder({ plane: plane("XY"), radius: 10, height: 20 })`,
   sphere: () => `sphere({ radius: 10 })`,
@@ -327,6 +329,7 @@ const FIRST_PICK: Partial<Record<InsertableType, PickTarget>> = {
   shell: { param: "faces", kind: "face", multi: true },
   draft: { param: "faces", kind: "face", multi: true },
   hole: { param: "face", kind: "face", multi: false },
+  thread: { param: "face", kind: "face", multi: false },
   offsetFace: { param: "faces", kind: "face", multi: true },
   combine: { param: "tools", kind: "body", multi: true },
   revolve: { param: "axis", kind: "connector", multi: false },

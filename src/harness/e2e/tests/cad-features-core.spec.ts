@@ -284,3 +284,28 @@ test("an offset face picks its faces next; primitives are new bodies from the to
   await expect(dialog(page).locator('.cad-editor__field[data-param="target"]')).toHaveCount(1);
   if (shots) await page.screenshot({ path: `${shots}/features-primitives.png` });
 });
+
+test("a thread from the toolbar picks its cylindrical face next", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(
+    page,
+    `import { sketch, plane, circle, extrude } from "@patchwork-cad/features";
+
+export default function main() {
+  const shaft = extrude({ sketch: sketch({ plane: plane("XY"), profile: circle({ center: [0, 0], radius: 5 }) }), distance: 12 });
+  return { shaft };
+}
+`,
+    "shaft",
+  );
+  await toolbarButton(page, "Thread").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "thread1");
+  await expect.poll(() => modelSource(page)).toContain("const thread1 = thread({ body: shaft, pitch: 1.5 });");
+  await expect(fields(page)).toHaveText(["Face", "Pitch", "Depth", "Left-hand"]);
+  await pickNear(page, "face", [0, 0, 6], "shaft");
+  await expect.poll(() => modelSource(page)).toContain("const thread1 = thread({ body: shaft, pitch: 1.5, face: shaft.side.c });");
+  await expect(timelineEntry(page, "thread1")).toHaveAttribute("data-status", "ok", { timeout: 30_000 });
+  if (shots) await page.screenshot({ path: `${shots}/features-thread.png` });
+});

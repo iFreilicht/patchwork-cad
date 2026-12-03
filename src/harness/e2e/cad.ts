@@ -199,6 +199,7 @@ const TOOL_GROUPS: Record<string, string> = {
   Sweep: "Create",
   Loft: "Create",
   Hole: "Create",
+  Thread: "Create",
   Box: "Create",
   Cylinder: "Create",
   Sphere: "Create",
