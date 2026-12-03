@@ -211,6 +211,7 @@ export const schemas = {
       face: { kind: "faces", label: "Face", multi: false },
       depth: { kind: "length", label: "Depth" },
       operation: { kind: "choice", label: "Operation", options: ["emboss", "deboss"], optional: true, default: "emboss" },
+      wrap: { kind: "boolean", label: "Wrap to face", optional: true, default: false },
     },
   },
   box: {

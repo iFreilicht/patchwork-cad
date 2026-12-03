@@ -50,3 +50,30 @@ test("a profile that misses the face fails with why", () => {
   emboss({ sketch: off, body: plate, face: plate.end, depth: 1 }, { name: "missed" });
   expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "face: the profile doesn't reach the face along the sketch's normal" });
 });
+
+test("wrapped round a cylinder, a profile keeps its size: its width becomes the way round", () => {
+  beginBuild({ lenient: false });
+  const shaft = extrude({ sketch: sketch({ plane: plane("XY"), profile: circle({ center: [0, 0], radius: 10 }) }), distance: 30 }, { name: "shaft" });
+  // A label 20 wide on XZ in front of the shaft: wrapped, it goes 20 round, about 115° of the 10 radius.
+  const label = sketch({ plane: plane("XZ", 20), profile: rect({ from: [-10, 10], to: [10, 20] }) }, { name: "label" });
+  const raised = emboss({ sketch: label, body: shaft, face: shaft.side["c"]!, depth: 0.5, wrap: true }, { name: "raised" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "ok" });
+  expect(isValid(raised.topo.shape)).toBe(true);
+  // An annular sector 20 long round the cylinder, 10 high, from r = 10 to 10.5.
+  const sector = (20 / 10) * 0.5 * (10.5 * 10.5 - 100) * 10;
+  expect(volume(raised) - volume(shaft)).toBeCloseTo(sector, 3);
+  expect(names(raised)).toEqual(expect.arrayContaining(["ref.raised.side.front", "ref.raised.side.left", "ref.raised.offset(ref.shaft.side.c)"]));
+  const sunk = emboss({ sketch: label, body: shaft, face: shaft.side["c"]!, depth: 0.5, wrap: true, operation: "deboss" }, { name: "sunk" });
+  expect(volume(shaft) - volume(sunk)).toBeCloseTo((20 / 10) * 0.5 * (100 - 9.5 * 9.5) * 10, 3);
+});
+
+test("wrapping onto a flat face, or across the axis, fails with why", () => {
+  beginBuild({ lenient: true });
+  const shaft = extrude({ sketch: sketch({ plane: plane("XY"), profile: circle({ center: [0, 0], radius: 10 }) }), distance: 30 }, { name: "shaft" });
+  const label = sketch({ plane: plane("XZ", 20), profile: rect({ from: [-10, 10], to: [10, 20] }) }, { name: "label" });
+  emboss({ sketch: label, body: shaft, face: shaft.end, depth: 0.5, wrap: true }, { name: "flat" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "wrap: a profile wraps round a cylindrical face" });
+  const across = sketch({ plane: plane("XY", 40), profile: rect({ from: [-5, -5], to: [5, 5] }) }, { name: "across" });
+  emboss({ sketch: across, body: shaft, face: shaft.side["c"]!, depth: 0.5, wrap: true }, { name: "across" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "wrap: the sketch has to lie along the cylinder's axis to wrap round it" });
+});

@@ -451,3 +451,30 @@ export default function main() {
   await expect(timelineEntry(page, "instancePattern1")).toHaveAttribute("data-status", "ok");
   if (shots) await page.screenshot({ path: `${shots}/features-instance-pattern.png` });
 });
+
+test("an emboss wraps its sketch round a cylinder once Wrap to face is checked", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(
+    page,
+    `import { sketch, plane, rect, circle, extrude } from "@patchwork-cad/features";
+
+export default function main() {
+  const shaft = extrude({ sketch: sketch({ plane: plane("XY"), profile: circle({ center: [0, 0], radius: 10 }) }), distance: 30 });
+  const label = sketch({ plane: plane("XZ", 20), profile: rect({ from: [-10, 10], to: [10, 20] }) });
+  return { shaft, label };
+}
+`,
+    "shaft",
+  );
+  await toolbarButton(page, "Emboss").click();
+  await expect.poll(() => modelSource(page)).toContain("const emboss1 = emboss({ sketch: label, body: shaft, depth: 1 });");
+  await pickNear(page, "face", [0, 0, 15], "shaft");
+  await expect.poll(() => modelSource(page)).toContain("emboss({ sketch: label, body: shaft, depth: 1, face: shaft.side.c })");
+  await expect(timelineEntry(page, "emboss1")).toHaveAttribute("data-status", "ok");
+  await dialog(page).getByLabel("Wrap to face", { exact: true }).check();
+  await expect.poll(() => modelSource(page)).toContain("emboss({ sketch: label, body: shaft, depth: 1, face: shaft.side.c, wrap: true })");
+  await expect(timelineEntry(page, "emboss1")).toHaveAttribute("data-status", "ok");
+  if (shots) await page.screenshot({ path: `${shots}/features-wrap.png` });
+});
