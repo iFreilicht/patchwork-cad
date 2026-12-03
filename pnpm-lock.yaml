@@ -68,7 +68,7 @@ importers:
         version: 2.6.0-subduction.48
       '@inkandswitch/patchwork-bootloader':
         specifier: 0.8.1
-        version: 0.8.1(@automerge/automerge-repo-keyhive@0.6.0-alpha.1(ws@8.22.0))(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@automerge/vanillajs@2.6.0-subduction.48)(@types/react@18.3.23)(react@18.3.1)
+        version: 0.8.1(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@types/react@18.3.23)(react@18.3.1)(ws@8.22.0)
       '@types/react':
         specifier: 18.3.23
         version: 18.3.23
@@ -105,7 +105,7 @@ importers:
         version: 2.6.0-subduction.48
       '@inkandswitch/patchwork-bootloader':
         specifier: 0.8.1
-        version: 0.8.1(@automerge/automerge-repo-keyhive@0.6.0-alpha.1(ws@8.22.0))(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@automerge/vanillajs@2.6.0-subduction.48)(@types/react@18.3.23)(react@18.3.1)
+        version: 0.8.1(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@types/react@18.3.23)(react@18.3.1)(ws@8.22.0)
       '@types/react':
         specifier: 18.3.23
         version: 18.3.23
@@ -263,7 +263,7 @@ importers:
         version: 6.43.14
       '@inkandswitch/patchwork-bootloader':
         specifier: 0.8.4
-        version: 0.8.4(@automerge/automerge-repo-keyhive@0.6.0-alpha.1(ws@8.22.0))(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@automerge/vanillajs@2.6.0-subduction.48)(@types/react@18.3.23)(react@18.3.1)
+        version: 0.8.4(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@types/react@18.3.23)(react@18.3.1)(ws@8.22.0)
       '@inkandswitch/patchwork-plugins':
         specifier: 1.2.6
         version: 1.2.6(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@inkandswitch/patchwork-filesystem@0.2.13(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1))
@@ -312,7 +312,7 @@ importers:
         version: 2.6.0-subduction.48
       '@inkandswitch/patchwork-bootloader':
         specifier: 0.8.4
-        version: 0.8.4(@automerge/automerge-repo-keyhive@0.6.0-alpha.1(ws@8.22.0))(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@automerge/vanillajs@2.6.0-subduction.48)(@types/react@18.3.23)(react@18.3.1)
+        version: 0.8.4(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@types/react@18.3.23)(react@18.3.1)(ws@8.22.0)
       '@inkandswitch/patchwork-plugins':
         specifier: 1.2.6
         version: 1.2.6(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@inkandswitch/patchwork-filesystem@0.2.13(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1))
@@ -2619,8 +2619,8 @@ packages:
   crelt@1.0.7:
     resolution: {integrity: sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA==}
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
   csstype@3.2.3:
@@ -4072,13 +4072,15 @@ snapshots:
   '@img/sharp-win32-x64@0.35.5':
     optional: true
 
-  '@inkandswitch/patchwork-bootloader@0.8.1(@automerge/automerge-repo-keyhive@0.6.0-alpha.1(ws@8.22.0))(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@automerge/vanillajs@2.6.0-subduction.48)(@types/react@18.3.23)(react@18.3.1)':
+  '@inkandswitch/patchwork-bootloader@0.8.1(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@types/react@18.3.23)(react@18.3.1)(ws@8.22.0)':
     dependencies:
+      '@automerge/automerge-repo-keyhive': 0.6.0-alpha.1(ws@8.22.0)
       '@automerge/automerge-repo-network-broadcastchannel': 2.6.0-subduction.48
       '@automerge/automerge-repo-network-messagechannel': 2.6.0-subduction.48
       '@automerge/automerge-repo-network-websocket': 2.6.0-subduction.48
       '@automerge/automerge-repo-storage-indexeddb': 2.6.0-subduction.48
       '@automerge/automerge-subduction': 0.16.1
+      '@automerge/vanillajs': 2.6.0-subduction.48
       '@codemirror/commands': 6.11.1
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
@@ -4097,22 +4099,23 @@ snapshots:
     optionalDependencies:
       '@automerge/automerge': 3.4.1
       '@automerge/automerge-repo': 2.6.0-subduction.48
-      '@automerge/automerge-repo-keyhive': 0.6.0-alpha.1(ws@8.22.0)
-      '@automerge/vanillajs': 2.6.0-subduction.48
     transitivePeerDependencies:
       - '@types/react'
       - bufferutil
       - react
       - supports-color
       - utf-8-validate
+      - ws
 
-  '@inkandswitch/patchwork-bootloader@0.8.4(@automerge/automerge-repo-keyhive@0.6.0-alpha.1(ws@8.22.0))(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@automerge/vanillajs@2.6.0-subduction.48)(@types/react@18.3.23)(react@18.3.1)':
+  '@inkandswitch/patchwork-bootloader@0.8.4(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@types/react@18.3.23)(react@18.3.1)(ws@8.22.0)':
     dependencies:
+      '@automerge/automerge-repo-keyhive': 0.6.0-alpha.1(ws@8.22.0)
       '@automerge/automerge-repo-network-broadcastchannel': 2.6.0-subduction.48
       '@automerge/automerge-repo-network-messagechannel': 2.6.0-subduction.48
       '@automerge/automerge-repo-network-websocket': 2.6.0-subduction.48
       '@automerge/automerge-repo-storage-indexeddb': 2.6.0-subduction.48
       '@automerge/automerge-subduction': 0.16.1
+      '@automerge/vanillajs': 2.6.0-subduction.48
       '@codemirror/commands': 6.11.1
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
@@ -4131,14 +4134,13 @@ snapshots:
     optionalDependencies:
       '@automerge/automerge': 3.4.1
       '@automerge/automerge-repo': 2.6.0-subduction.48
-      '@automerge/automerge-repo-keyhive': 0.6.0-alpha.1(ws@8.22.0)
-      '@automerge/vanillajs': 2.6.0-subduction.48
     transitivePeerDependencies:
       - '@types/react'
       - bufferutil
       - react
       - supports-color
       - utf-8-validate
+      - ws
 
   '@inkandswitch/patchwork-e2e@0.2.0':
     dependencies:
@@ -4194,7 +4196,7 @@ snapshots:
       '@automerge/automerge-repo-storage-indexeddb': 2.6.0-subduction.48
       '@automerge/automerge-subduction': 0.16.1
       '@automerge/vanillajs': 2.6.0-subduction.48
-      '@inkandswitch/patchwork-bootloader': 0.8.4(@automerge/automerge-repo-keyhive@0.6.0-alpha.1(ws@8.22.0))(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@automerge/vanillajs@2.6.0-subduction.48)(@types/react@18.3.23)(react@18.3.1)
+      '@inkandswitch/patchwork-bootloader': 0.8.4(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@types/react@18.3.23)(react@18.3.1)(ws@8.22.0)
       '@inkandswitch/patchwork-elements': 6.0.3(@automerge/automerge-repo@2.6.0-subduction.48)(@inkandswitch/patchwork-filesystem@0.2.13(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1))(@inkandswitch/patchwork-plugins@1.2.6(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@inkandswitch/patchwork-filesystem@0.2.13(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)))(@inkandswitch/patchwork-providers@0.5.3(@automerge/automerge-repo@2.6.0-subduction.48))(@types/react@18.3.23)(react@18.3.1)(solid-js@1.9.17)
       '@inkandswitch/patchwork-filesystem': 0.2.13(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)
       '@inkandswitch/patchwork-plugins': 1.2.6(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1)(@inkandswitch/patchwork-filesystem@0.2.13(@automerge/automerge-repo@2.6.0-subduction.48)(@automerge/automerge@3.4.1))
@@ -5726,7 +5728,7 @@ snapshots:
 
   crelt@1.0.7: {}
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -5827,7 +5829,7 @@ snapshots:
 
   foreground-child@3.3.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       signal-exit: 4.1.0
 
   fsevents@2.3.3:
