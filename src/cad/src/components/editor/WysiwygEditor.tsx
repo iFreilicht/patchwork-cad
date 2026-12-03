@@ -217,6 +217,13 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   const [pickError, setPickError] = createSignal<string>();
   const pick = (entity: Parameters<typeof editor.pick>[0]) => {
     setPickError(undefined);
+    // While features are picked, a face picks the feature that made it (research/26, "Patterns of features").
+    if (editor.pickingFeature()) {
+      const name = entity.kind === "face" ? creatorOf(entity) : undefined;
+      if (name) editor.setNotice(editor.pickVersion(name));
+      else setPickError("no feature before this one made that face");
+      return;
+    }
     // A face picked for a canvas puts it on the face, centred on it (research/21, "Canvas").
     const canvas = selectedDocument()?.canvas;
     if (editor.pickTarget()?.param === CANVAS_PICK && canvas) {
@@ -390,7 +397,10 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
 
   /** What the features hovered in the timeline or code made, by their schema's `hover`. */
   const featureHighlights = createFeatureHighlights(model, shown);
-  const featureHighlight = (): Highlight[] => featureHighlights(editor.hoveredFeatures(), "hover");
+  const featureHighlight = (): Highlight[] => {
+    const under = featureUnderPointer();
+    return featureHighlights(under && !editor.hoveredFeatures().includes(under) ? [...editor.hoveredFeatures(), under] : editor.hoveredFeatures(), "hover");
+  };
 
   // Hovering a face or edge marks the features that made it in the timeline and code; the status bar names it, or the selected one.
   const hoverName = createEntityName(model, 100);
@@ -401,14 +411,24 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     selectedName.set(entity);
   };
   const [viewFeatures, setViewFeatures] = createSignal<string[]>([]);
+  /** The feature that made a face, of those a pick of features may take: the latest, e.g. a pattern rather than what it repeats. */
+  const creatorOf = (entity: Entity): string | undefined => {
+    const shape = shown().find((s) => s.body === entity.body);
+    return [...(shape?.creators?.[entity.index] ?? [])].reverse().find((name) => editor.pickable(name));
+  };
+  /** While features are picked, the one a click on the face under the pointer picks, whose faces show as a hover does. */
+  const [featureUnderPointer, setFeatureUnderPointer] = createSignal<string>();
   /** While a body is picked, the body under the pointer, which a click picks as a whole. */
   const [bodyUnderPointer, setBodyUnderPointer] = createSignal<string>();
   const onHover = (entity: Entity | undefined) => {
     hoverName.set(entity);
     setBodyUnderPointer(editor.pickingVersion() ? entity?.body : undefined);
+    const creator = editor.pickingFeature() && entity?.kind === "face" ? creatorOf(entity) : undefined;
+    setFeatureUnderPointer(creator);
     const shape = entity && shown().find((s) => s.body === entity.body);
     const names = Object.entries(shape?.features ?? {}).flatMap(([name, owned]) => ((entity!.kind === "face" ? owned.faces : owned.edges).includes(entity!.index) ? [name] : []));
-    setViewFeatures(names);
+    // While features are picked, only the one a click would pick, in the timeline and the code too.
+    setViewFeatures(editor.pickingFeature() ? (creator ? [creator] : []) : names);
   };
   /** The code of the features hovered in the 3D view: their statements, or in a Custom Script the lines that ran them. */
   const viewHoveredCode = (): Span[] => {
@@ -867,11 +887,11 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
         <Viewer
           shapes={rolledBack() || model.shown() ? shown() : undefined}
           stale={stale()}
-          pick={editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" ? undefined : editor.pickTarget()?.kind === "connector" ? "any" : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
+          pick={editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" || editor.pickTarget()?.kind === "feature" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" ? undefined : editor.pickTarget()?.kind === "connector" ? "any" : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
           drag={rolledBack() ? undefined : joints.drag}
           pose={joints.pose()}
           onPick={pick}
-          hoverHighlight={!editor.pickingVersion()}
+          hoverHighlight={!editor.pickingVersion() && !editor.pickingFeature()}
           pickable={editor.boundBody() === undefined ? undefined : (body) => body === editor.boundBody()}
           onHover={onHover}
           onSelect={onSelect}

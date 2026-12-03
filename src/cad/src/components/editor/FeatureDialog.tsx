@@ -493,7 +493,7 @@ function VersionField(props: FieldProps & { of: "body" | "sketch" }) {
 }
 
 /** A list of bodies or sketches, e.g. a combine's tools or a loft's sections: a chip each, added and removed by picking. */
-function VersionListField(props: FieldProps & { of: "body" | "sketch" }) {
+function VersionListField(props: FieldProps & { of: "body" | "sketch" | "feature" }) {
   const items = () => elements(props.entry.call, props.name).map((s) => props.source.slice(s.start, s.end));
   return (
     <div class="cad-editor__refs">
@@ -505,14 +505,14 @@ function VersionListField(props: FieldProps & { of: "body" | "sketch" }) {
               class="cad-editor__link"
               aria-label={`remove ${code}`}
               disabled={props.disabled}
-              onClick={() => props.editor.editOpen((call, analysis) => [...removeElement(call, props.name, i()), ...retool(analysis, call, undefined, code)])}
+              onClick={() => props.editor.editOpen((call, analysis) => [...removeElement(call, props.name, i()), ...(props.of === "feature" ? [] : retool(analysis, call, undefined, code))])}
             >
               ×
             </button>
           </span>
         )}
       </For>
-      <PickButton editor={props.editor} param={props.name} kind={props.of} multi disabled={props.disabled} label={props.of === "body" ? "Select bodies" : "Select sketches"} />
+      <PickButton editor={props.editor} param={props.name} kind={props.of} multi disabled={props.disabled} label={props.of === "body" ? "Select bodies" : props.of === "feature" ? "Select features" : "Select sketches"} />
     </div>
   );
 }
@@ -541,7 +541,7 @@ function ReferenceChip(props: { code: string; diagnostic: RefDiagnostic | undefi
   );
 }
 
-export function PickButton(props: { editor: Editor; param: string; kind: "face" | "edge" | "body" | "sketch" | "version" | "region" | "connector"; multi: boolean; disabled: boolean; label?: string }) {
+export function PickButton(props: { editor: Editor; param: string; kind: "face" | "edge" | "body" | "sketch" | "version" | "region" | "connector" | "feature"; multi: boolean; disabled: boolean; label?: string }) {
   const active = () => props.editor.pickTarget()?.param === props.param;
   return (
     <button
@@ -1141,6 +1141,8 @@ function Field(props: FieldProps): JSX.Element {
       return <VersionListField {...props} of="body" />;
     case "sketches":
       return <VersionListField {...props} of="sketch" />;
+    case "features":
+      return <VersionListField {...props} of="feature" />;
     case "path":
       return <PathField {...props} />;
     case "pointId":

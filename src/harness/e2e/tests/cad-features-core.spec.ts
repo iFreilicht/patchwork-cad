@@ -3,7 +3,7 @@
  * forms showing only the fields that apply, and their references picked in the view.
  */
 import type { Page } from "@playwright/test";
-import { CAD_MODULES, chooseField, createModel, dialog, editorView, entities, modelSource, pickNear, setModelSource, timelineEntry, toolbarButton } from "../cad.ts";
+import { CAD_MODULES, chooseField, createModel, dialog, editorView, entities, modelSource, pickNear, setModelSource, timelineEntry, toolbarButton, type Entity } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
 import { bootToFrame } from "../ui.ts";
 
@@ -426,9 +426,9 @@ test("an instance pattern places features at a sketch's points: its origin from 
 
 export default function main() {
   const plate = extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [60, 20] }) }), distance: 5 });
-  const pin = extrude({ sketch: sketch({ plane: plate.end, body: plate, profile: circle({ center: [5, 10], radius: 2 }) }), distance: 4, operation: "join", target: plate });
+  const pin = extrude({ sketch: sketch({ plane: plate.end, body: plate, profile: circle({ center: [50, 10], radius: 5 }) }), distance: 8, operation: "join", target: plate });
   const rounded = fillet({ body: pin, edges: [edge(pin.end, pin.side.c)], radius: 0.5 });
-  const spots = sketch({ plane: plane("XY"), profile: points({ o: [5, 10], a: [22, 4], b: [31, 15] }) });
+  const spots = sketch({ plane: plane("XY"), profile: points({ o: [50, 10], a: [32, 6], b: [12, 13] }) });
   return { plate: rounded, spots };
 }
 `,
@@ -441,9 +441,30 @@ export default function main() {
   await chooseField(page, "Origin", "o");
   await expect.poll(() => modelSource(page)).toContain(`instancePattern({ body: rounded, sketch: spots, origin: "o" })`);
   await expect(timelineEntry(page, "instancePattern1")).toHaveAttribute("data-status", "ok");
-  // Its features: the pin and its fillet, picked from the timeline.
-  await dialog(page).locator('.cad-editor__field[data-param="features"]').getByRole("button", { name: "Select bodies" }).click();
-  await timelineEntry(page, "pin").click();
+  // Its features: the pin, picked by a face of it in the view, which shows the pin's faces and not the whole body; and its fillet, picked in the timeline.
+  await dialog(page).locator('.cad-editor__field[data-param="features"]').getByRole("button", { name: "Select features" }).click();
+  const viewer = page.locator(".cad-model__viewer").first();
+  const hovered = () => viewer.evaluate((el) => (el as unknown as { cadViewer: { highlighted(style: "hover"): Entity[] } }).cadViewer.highlighted("hover"));
+  const side = (await entities(page, "face")).filter((e) => e.body === "rounded");
+  let onPin: Entity | undefined;
+  for (const e of side) {
+    const point = await viewer.evaluate((el, x) => (el as unknown as { cadViewer: { screenPoint(e: Entity): { x: number; y: number } | undefined } }).cadViewer.screenPoint(x), e);
+    if (!point) continue;
+    await page.mouse.move(point.x, point.y);
+    const shown = await hovered();
+    // On the pin: only the pin's entry is marked, and the view shows what the pin made, not the whole body.
+    if ((await timelineEntry(page, "pin").getAttribute("data-cross-hover")) === "true") {
+      expect(await timelineEntry(page, "plate").getAttribute("data-cross-hover")).toBeNull();
+      expect(shown.filter((x) => x.kind === "face").length).toBeLessThan(side.length);
+      onPin = e;
+      break;
+    }
+  }
+  expect(onPin).toBeDefined();
+  if (shots) await page.screenshot({ path: `${shots}/features-pick-feature.png` });
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(() => modelSource(page)).toContain(`instancePattern({ body: rounded, sketch: spots, origin: "o", features: [pin] })`);
   await timelineEntry(page, "rounded").click();
   await expect.poll(() => modelSource(page)).toContain(`instancePattern({ body: rounded, sketch: spots, origin: "o", features: [pin, rounded] })`);
   await dialog(page).locator('.cad-editor__field[data-param="features"]').getByRole("button", { name: "Done selecting" }).click();

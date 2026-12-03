@@ -25,6 +25,8 @@ export type ParamSpec = Shown &
   | { kind: "body"; label: string; optional?: boolean; from?: string }
   /** An array of bodies, e.g. a combine's tools. */
   | { kind: "bodies"; label: string; optional?: boolean }
+  /** An array of features by their results' variables, e.g. the features a pattern repeats. */
+  | { kind: "features"; label: string; optional?: boolean }
   /** An array of sketches, e.g. a loft's sections. */
   | { kind: "sketches"; label: string; optional?: boolean }
   /** A path to sweep along: a sketch's path (`sketch2.path("route")`) or edges, whose body is the parameter whose `from` it is. */
@@ -437,7 +439,7 @@ export const schemas = {
     hover: "difference",
     params: {
       body: { kind: "body", label: "Body" },
-      features: { kind: "bodies", label: "Features", optional: true },
+      features: { kind: "features", label: "Features", optional: true },
       count: { kind: "number", label: "Count" },
       x: { kind: "length", label: "X", optional: true, default: 0 },
       y: { kind: "length", label: "Y", optional: true, default: 0 },
@@ -451,7 +453,7 @@ export const schemas = {
     hover: "difference",
     params: {
       body: { kind: "body", label: "Body" },
-      features: { kind: "bodies", label: "Features", optional: true },
+      features: { kind: "features", label: "Features", optional: true },
       axis: { kind: "axis", label: "Axis" },
       axisBody: { kind: "body", label: "Body of the axis", optional: true, from: "axis" },
       count: { kind: "number", label: "Count" },
@@ -465,7 +467,7 @@ export const schemas = {
     hover: "difference",
     params: {
       body: { kind: "body", label: "Body" },
-      features: { kind: "bodies", label: "Features", optional: true },
+      features: { kind: "features", label: "Features", optional: true },
       sketch: { kind: "sketch", label: "Points" },
       origin: { kind: "pointId", label: "Origin", from: "sketch" },
       at: { kind: "pointIds", label: "At", optional: true, from: "sketch" },

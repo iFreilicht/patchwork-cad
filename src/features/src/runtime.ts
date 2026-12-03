@@ -120,6 +120,11 @@ export function owners(b: Body): Owned {
   return out;
 }
 
+/** The features that made each face of `b`, by face index: the one that created it, or the copy or pattern it is in, not those that split it; several for a merged face. */
+export function creators(b: Body): string[][] {
+  return b.topo.faceHist.map((hist) => [...new Set([...hist.values()].map((n) => owningFeatures(n)[0]).filter((f): f is string => f !== undefined))]);
+}
+
 /** The code for picking entity `index` of `b` at `point`, with feature names printed as variables where `trace` (that build's) has them. */
 export function pickCode(b: Body, kind: Kind, index: number, trace: readonly TraceEntry[], point?: Vec): string {
   const variables = new Set(trace.filter((t) => t.variable).flatMap((t) => t.names ?? [t.name]));

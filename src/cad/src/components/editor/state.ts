@@ -59,7 +59,7 @@ export interface PickTarget {
    * `region` a region of the open extrusion's sketch (research/21, "Sketch from a drawing");
    * `connector` a face or an edge, a joint's connector (research/27).
    */
-  kind: EntityKind | "body" | "sketch" | "version" | "region" | "connector";
+  kind: EntityKind | "body" | "sketch" | "version" | "region" | "connector" | "feature";
   /** Whether picks are added to a list (edges, tools) or replace the value (a sketch plane, a target). */
   multi: boolean;
 }
@@ -160,6 +160,10 @@ export interface Editor {
   pickedVersions: Accessor<string[]>;
   /** Whether a body or sketch field is picked. */
   pickingVersion: Accessor<boolean>;
+  /** Whether features are picked, e.g. those a pattern repeats: hovering shows a feature's faces, and a click takes the feature that made the face. */
+  pickingFeature: Accessor<boolean>;
+  /** Whether a click on a timeline entry picks it: while a version or a feature is picked. */
+  pickingEntry: Accessor<boolean>;
   /** The version of entry `index`, if it has exactly one, e.g. to pick it. */
   versionAt(index: number): string | undefined;
   /** While a face, edge, body or sketch is picked, the open feature's entry, before which the view is rolled back. */
@@ -689,7 +693,10 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     const version = lanes()?.versions.get(name);
     // The return can take any version.
     if (target?.param === RETURN) return !!version;
-    if (!target || !entry || !version || version.kind !== target.kind) return false;
+    // A feature is picked by its result, a body of a feature entry.
+    const kind = target?.kind === "feature" ? "body" : target?.kind;
+    if (!target || !entry || !version || version.kind !== kind) return false;
+    if (target.kind === "feature" && tl().entries[version.entry]?.kind !== "feature") return false;
     const index = tl().entries.indexOf(entry);
     return version.entry < index;
   };
@@ -702,7 +709,7 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
       return undefined;
     }
     const entry = open();
-    if (!target || !entry || (target.kind !== "body" && target.kind !== "sketch")) return undefined;
+    if (!target || !entry || (target.kind !== "body" && target.kind !== "sketch" && target.kind !== "feature")) return undefined;
     if (!pickable(name)) return `${name} isn't a ${target.kind} before ${entry.name}.`;
     let why: string | undefined;
     const valueOf = (call: FeatureCall, text: string, key: string) => {
@@ -710,6 +717,11 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
       return p?.node.type === "Identifier" ? text.slice(p.value.start, p.value.end) : undefined;
     };
     editOpen((call, a, text) => {
+      // Features are only named: picking one changes nothing else.
+      if (target.kind === "feature") {
+        const at = elements(call, target.param).map((s) => text.slice(s.start, s.end)).indexOf(name);
+        return at >= 0 ? removeElement(call, target.param, at) : appendElement(call, target.param, name);
+      }
       if (target.multi) {
         const items = elements(call, target.param).map((s) => text.slice(s.start, s.end));
         const at = items.indexOf(name);
@@ -803,6 +815,8 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     const kind = pickTarget()?.kind;
     return kind === "body" || kind === "sketch" || kind === "version";
   };
+  const pickingFeature = () => pickTarget()?.kind === "feature";
+  const pickingEntry = () => pickingVersion() || pickingFeature();
   /** The version of entry `index`, if it has exactly one. */
   const versionAt = (index: number): string | undefined => {
     const versions = [...(lanes()?.versions.values() ?? [])].filter((v) => v.entry === index);
@@ -1093,9 +1107,11 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     pickVersion,
     pickable,
     pickingVersion,
+    pickingFeature,
+    pickingEntry,
     pickedVersions: () => {
       const target = pickTarget();
-      if (!target || !pickingVersion()) return [];
+      if (!target || !pickingEntry()) return [];
       if (target.param === RETURN) return [...(lanes()?.returned ?? [])];
       const value = open()?.call.props?.find((p) => p.key === target.param)?.node;
       return value?.type === "Identifier" ? [value.name] : value?.type === "ArrayExpression" ? value.elements.flatMap((e) => (e?.type === "Identifier" ? [e.name] : [])) : [];

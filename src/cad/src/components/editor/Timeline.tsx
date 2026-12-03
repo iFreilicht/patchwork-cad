@@ -59,7 +59,7 @@ const GLYPHS: Record<string, string> = {
 
 /** Picks a version for the open feature, entry `index`'s only one if none is given; says why not, if not. */
 const pickEntry = (editor: Editor, index: number, version = editor.versionAt(index)) => {
-  editor.setNotice(version ? editor.pickVersion(version) : "That entry isn't one body or sketch.");
+  editor.setNotice(version ? editor.pickVersion(version) : editor.pickingFeature() ? "That entry isn't a feature with one body." : "That entry isn't one body or sketch.");
 };
 
 /** A feature's trace, with its status and message from the running build once that is done with it (research/23). */
@@ -288,7 +288,7 @@ export function Timeline(props: {
    */
   const selectEntry = (index: number, toggle: boolean, version?: string) => {
     if (!entryAt(index)) return;
-    if (editor.pickingVersion()) return pickEntry(editor, index, version);
+    if (editor.pickingEntry()) return pickEntry(editor, index, version);
     const item = { kind: "entry", index } as const;
     editor.select(toggle && editor.isSelected(item) ? undefined : item, "timeline");
   };
@@ -342,7 +342,7 @@ export function Timeline(props: {
       return editor.pickedVersions().includes(version) ? "true" : undefined;
     },
     get "data-pickable"() {
-      return editor.pickingVersion() ? (editor.pickable(version) ? "true" : "false") : undefined;
+      return editor.pickingEntry() ? (editor.pickable(version) ? "true" : "false") : undefined;
     },
     get "data-peer"() {
       return peerColor(index) ? "true" : undefined;
@@ -516,7 +516,7 @@ export function Timeline(props: {
       return version && editor.pickedVersions().includes(version) ? "true" : undefined;
     },
     get "data-pickable"() {
-      if (!editor.pickingVersion()) return undefined;
+      if (!editor.pickingEntry()) return undefined;
       const version = editor.versionAt(index);
       return version && editor.pickable(version) ? "true" : "false";
     },

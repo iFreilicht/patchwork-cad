@@ -34,6 +34,8 @@ export interface MeshedShape {
   edgeIndex: number[] | undefined;
   /** The body's faces and edges by the feature that created or split them (research/12). */
   features: Owned | undefined;
+  /** The features that made each of the body's faces, by face index, not those that split it: what a pick of features takes (research/26, "Patterns of features"). */
+  creators?: string[][] | undefined;
   /**
    * The body's identity in its worker: the same key, the same body, so the same geometry. Bodies don't
    * change (research/25), so a running build that is done with a returned body tells the view whether
