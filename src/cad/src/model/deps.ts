@@ -46,6 +46,7 @@ const VERSION_PARAMS: Record<string, Record<string, "consume" | "read" | "tool">
   chamfer: { body: "consume" },
   shell: { body: "consume" },
   draft: { body: "consume", planeBody: "read" },
+  split: { body: "consume", planeBody: "read" },
   extrude: { target: "consume", toBody: "read" },
   revolve: { target: "consume", axisBody: "read" },
   sweep: { target: "consume", pathBody: "read" },

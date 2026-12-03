@@ -205,6 +205,7 @@ const TOOL_GROUPS: Record<string, string> = {
   Chamfer: "Modify",
   Shell: "Modify",
   Draft: "Modify",
+  Split: "Modify",
   Combine: "Modify",
   Move: "Modify",
   Rotate: "Modify",

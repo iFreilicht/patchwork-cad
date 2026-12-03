@@ -116,6 +116,11 @@ export class Named {
     return new Ref("face", [{ t: "corner", ...rootOf(this) }]);
   }
 
+  /** The faces a split created where it cut a body. */
+  get cut(): Ref {
+    return new Ref("face", [{ t: "cut", ...rootOf(this) }]);
+  }
+
   /** The face a fillet or chamfer created from `edge`. */
   face(edge: Ref): Ref {
     return new Ref("face", [{ t: "blend", ...rootOf(this), edge: [...edge.names] }]);

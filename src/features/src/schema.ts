@@ -71,6 +71,8 @@ export interface FeatureSchema {
   hover: "faces" | "difference";
   /** What a construction feature makes (research/26, "Construction geometry"): a plane, which a plane parameter takes, or an axis, which an axis parameter takes. */
   makes?: "plane" | "axis";
+  /** The keys of the bodies a feature that makes several gives, which code destructures, e.g. a split's `above` and `below`. */
+  outputs?: readonly string[];
 }
 
 /**
@@ -205,6 +207,18 @@ export const schemas = {
       faces: { kind: "faces", label: "Faces", multi: true },
       angle: { kind: "angle", label: "Angle" },
       plane: { kind: "plane", label: "Pull plane" },
+      planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
+    },
+  },
+  split: {
+    label: "Split",
+    icon: "Scissors",
+    // Its parts are the body's faces, cut along the plane.
+    hover: "faces",
+    outputs: ["above", "below"],
+    params: {
+      body: { kind: "body", label: "Body" },
+      plane: { kind: "plane", label: "Plane" },
       planeBody: { kind: "body", label: "Body of the face", optional: true, from: "plane" },
     },
   },

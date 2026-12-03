@@ -590,6 +590,8 @@ export interface FeatureDefinition<P extends Record<string, unknown>, R> {
   inputs?(params: P): (Body | undefined)[];
   /** The result in a lenient build when the feature fails and has no input body to pass through. */
   fallback?(params: P, name: string, message: string, meta: FeatureMeta): R;
+  /** The result in a lenient build when the feature fails, in place of its first input, e.g. that input among several bodies it makes. */
+  failed?(inputs: Body[], name: string, meta: FeatureMeta): R | undefined;
   build(params: P, ctx: FeatureContext, meta: FeatureMeta): R;
 }
 
@@ -648,7 +650,7 @@ export function defineFeature<P extends Record<string, unknown>, R extends Body 
         timed();
         const status = error instanceof FeatureError && error.refs.some((r) => r.status !== "ok") ? "broken" : "failed";
         const message = error instanceof Error ? error.message : String(error);
-        const passThrough = inputs[0] ?? def.fallback?.(params, name, message, meta);
+        const passThrough = def.failed?.(inputs, name, meta) ?? inputs[0] ?? def.fallback?.(params, name, message, meta);
         if (!context.lenient || !passThrough) {
           Object.assign(entry, { status, message, cost: entry.ms, after: [...context.live] });
           onFeature?.(entry, true);

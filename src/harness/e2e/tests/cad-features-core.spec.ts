@@ -212,3 +212,22 @@ test("a sweep picks its path next, a sketch's from the list or edges; a loft its
   await expect(timelineEntry(page, "loft1")).toHaveAttribute("data-status", "ok");
   if (shots) await page.screenshot({ path: `${shots}/features-sweep-loft.png` });
 });
+
+test("a split from the toolbar declares both its parts, which show in the result", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(page, PLATE, "plate");
+  await toolbarButton(page, "Split").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "above");
+  await expect.poll(() => modelSource(page)).toContain(`const { above, below } = split({ body: plate, plane: plane("XY") });`);
+  await expect.poll(() => modelSource(page)).toContain("return { plate: above, sketch2, below };");
+  // XY only touches the plate's bottom.
+  await expect(timelineEntry(page, "above")).toHaveAttribute("data-status", "failed");
+  await expect(dialog(page).locator(".cad-editor__problem")).toContainText("doesn't cut plate");
+  await dialog(page).getByLabel("Offset", { exact: true }).fill("4");
+  await dialog(page).getByLabel("Offset", { exact: true }).press("Enter");
+  await expect.poll(() => modelSource(page)).toContain(`const { above, below } = split({ body: plate, plane: plane("XY", 4) });`);
+  await expect(timelineEntry(page, "above")).toHaveAttribute("data-status", "ok");
+  if (shots) await page.screenshot({ path: `${shots}/features-split.png` });
+});

@@ -18,6 +18,7 @@ const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
   chamfer: "Modify",
   shell: "Modify",
   draft: "Modify",
+  split: "Modify",
   combine: "Modify",
   move: "Modify",
   rotate: "Modify",

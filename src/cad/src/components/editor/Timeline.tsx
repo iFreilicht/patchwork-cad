@@ -27,6 +27,7 @@ const GLYPHS: Record<string, string> = {
   chamfer: "◸\uFE0E",
   shell: "▢\uFE0E",
   draft: "⊿\uFE0E",
+  split: "✂\uFE0E",
   combine: "⊕\uFE0E",
   move: "✥\uFE0E",
   rotate: "⟳\uFE0E",

@@ -292,6 +292,7 @@ const DEFAULTS: Record<ToolbarType, (d: { sketch: string; body: string }) => str
   // Their faces are picked next, as Fusion's shell and draft ask for them.
   shell: ({ body }) => `shell({ body: ${body}, faces: [], thickness: 1 })`,
   draft: ({ body }) => `draft({ body: ${body}, faces: [], angle: 3, plane: plane("XY") })`,
+  split: ({ body }) => `split({ body: ${body}, plane: plane("XY") })`,
   move: ({ body }) => `move({ body: ${body}, x: 20 })`,
   rotate: ({ body }) => `rotate({ body: ${body}, axis: axis("Z"), angle: 90 })`,
   mirror: ({ body }) => `mirror({ body: ${body}, plane: plane("YZ") })`,
@@ -501,7 +502,11 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     const text = doc().content;
     const { analysis: a } = tryAnalyze(text);
     if (!a) return;
-    const name = freshName(text, type);
+    // A feature that makes several bodies is destructured by their keys, each its own variable, e.g. `const { above, below } = split(…)`.
+    const outputs = (schemas[type] as { outputs?: readonly string[] }).outputs;
+    const outputNames = outputs?.map((key) => (new RegExp(`\\b${key}\\b`).test(text) ? freshName(text, key) : key));
+    const name = outputNames?.[0] ?? freshName(text, type);
+    const declared = outputs && outputNames ? `{ ${outputs.map((key, i) => (key === outputNames[i] ? key : `${key}: ${outputNames[i]}`)).join(", ")} }` : name;
     const tl = timeline(text, a, []);
     // New features go to the marker; before it, the timeline is what the model is up to there.
     const position = markerIn(tl, ui.marker());
@@ -535,7 +540,13 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     // A new feature consumes the body it works on, as Fusion's go on with it; a combine its target.
     const consumes = "consumes" in made ? made.consumes : type === "combine" || paramRole(type, "body") === "consume" ? body : onFace;
     const hides = profile || type === "loft" ? sketch : undefined;
-    apply(handle, [...made.edits, ...insertFeatureAt(text, a, tl, name, code, position, { shows: true, ...(consumes ? { consumes } : {}), ...(hides ? { hides } : {}) })]);
+    apply(handle, [...made.edits, ...insertFeatureAt(text, a, tl, name, code, position, { shows: true, ...(consumes ? { consumes } : {}), ...(hides ? { hides } : {}) }, declared)]);
+    // Its other bodies show beside the first.
+    for (const other of outputNames?.slice(1) ?? []) {
+      const now = doc().content;
+      const at = tryAnalyze(now).analysis;
+      if (at && returnedVariables(at).length) apply(handle, addToReturn(now, at, other));
+    }
     const after = tryAnalyze(doc().content).analysis;
     const entries = after ? timeline(doc().content, after, []).entries : [];
     const index = entries.findIndex((e) => e.kind === "feature" && e.name === name);

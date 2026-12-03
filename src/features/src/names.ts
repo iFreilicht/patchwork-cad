@@ -19,6 +19,8 @@ export type Name =
   | ({ t: "blend"; feature: string; edge: Name[] } & Via)
   /** A face a fillet or chamfer creates at a vertex: `fillet1.corner`. */
   | ({ t: "corner"; feature: string } & Via)
+  /** A face a split creates where it cuts a body: `split1.cut`. */
+  | ({ t: "cut"; feature: string } & Via)
   /** The face a shell or thickening creates as the offset of a face, given as the face's names: `shell1.offset(extrude1.side.front)`. */
   | ({ t: "offset"; feature: string; face: Name[] } & Via)
   /**
@@ -77,7 +79,7 @@ const printSegment = (seg: string) => (IDENT.test(seg) ? `.${seg}` : `[${JSON.st
  * Properties of a body and of a feature's names (`Named`), and of every object: a copied feature
  * of such a name, or of one that isn't an identifier, is reached through `of`, `lid.of("end").side.front`.
  */
-export const RESERVED: ReadonlySet<string> = new Set(["side", "start", "end", "corner", "face", "offset", "faceAt", "of", "name", "via", "shape", "topo", "then", ...Object.getOwnPropertyNames(Object.prototype)]);
+export const RESERVED: ReadonlySet<string> = new Set(["side", "start", "end", "corner", "cut", "face", "offset", "faceAt", "of", "name", "via", "shape", "topo", "then", ...Object.getOwnPropertyNames(Object.prototype)]);
 
 /** A copied feature in a copy's names: `.plate`, or `.of("end")`. */
 export const printCopied = (feature: string) => (IDENT.test(feature) && !RESERVED.has(feature) ? `.${feature}` : `.of(${JSON.stringify(feature)})`);
@@ -133,6 +135,8 @@ export function print(n: Name, hint?: Vec): string {
       return `${printRoot(n)}.face(${printSet(n.edge)})`;
     case "corner":
       return `${printRoot(n)}.corner`;
+    case "cut":
+      return `${printRoot(n)}.cut`;
     case "offset":
       return `${printRoot(n)}.offset(${printSet(n.face)})`;
     case "edge": {
