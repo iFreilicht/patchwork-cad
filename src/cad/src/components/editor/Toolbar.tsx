@@ -16,6 +16,8 @@ const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
   loft: "Create",
   hole: "Create",
   thread: "Create",
+  rib: "Create",
+  emboss: "Create",
   box: "Create",
   cylinder: "Create",
   sphere: "Create",
@@ -29,6 +31,7 @@ const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
   combine: "Modify",
   move: "Modify",
   rotate: "Modify",
+  scale: "Modify",
   // Fusion has them in Create: they make new material.
   mirror: "Create",
   linearPattern: "Create",

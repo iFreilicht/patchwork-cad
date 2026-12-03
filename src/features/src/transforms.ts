@@ -186,3 +186,33 @@ export const circularPattern = markReusable(
     },
   }),
 );
+
+/**
+ * A copy of a body scaled by `factor` about `center`, a point in space, the origin by default. As a
+ * move's, the copy is a body of its own, its faces named through it, `scale1.plate.end`, and the body stays.
+ */
+export const scale = markReusable(
+  defineFeature<{ body: Body; factor: number; center?: Vec }, Body>({
+    type: "scale",
+    ...schemas.scale,
+    fallback: (_, name) => emptyBody(name),
+    build({ body, factor, center = [0, 0, 0] }, ctx) {
+      expectBody(body, "body");
+      if (!finite(factor) || factor <= 0) throw new FeatureError(`factor: expected a number greater than 0, got ${String(factor)}`);
+      if (!Array.isArray(center) || center.length !== 3 || !center.every(finite)) throw new FeatureError(`center: expected [x, y, z], got ${JSON.stringify(center)}`);
+      const o = oc();
+      const t = new o.gp_Trsf();
+      t.SetScale(new o.gp_Pnt(center[0], center[1], center[2]), factor);
+      const made = new Body(ctx.name, transformedCopy(body.topo, t, [ctx.name], ctx.name));
+      const m = matrixOf(t);
+      // A decal grows with the body.
+      setDecals(made, movedDecals(decalsOf(body), m).map((d) => ({ ...d, u: unitOf(d.u), v: unitOf(d.v), normal: unitOf(d.normal), width: d.width * factor, height: d.height * factor })));
+      return made;
+    },
+  }),
+);
+
+const unitOf = (v: Vec): Vec => {
+  const n = Math.hypot(v[0], v[1], v[2]);
+  return [v[0] / n, v[1] / n, v[2] / n];
+};

@@ -42,18 +42,26 @@ test("an extrusion's form shows the fields its direction, extent and operation u
   const { page } = a;
   await open(page, PLATE, "plate");
   await timelineEntry(page, "plate").click();
-  await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Distance", "Operation", "Extent", "Direction", "Taper"]);
+  await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Distance", "Operation", "Extent", "Direction", "Taper", "Thin"]);
+  // Thin shows its wall's fields; unchecked, they go from the code too.
+  await dialog(page).getByLabel("Thin", { exact: true }).check();
+  await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Distance", "Operation", "Extent", "Direction", "Taper", "Thin", "Wall thickness", "Wall location"]);
+  await chooseField(page, "Wall location", "outside");
+  await expect.poll(() => modelSource(page)).toContain(`extrude({ sketch: sketch1, distance: 10, thin: true, wall: "outside" })`);
+  await expect(timelineEntry(page, "plate")).toHaveAttribute("data-status", "ok");
+  await dialog(page).getByLabel("Thin", { exact: true }).uncheck();
+  await expect.poll(() => modelSource(page)).toContain(`extrude({ sketch: sketch1, distance: 10 })`);
 
   await chooseField(page, "Direction", "two");
   await expect.poll(() => modelSource(page)).toContain(`extrude({ sketch: sketch1, distance: 10, direction: "two" })`);
-  await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Distance", "Operation", "Extent", "Direction", "Distance 2"]);
+  await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Distance", "Operation", "Extent", "Direction", "Distance 2", "Thin"]);
   await dialog(page).getByLabel("Distance 2", { exact: true }).fill("4");
   await dialog(page).getByLabel("Distance 2", { exact: true }).press("Enter");
   await expect(timelineEntry(page, "plate")).toHaveAttribute("data-status", "ok");
 
   // Up to a face, the distances and the direction go, from the form and from the code.
   await chooseField(page, "Extent", "to");
-  await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Operation", "Extent", "To face", "Taper"]);
+  await expect(fields(page)).toHaveText(["Sketch", "Profiles", "Operation", "Extent", "To face", "Taper", "Thin"]);
   await expect.poll(() => modelSource(page)).toContain(`extrude({ sketch: sketch1, extent: "to" })`);
   // Up to a face fails until one is picked.
   await expect(timelineEntry(page, "plate")).toHaveAttribute("data-status", "failed");
@@ -144,6 +152,12 @@ test("mirror, patterns and rotate from the toolbar work on the body at the marke
   await expect.poll(() => modelSource(page)).toContain("const rotate1 = rotate({ body: circularPattern1, axis: axis(\"Z\"), angle: 90 });");
   await expect(timelineEntry(page, "rotate1")).toHaveAttribute("data-status", "ok");
   await expect.poll(() => modelSource(page)).toMatch(/return \{ plate: circularPattern1, sketch2, rotate1 \};/);
+  // A scaled one too.
+  await timelineEntry(page, "circularPattern1").click();
+  await toolbarButton(page, "Scale").click();
+  await expect.poll(() => modelSource(page)).toContain("const scale1 = scale({ body: rotate1, factor: 2 });");
+  await expect(timelineEntry(page, "scale1")).toHaveAttribute("data-status", "ok");
+  await expect(fields(page)).toHaveText(["Body", "Factor", "Center"]);
   if (shots) await page.screenshot({ path: `${shots}/features-transforms.png` });
 });
 
@@ -308,4 +322,85 @@ export default function main() {
   await expect.poll(() => modelSource(page)).toContain("const thread1 = thread({ body: shaft, pitch: 1.5, face: shaft.side.c });");
   await expect(timelineEntry(page, "thread1")).toHaveAttribute("data-status", "ok", { timeout: 30_000 });
   if (shots) await page.screenshot({ path: `${shots}/features-thread.png` });
+});
+
+test("a construction plane from the Construct menu is drawn while open, isn't in the result, and a sketch can lie on it", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(page, PLATE, "plate");
+  await toolbarButton(page, "Offset plane").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "offsetPlane1");
+  await expect.poll(() => modelSource(page)).toContain(`const offsetPlane1 = offsetPlane({ plane: plane("XY"), distance: 10 });`);
+  await expect.poll(() => modelSource(page)).toContain("return { plate, sketch2 };");
+  await expect(timelineEntry(page, "offsetPlane1")).toHaveAttribute("data-status", "ok");
+  // Up from the plate's top.
+  await dialog(page).locator('.cad-editor__field[data-param="plane"]').getByRole("button", { name: "Select faces" }).click();
+  await pickNear(page, "face", [20, 10, 10], "plate");
+  await expect.poll(() => modelSource(page)).toMatch(/offsetPlane\(\{ plane: plate\.(end|side\.\w+), distance: 10, planeBody: plate \}\)/);
+  await expect(timelineEntry(page, "offsetPlane1")).toHaveAttribute("data-status", "ok");
+  if (shots) await page.screenshot({ path: `${shots}/features-construct.png` });
+
+  // A new sketch lists it among the planes.
+  await toolbarButton(page, "Sketch").click();
+  await expect(dialog(page).getByLabel("Origin plane", { exact: true }).locator("option")).toHaveText(["XY", "XZ", "YZ", "offsetPlane1"]);
+  await chooseField(page, "Origin plane", "offsetPlane1");
+  await expect.poll(() => modelSource(page)).toMatch(/const sketch3 = sketch\(\{ plane: offsetPlane1, profile: rect/);
+  await expect(timelineEntry(page, "sketch3")).toHaveAttribute("data-status", "ok");
+});
+
+test("a rib chooses its path from the sketches' open paths", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(
+    page,
+    `import { sketch, plane, rect, polyline, extrude } from "@patchwork-cad/features";
+
+export default function main() {
+  const plate = extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [40, 20] }) }), distance: 10 });
+  const top = sketch({ plane: plane("XZ", -10), profile: polyline({ a: [5, 20], b: [35, 20] }) });
+  return { plate, top };
+}
+`,
+    "plate",
+  );
+  await timelineEntry(page, "plate").click();
+  await toolbarButton(page, "Rib").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "rib1");
+  await expect.poll(() => modelSource(page)).toContain("const rib1 = rib({ body: plate, thickness: 2 });");
+  await expect(dialog(page).locator('.cad-editor__field[data-param="path"]').getByRole("button")).toHaveCount(0);
+  await chooseField(page, "Path", 'top.path("polyline")');
+  await expect.poll(() => modelSource(page)).toContain(`const rib1 = rib({ body: plate, thickness: 2, path: top.path("polyline") });`);
+  await expect(timelineEntry(page, "rib1")).toHaveAttribute("data-status", "ok");
+  if (shots) await page.screenshot({ path: `${shots}/features-rib.png` });
+});
+
+test("an emboss from the toolbar raises the last sketch on the face picked next", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await open(
+    page,
+    `import { sketch, plane, rect, extrude } from "@patchwork-cad/features";
+
+export default function main() {
+  const plate = extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [40, 20] }) }), distance: 10 });
+  const mark = sketch({ plane: plane("YZ", 60), profile: rect({ from: [5, 2], to: [15, 8] }) });
+  return { plate, mark };
+}
+`,
+    "plate",
+  );
+  await toolbarButton(page, "Emboss").click();
+  await expect(dialog(page)).toHaveAttribute("data-feature", "emboss1");
+  await expect.poll(() => modelSource(page)).toContain("const emboss1 = emboss({ sketch: mark, body: plate, depth: 1 });");
+  await expect.poll(() => modelSource(page)).toContain("return { plate: emboss1 };");
+  await pickNear(page, "face", [40, 10, 5], "plate");
+  await expect.poll(() => modelSource(page)).toContain("const emboss1 = emboss({ sketch: mark, body: plate, depth: 1, face: plate.side.right });");
+  await expect(timelineEntry(page, "emboss1")).toHaveAttribute("data-status", "ok");
+  await chooseField(page, "Operation", "deboss");
+  await expect.poll(() => modelSource(page)).toContain(`operation: "deboss"`);
+  await expect(timelineEntry(page, "emboss1")).toHaveAttribute("data-status", "ok");
+  if (shots) await page.screenshot({ path: `${shots}/features-emboss.png` });
 });

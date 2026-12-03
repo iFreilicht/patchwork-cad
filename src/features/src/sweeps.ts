@@ -161,7 +161,7 @@ function chain(edges: Shape[], param: string): Shape {
  * The path in parameter `param`: a path of a sketch, `sketch2.path("route")`, open or closed, or
  * edges of the body in parameter `bodyParam` that make one path, end to end.
  */
-function resolvePath(value: unknown, body: unknown, param: string, bodyParam: string, ctx: FeatureContext): Shape {
+export function resolvePath(value: unknown, body: unknown, param: string, bodyParam: string, ctx: FeatureContext): Shape {
   if (isSketchPath(value)) {
     const { sketch, path } = value;
     if (!(sketch instanceof Sketch)) throw new FeatureError(`${param}: expected a sketch's path, e.g. sketch2.path("route")`);

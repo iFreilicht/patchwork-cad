@@ -120,3 +120,33 @@ test("a taper only goes with one side", () => {
   extrude({ sketch: square(), distance: 10, taper: 5, direction: "symmetric" }, { name: "both" });
   expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "taper: only an extrusion to one side by a distance or up to a face tapers" });
 });
+
+test("a thin extrusion is a wall along the profile's outline, inside, outside or centred on it; its inner sides are the outer's offsets", () => {
+  beginBuild({ lenient: false });
+  const inside = extrude({ sketch: square(), distance: 5, thin: true, thickness: 1 }, { name: "inside" });
+  expect(volume(inside)).toBeCloseTo((100 - 64) * 5, 6);
+  expect(names(inside)).toEqual([
+    "ref.inside.end",
+    "ref.inside.offset(ref.inside.side.back)",
+    "ref.inside.offset(ref.inside.side.front)",
+    "ref.inside.offset(ref.inside.side.left)",
+    "ref.inside.offset(ref.inside.side.right)",
+    "ref.inside.side.back",
+    "ref.inside.side.front",
+    "ref.inside.side.left",
+    "ref.inside.side.right",
+    "ref.inside.start",
+  ]);
+  expect(volume(extrude({ sketch: square(), distance: 5, thin: true, thickness: 1, wall: "outside" }))).toBeCloseTo((144 - 100) * 5, 6);
+  expect(volume(extrude({ sketch: square(), distance: 5, thin: true, thickness: 2, wall: "center" }))).toBeCloseTo((144 - 64) * 5, 6);
+  // A circle's wall is a tube.
+  const tube = extrude({ sketch: sketch({ plane: plane("XY"), profile: circle({ center: [0, 0], radius: 5 }) }), distance: 10, thin: true, thickness: 1 }, { name: "tube" });
+  expect(volume(tube)).toBeCloseTo(Math.PI * (25 - 16) * 10, 4);
+});
+
+test("a thin extrusion too thick for its profile fails with why", () => {
+  beginBuild({ lenient: true });
+  extrude({ sketch: square(), distance: 5, thin: true, thickness: 6 }, { name: "solid" });
+  expect(currentTrace().at(-1)!.status).toBe("failed");
+  expect(currentTrace().at(-1)!.message).toMatch(/^thickness: /);
+});

@@ -3,7 +3,7 @@ import * as A from "@automerge/automerge";
 import type { DocHandle } from "@automerge/automerge-repo";
 import { expect, test } from "vitest";
 import { analyze } from "../src/model/analyze.ts";
-import { apply, appendElement, deleteFeature, insertFeature, resketch, retarget, setProp, usedFunctions, type Edit } from "../src/model/splice.ts";
+import { apply, appendElement, applyToText, deleteFeature, insertFeature, removeProps, resketch, retarget, setProp, usedFunctions, type Edit } from "../src/model/splice.ts";
 import { timeline, type FeatureEntry } from "../src/model/timeline.ts";
 import type { FeatureTrace } from "../src/kernel/protocol.ts";
 import type { CadModelDoc } from "../src/types.ts";
@@ -189,4 +189,15 @@ test("generated code imports the library functions it calls, `text` only where i
   expect(usedFunctions("svg(text)")).toEqual(["svg"]);
   expect(usedFunctions("step({ file: bracket })")).toEqual(["step"]);
   expect(usedFunctions("move({ body: b, x: step * 2 })")).toEqual(["move"]);
+});
+
+test("several properties go at once, neighbours or not, without edits that overlap", () => {
+  const source = `const e = extrude({ sketch: s, distance: 10, thin: true, wall: "outside", direction: "two", distance2: 3 });\n`;
+  const call = analyze(`import { extrude } from "@patchwork-cad/features";\nexport default function main() {\n  ${source}}\n`).calls[0]!;
+  const text = `import { extrude } from "@patchwork-cad/features";\nexport default function main() {\n  ${source}}\n`;
+  const cut = (keys: string[]) => applyToText(text, removeProps(call, keys)).split("\n")[2]!.trim();
+  expect(cut(["thin", "wall"])).toBe(`const e = extrude({ sketch: s, distance: 10, direction: "two", distance2: 3 });`);
+  expect(cut(["direction", "distance2"])).toBe(`const e = extrude({ sketch: s, distance: 10, thin: true, wall: "outside" });`);
+  expect(cut(["distance", "wall", "distance2"])).toBe(`const e = extrude({ sketch: s, thin: true, direction: "two" });`);
+  expect(cut(["sketch", "distance", "thin", "wall", "direction", "distance2"])).toBe(`const e = extrude({});`);
 });

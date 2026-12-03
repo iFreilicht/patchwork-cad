@@ -117,9 +117,10 @@ export function profileFace(sk: unknown, regions: RegionRef | RegionRef[] | unde
  * the segment it was swept from, `extrude1.side.front`, the caps `start` and `end`. A name that
  * several faces get names each a piece, numbered in the order of the profile's edges or faces,
  * `extrude1.side["leaf.3"].piece(extrude1, 2)`. `generated` gives the faces swept from an edge of
- * the profile; `edges` the profile's edges as the sweep has them, with their segment ids.
+ * the profile; `edges` the profile's edges as the sweep has them, with their segment ids, or the
+ * names of the faces they sweep, e.g. a thin extrusion's inner wall's.
  */
-export function sweepTopo(tool: Shape, generated: (edge: Shape) => Shape[], edges: readonly { edge: Shape; ids: readonly string[] }[], caps: { start?: Shape[]; end?: Shape[] }, name: string): { topo: Topo; unnamed: number[] } {
+export function sweepTopo(tool: Shape, generated: (edge: Shape) => Shape[], edges: readonly { edge: Shape; ids: readonly string[]; names?: readonly Name[] }[], caps: { start?: Shape[]; end?: Shape[] }, name: string): { topo: Topo; unnamed: number[] } {
   const faces = subShapes(tool, "face");
   const hist: Hist[] = faces.map(() => new Map());
   const index = new ShapeIndex(faces);
@@ -145,7 +146,7 @@ export function sweepTopo(tool: Shape, generated: (edge: Shape) => Shape[], edge
   };
   named(
     edges.map(({ edge }) => generated(edge)),
-    edges.map(({ ids }) => ids.map((seg): Name => ({ t: "side", feature: name, seg }))),
+    edges.map(({ ids, names }) => (names ? [...names] : ids.map((seg): Name => ({ t: "side", feature: name, seg })))),
   );
   if (caps.start) named([caps.start], [[{ t: "cap", feature: name, cap: "start" }]]);
   if (caps.end) named([caps.end], [[{ t: "cap", feature: name, cap: "end" }]]);

@@ -4,8 +4,9 @@
  */
 
 /**
- * When an editor shows a parameter: only while each of these choice parameters has one of the
- * values given, as its code or its default has it, e.g. a second distance only for two sides.
+ * When an editor shows a parameter: only while each of these choice or boolean parameters has one of
+ * the values given, as its code or its default has it, e.g. a second distance only for two sides, a
+ * wall's thickness only for a thin extrusion (`"true"`).
  */
 type Shown = { when?: Readonly<Record<string, readonly string[]>> };
 
@@ -120,6 +121,9 @@ export const schemas = {
       direction: { kind: "choice", label: "Direction", options: ["one", "two", "symmetric"], optional: true, default: "one", when: { extent: ["distance"] } },
       distance2: { kind: "length", label: "Distance 2", optional: true, default: 0, when: { extent: ["distance"], direction: ["two"] } },
       taper: { kind: "angle", label: "Taper", optional: true, default: 0, when: { extent: ["distance", "to"], direction: ["one"] } },
+      thin: { kind: "boolean", label: "Thin", optional: true, default: false },
+      thickness: { kind: "length", label: "Wall thickness", optional: true, default: 1, when: { thin: ["true"] } },
+      wall: { kind: "choice", label: "Wall location", options: ["inside", "outside", "center"], optional: true, default: "inside", when: { thin: ["true"] } },
     },
   },
   revolve: {
@@ -176,6 +180,32 @@ export const schemas = {
       pitch: { kind: "length", label: "Pitch" },
       depth: { kind: "length", label: "Depth", optional: true },
       lefthand: { kind: "boolean", label: "Left-hand", optional: true, default: false },
+    },
+  },
+  rib: {
+    label: "Rib",
+    icon: "PanelTop",
+    // It adds a wall: the volume shows it.
+    hover: "difference",
+    params: {
+      body: { kind: "body", label: "Body" },
+      path: { kind: "path", label: "Path" },
+      thickness: { kind: "length", label: "Thickness" },
+      flip: { kind: "boolean", label: "Flip", optional: true, default: false },
+    },
+  },
+  emboss: {
+    label: "Emboss",
+    icon: "Stamp",
+    // It raises or sinks a profile on a face: the volume shows what it did.
+    hover: "difference",
+    params: {
+      sketch: { kind: "sketch", label: "Sketch" },
+      regions: { kind: "regions", label: "Profiles", optional: true, from: "sketch" },
+      body: { kind: "body", label: "Body", from: "face" },
+      face: { kind: "faces", label: "Face", multi: false },
+      depth: { kind: "length", label: "Depth" },
+      operation: { kind: "choice", label: "Operation", options: ["emboss", "deboss"], optional: true, default: "emboss" },
     },
   },
   box: {
@@ -357,6 +387,17 @@ export const schemas = {
       axis: { kind: "axis", label: "Axis" },
       axisBody: { kind: "body", label: "Body of the axis", optional: true, from: "axis" },
       angle: { kind: "angle", label: "Angle" },
+    },
+  },
+  scale: {
+    label: "Scale",
+    icon: "Scaling",
+    // A copy: its body is all it made.
+    hover: "difference",
+    params: {
+      body: { kind: "body", label: "Body" },
+      factor: { kind: "number", label: "Factor" },
+      center: { kind: "vector", label: "Center", optional: true, default: [0, 0, 0] },
     },
   },
   mirror: {
@@ -617,11 +658,8 @@ export const makesDatum = (type: string): "plane" | "axis" | undefined => (isFea
 /** Whether a feature sweeps regions of a sketch, as an extrusion and a revolution do: it takes `sketch` and `regions`. */
 export const sweepsProfile = (type: string): boolean => isFeatureType(type) && Object.values(schemas[type].params as Record<string, ParamSpec>).some((p) => p.kind === "regions");
 
-/** Whether a parameter is shown for a call whose choice parameters have these values (`ParamSpec.when`), each its default where it has none. */
-export function isShown(spec: ParamSpec, params: Readonly<Record<string, ParamSpec>>, valueOf: (param: string) => string | undefined): boolean {
-  return Object.entries(spec.when ?? {}).every(([param, values]) => {
-    const other = params[param];
-    const value = valueOf(param) ?? (other?.kind === "choice" ? other.default : undefined);
-    return value !== undefined && values.includes(value);
-  });
-}
+/** Whether a feature has a target that its operation joins it to, cuts it from or intersects it with, as an extrusion has. */
+export const hasTarget = (type: string): boolean => isFeatureType(type) && Object.hasOwn(schemas[type].params, "target");
+
+/** The default of a choice or boolean parameter as `ParamSpec.when` compares it, e.g. `"false"`. */
+export const whenDefault = (spec: ParamSpec | undefined): string | undefined => (spec?.kind === "choice" ? spec.default : spec?.kind === "boolean" ? String(spec.default ?? false) : undefined);

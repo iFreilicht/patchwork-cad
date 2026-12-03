@@ -33,7 +33,7 @@ const centroidOf = (solid: Shape): Vec => {
 };
 
 /** The part of a topology that `solids` make, as a body's: their faces and edges with the names they have in it. */
-function partOf(topo: Topo, solids: Shape[]): Topo {
+export function partOf(topo: Topo, solids: Shape[]): Topo {
   const o = oc();
   const compound = new o.TopoDS_Compound();
   const builder = new o.TopoDS_Builder();

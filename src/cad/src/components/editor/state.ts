@@ -8,7 +8,7 @@ import { sketchBody } from "./operation.ts";
 import { getCursor, getCursorPosition } from "@automerge/automerge";
 import type { DocHandle } from "@automerge/automerge-repo";
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
-import { schemas, sweepsProfile, type FeatureType, type ParamSpec } from "@patchwork-cad/features/schema";
+import { hasTarget, makesDatum, schemas, sweepsProfile, type FeatureType, type ParamSpec } from "@patchwork-cad/features/schema";
 import { isJointKind, JOINT_KINDS } from "@patchwork-cad/features/motion";
 import { analyze, returnedOutputs, type Analysis, type FeatureCall } from "../../model/analyze.ts";
 import { allowedRange, canMove, graph, inputOf, paramRole, relations, type Graph, type Relation } from "../../model/deps.ts";
@@ -298,12 +298,17 @@ const DEFAULTS: Record<ToolbarType, (d: { sketch: string; body: string }) => str
   offsetFace: ({ body }) => `offsetFace({ body: ${body}, faces: [], distance: 2 })`,
   // Its cylindrical face is picked next.
   thread: ({ body }) => `thread({ body: ${body}, pitch: 1.5 })`,
+  // Its path is a sketch's, chosen next.
+  rib: ({ body }) => `rib({ body: ${body}, thickness: 2 })`,
+  // Its face is picked next.
+  emboss: ({ sketch, body }) => `emboss({ sketch: ${sketch}, body: ${body}, depth: 1 })`,
   box: () => `box({ plane: plane("XY"), width: 20, depth: 20, height: 20 })`,
   cylinder: () => `cylinder({ plane: plane("XY"), radius: 10, height: 20 })`,
   sphere: () => `sphere({ radius: 10 })`,
   torus: () => `torus({ plane: plane("XY"), radius: 20, tube: 5 })`,
   move: ({ body }) => `move({ body: ${body}, x: 20 })`,
   rotate: ({ body }) => `rotate({ body: ${body}, axis: axis("Z"), angle: 90 })`,
+  scale: ({ body }) => `scale({ body: ${body}, factor: 2 })`,
   mirror: ({ body }) => `mirror({ body: ${body}, plane: plane("YZ") })`,
   linearPattern: ({ body }) => `linearPattern({ body: ${body}, count: 3, x: 20 })`,
   offsetPlane: () => `offsetPlane({ plane: plane("XY"), distance: 10 })`,
@@ -330,6 +335,7 @@ const FIRST_PICK: Partial<Record<InsertableType, PickTarget>> = {
   draft: { param: "faces", kind: "face", multi: true },
   hole: { param: "face", kind: "face", multi: false },
   thread: { param: "face", kind: "face", multi: false },
+  emboss: { param: "face", kind: "face", multi: false },
   offsetFace: { param: "faces", kind: "face", multi: true },
   combine: { param: "tools", kind: "body", multi: true },
   revolve: { param: "axis", kind: "connector", multi: false },
@@ -536,14 +542,14 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     const sketch = lastOf(before, "sketch");
     // An extrusion or revolution of a sketch on a body's face joins that body, an extrusion away from the face (research/21, "Sketch from a drawing").
     const profile = sweepsProfile(type);
-    const onFace = profile ? sketchBody(a, sketch) : undefined;
+    const onFace = profile && hasTarget(type) ? sketchBody(a, sketch) : undefined;
     // An extrusion of a text extrudes its letters (research/21, "Text"), which are as many profiles as it has outlines.
     const letters = profile && calleeName(a.calls.find((c) => c.variable === sketch)?.props?.find((p) => p.key === "profile")?.node) === "text";
     const sweep = (...rest: string[]) => `${type}({ ${[`sketch: ${sketch}`, ...(letters ? [`regions: ${sketch}.filled`] : []), ...rest, ...(onFace ? [`operation: "join"`, `target: ${onFace}`] : [])].join(", ")} })`;
     const made = custom
       ? custom(text, a, { body })
       : profile && (onFace || letters)
-        ? { code: type === "extrude" ? sweep("distance: 10") : sweep(), edits: [] }
+        ? { code: type === "extrude" ? sweep("distance: 10") : type === "emboss" ? sweep(`body: ${body}`, "depth: 1") : sweep(), edits: [] }
         : inToolbar(type)
           ? { code: DEFAULTS[type]({ sketch: sketch ?? "undefined", body }), edits: [] }
           : undefined;
@@ -552,7 +558,7 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     // A new feature consumes the body it works on, as Fusion's go on with it; a combine its target.
     const consumes = "consumes" in made ? made.consumes : type === "combine" || paramRole(type, "body") === "consume" ? body : onFace;
     const hides = profile || type === "loft" ? sketch : undefined;
-    apply(handle, [...made.edits, ...insertFeatureAt(text, a, tl, name, code, position, { shows: true, ...(consumes ? { consumes } : {}), ...(hides ? { hides } : {}) }, declared)]);
+    apply(handle, [...made.edits, ...insertFeatureAt(text, a, tl, name, code, position, { shows: !makesDatum(type), ...(consumes ? { consumes } : {}), ...(hides ? { hides } : {}) }, declared)]);
     // Its other bodies show beside the first.
     for (const other of outputNames?.slice(1) ?? []) {
       const now = doc().content;

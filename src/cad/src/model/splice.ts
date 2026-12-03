@@ -82,6 +82,27 @@ export function removeProp(call: FeatureCall, key: string): Edit[] {
   return [removeFromList(props.map((p) => p.span), index, call.object)];
 }
 
+/** Removes several properties of a call at once, with the commas between them, so that no two edits overlap. */
+export function removeProps(call: FeatureCall, keys: readonly string[]): Edit[] {
+  const props = call.props ?? [];
+  if (!call.object) return [];
+  const removed = props.map((p) => keys.includes(p.key));
+  const items = props.map((p) => p.span);
+  const edits: Edit[] = [];
+  for (let i = 0; i < props.length; i++) {
+    if (!removed[i]) continue;
+    let j = i;
+    while (j + 1 < props.length && removed[j + 1]) j++;
+    const next = items[j + 1];
+    const previous = items[i - 1];
+    if (next) edits.push({ start: items[i]!.start, end: next.start, text: "" });
+    else if (previous) edits.push({ start: previous.end, end: items[j]!.end, text: "" });
+    else edits.push({ start: call.object.start + 1, end: call.object.end - 1, text: "" });
+    i = j;
+  }
+  return edits;
+}
+
 const arrayOf = (call: FeatureCall, key: string): ArrayExpression | undefined => {
   const node = prop(call, key)?.node;
   return node?.type === "ArrayExpression" ? node : undefined;
@@ -126,9 +147,9 @@ export function ensureImports(analysis: Analysis, names: readonly string[]): Edi
 
 /** Library functions a piece of generated code calls, so that they can be imported. */
 export const usedFunctions = (code: string): string[] => [
-  ...["sketch", "extrude", "revolve", "sweep", "loft", "fillet", "chamfer", "shell", "draft", "offsetFace", "combine", "move", "rotate", "mirror", "split", "hole", "thread", "linearPattern", "circularPattern", "offsetPlane", "anglePlane", "pointsPlane", "pointsAxis", "planesAxis", "decal", "plane", "rect", "circle", "polygon", "polyline", "svg", "edge", "any", "ref"].filter((f) => new RegExp(`(^|[^.\\w$])${f}\\b`).test(code)),
-  // Only as calls: `text` is also a word in strings, e.g. an import's `type: "text"`, `axis` a parameter, and `step`, `body`, the primitives and the joints usual variables.
-  ...(["text", "axis", "box", "cylinder", "sphere", "torus", "step", "model", "body", "rigid", "revolute", "slider", "cylindrical", "pinSlot", "planar", "ball"] as const).filter((f) => new RegExp(`(^|[^.\\w$])${f}\\s*\\(`).test(code)),
+  ...["sketch", "extrude", "revolve", "sweep", "loft", "fillet", "chamfer", "shell", "draft", "offsetFace", "combine", "move", "rotate", "mirror", "split", "hole", "thread", "rib", "emboss", "linearPattern", "circularPattern", "offsetPlane", "anglePlane", "pointsPlane", "pointsAxis", "planesAxis", "decal", "plane", "rect", "circle", "polygon", "polyline", "svg", "edge", "any", "ref"].filter((f) => new RegExp(`(^|[^.\\w$])${f}\\b`).test(code)),
+  // Only as calls: `text` is also a word in strings, e.g. an import's `type: "text"`, `axis` a parameter, `scale` an option of svg(), and `step`, `body`, the primitives and the joints usual variables.
+  ...(["text", "axis", "scale", "box", "cylinder", "sphere", "torus", "step", "model", "body", "rigid", "revolute", "slider", "cylindrical", "pinSlot", "planar", "ball"] as const).filter((f) => new RegExp(`(^|[^.\\w$])${f}\\s*\\(`).test(code)),
 ];
 
 export function indentOf(source: string, offset: number): string {

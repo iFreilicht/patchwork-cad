@@ -1,11 +1,11 @@
 import { createEffect, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
-import { makesDatum, schemas, sweepsProfile, type ParamSpec } from "@patchwork-cad/features/schema";
+import { hasTarget, makesDatum, schemas, sweepsProfile, whenDefault, type ParamSpec } from "@patchwork-cad/features/schema";
 import { parseExpressionAt, type Expression } from "acorn";
 import type { RefDiagnostic } from "@patchwork-cad/features/runtime";
 import { propertyKey, type Analysis, type FeatureCall } from "../../model/analyze.ts";
 import { paramRole } from "../../model/deps.ts";
 import { at, calleeName, keys, span, stringValue, type Step } from "../../model/nodes.ts";
-import { addToReturn, elements, ensureImports, removeElement, removeProp, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions, type Edit } from "../../model/splice.ts";
+import { addToReturn, elements, ensureImports, removeElement, removeProp, removeProps, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions, type Edit } from "../../model/splice.ts";
 import { sketchVariable } from "./regions.ts";
 import { operationEdits } from "./operation.ts";
 import type { FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
@@ -346,7 +346,17 @@ function BooleanField(props: FieldProps) {
   const checked = () => node()?.type === "Literal" && (node() as { value?: unknown }).value === true;
   return (
     <Show when={!node() || (node()!.type === "Literal" && typeof (node() as { value?: unknown }).value === "boolean")} fallback={<ExpressionInput label={props.spec.label} value={textOf(props.source, node())} disabled={props.disabled} allowEmpty onCommit={(t) => setParam(props.editor, props.name, t, true)} />}>
-      <input type="checkbox" aria-label={props.spec.label} checked={checked()} disabled={props.disabled} onChange={(e) => setParam(props.editor, props.name, e.currentTarget.checked ? "true" : "", true)} />
+      <input
+        type="checkbox"
+        aria-label={props.spec.label}
+        checked={checked()}
+        disabled={props.disabled}
+        onChange={(e) => {
+          const on = e.currentTarget.checked;
+          // Unchecked, the fields it showed go too.
+          props.editor.editOpen((call, analysis) => (on ? [...setProp(call, props.name, "true"), ...hiddenEdits(call, analysis, props.entry.name, props.name, "true")] : hiddenEdits(call, analysis, props.entry.name, props.name, "false", [props.name])));
+        }}
+      />
     </Show>
   );
 }
@@ -444,7 +454,7 @@ function ChoiceField(props: FieldProps & { spec: Extract<ParamSpec, { kind: "cho
   const node = () => propNode(props.entry.call, props.name);
   const value = () => stringValue(node()) ?? (node() ? "" : (props.spec.default ?? ""));
   const choose = (option: string) =>
-    props.name === "operation" && sweepsProfile(props.entry.type)
+    props.name === "operation" && sweepsProfile(props.entry.type) && hasTarget(props.entry.type)
       ? targetForOperation(props.editor, props.entry, option)
       : props.editor.editOpen((call, analysis) => [...setProp(call, props.name, JSON.stringify(option)), ...hiddenEdits(call, analysis, props.entry.name, props.name, option)]);
   return (
@@ -693,7 +703,10 @@ function PathField(props: FieldProps) {
           />
         )}
       </For>
-      <PickButton editor={props.editor} param={props.name} kind="edge" multi disabled={props.disabled} label="Select edges" />
+      {/* Edges, only where the path may be edges: then it has their body. */}
+      <Show when={derivedBody(props.entry.type, props.name)}>
+        <PickButton editor={props.editor} param={props.name} kind="edge" multi disabled={props.disabled} label="Select edges" />
+      </Show>
     </div>
   );
 }
@@ -736,9 +749,9 @@ function VectorField(props: FieldProps) {
 const AXES = ["X", "Y", "Z"];
 
 /**
- * An axis (research/26, "Suggested order"): an origin axis, a construction axis or a straight line of
- * the feature's own sketch, chosen from a list, or an edge or cylindrical face, picked in the view, whose body is set
- * with it. Any other expression is shown as it is, with its status from the last build.
+ * An axis (research/26, "Implementation"): an origin axis, a construction axis or a straight line of
+ * the feature's own sketch, chosen from a list, or an edge or cylindrical face, picked in the view,
+ * whose body is set with it. Any other expression is shown as it is, with its status from the last build.
  */
 function AxisField(props: FieldProps) {
   const node = () => propNode(props.entry.call, props.name);
@@ -749,7 +762,7 @@ function AxisField(props: FieldProps) {
     const entry = props.editor.timeline().entries.find((e) => e.kind === "feature" && e.name === name);
     return entry?.kind === "feature" ? (entry.trace?.lines ?? []) : [];
   };
-  /** The options as code: the origin axes, then the sketch's lines. */
+  /** The options as code: the origin axes, the construction axes before the feature, then the sketch's lines. */
   const options = () => [
     ...AXES.map((a) => ({ code: `axis(${JSON.stringify(a)})`, label: `${a} axis` })),
     ...datumsBefore(props.editor, props.entry, "axis").map((name) => ({ code: name, label: name })),
@@ -1129,9 +1142,10 @@ function shownIn(call: FeatureCall, spec: ParamSpec, chosen?: { param: string; v
   return Object.entries(spec.when ?? {}).every(([param, values]) => {
     if (chosen?.param === param) return values.includes(chosen.value);
     const node = propNode(call, param);
-    if (node && stringValue(node) === undefined) return true;
-    const other = params[param];
-    const value = stringValue(node) ?? (other?.kind === "choice" ? other.default : undefined);
+    // A choice's string or a flag's `true` or `false`, as written.
+    const written = node?.type === "Literal" && typeof (node as { value?: unknown }).value === "boolean" ? String((node as { value?: unknown }).value) : stringValue(node);
+    if (node && written === undefined) return true;
+    const value = written ?? whenDefault(params[param]);
     return value !== undefined && values.includes(value);
   });
 }
@@ -1141,16 +1155,17 @@ function shownIn(call: FeatureCall, spec: ParamSpec, chosen?: { param: string; v
  * distance once an extrusion goes to one side, so that the code holds only what applies, and the
  * bodies their faces lie on; a target it consumed comes back into the result.
  */
-function hiddenEdits(call: FeatureCall, analysis: Analysis, name: string, param: string, value: string): Edit[] {
+function hiddenEdits(call: FeatureCall, analysis: Analysis, name: string, param: string, value: string, alsoRemove: readonly string[] = []): Edit[] {
   const params = schemaOf(call.type).params as Record<string, ParamSpec>;
   const has = (key: string) => call.props?.some((p) => p.key === key) ?? false;
   const hidden = Object.entries(params).flatMap(([key, spec]) => (spec.when && has(key) && shownIn(call, spec) && !shownIn(call, spec, { param, value }) ? [key] : []));
   const bodies = Object.entries(params).flatMap(([key, spec]) => (spec.kind === "body" && spec.from && hidden.includes(spec.from) && has(key) ? [key] : []));
-  return [...hidden, ...bodies].flatMap((key) => {
+  const keys = [...hidden, ...bodies];
+  const back = keys.flatMap((key) => {
     const node = propNode(call, key);
-    const back = paramRole(call.type, key) === "consume" && node?.type === "Identifier" ? retarget(analysis, call, name, node.name, undefined) : [];
-    return [...removeProp(call, key), ...back];
+    return paramRole(call.type, key) === "consume" && node?.type === "Identifier" ? retarget(analysis, call, name, node.name, undefined) : [];
   });
+  return [...removeProps(call, [...keys, ...alsoRemove]), ...back];
 }
 
 /** A body the open feature names, shown, not edited; hovering it hovers its lineage, as its row in the browser does. */

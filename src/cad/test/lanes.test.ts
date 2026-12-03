@@ -207,3 +207,21 @@ test("a sketch on a body's face gets a mount link from that body, whose lane car
   expect(summary(l)).toEqual(["boss: plate boss [0-3] row 0 returned", "sketch2: sketch2 [1-2] row 1 merged@2"]);
   expect(l.links.filter((k) => k.kind === "mount")).toEqual([{ kind: "mount", from: { lane: 0, entry: 0 }, to: { lane: 1, entry: 1 } }]);
 });
+
+test("a construction plane has no lane; a revolution of a sketch continues its lane, a mirror its body's", () => {
+  const source = `import { sketch, plane, rect, revolve, mirror, offsetPlane, axis } from "@patchwork-cad/features";
+
+export default function main() {
+  const above = offsetPlane({ plane: plane("XY"), distance: 5 });
+  const sketch1 = sketch({ plane: above, profile: rect({ from: [1, 0], to: [5, 5] }) });
+  const ring = revolve({ sketch: sketch1, axis: axis("Y") });
+  const twice = mirror({ body: ring, plane: plane("XZ") });
+  return { twice };
+}
+`;
+  const a = analyze(source);
+  const tl = timeline(source, a, []);
+  const l = lanes(tl, graph(a, tl));
+  expect([...l.versions.keys()]).toEqual(["sketch1", "ring", "twice"]);
+  expect(summary(l)).toEqual(["twice: sketch1 ring twice [1-4] row 0 returned"]);
+});

@@ -7,7 +7,7 @@ import { Shape as ReplicadShape, type AnyShape } from "replicad";
 import { add, cross, describeEdge, describeFace, dot, scale, sub, type Vec } from "./geom.ts";
 import { imageInfo } from "./image.ts";
 import { key, type Name } from "./names.ts";
-import { boolean, copyShape, listToArray, oc, progress, subShapes, type Shape } from "./oc.ts";
+import { boolean, copyShape, listToArray, oc, progress, ShapeIndex, subShapes, type Shape } from "./oc.ts";
 import type { Ref } from "./refs.ts";
 import { copyOf, propagate, withTopology, type Hist, type History, type Topo } from "./topo.ts";
 import { Body, buildApart, decalsOf, defineFeature, emptyBody, expectBody, FeatureError, isDatum, markReusable, placementOf, setDecals, setPlacement, Sketch, type Decal, type FeatureContext, type FeatureMeta, type Frame, type Profile } from "./feature.ts";
@@ -103,7 +103,7 @@ const facePoints = (face: Shape): Vec[] =>
  * `to` of `toBody`. `taper` tilts its sides by degrees, outwards for a positive angle.
  */
 export const extrude = markReusable(defineFeature<
-  { sketch: Sketch; regions?: RegionRef | RegionRef[]; distance?: number; operation?: Operation; target?: Body; extent?: Extent; to?: Ref; toBody?: Body; direction?: Direction; distance2?: number; taper?: number },
+  { sketch: Sketch; regions?: RegionRef | RegionRef[]; distance?: number; operation?: Operation; target?: Body; extent?: Extent; to?: Ref; toBody?: Body; direction?: Direction; distance2?: number; taper?: number; thin?: boolean; thickness?: number; wall?: Wall },
   Body
 >({
   type: "extrude",
@@ -111,8 +111,13 @@ export const extrude = markReusable(defineFeature<
   inputs: ({ target, operation }) => (operation && operation !== "new" ? [target] : []),
   // A join or cut without a valid target has nothing to pass through: it gives an empty body, so that only it and its users fail.
   fallback: (_, name) => emptyBody(name),
-  build({ sketch: given, regions, distance = 10, operation = "new", target, extent = "distance", to, toBody, direction = "one", distance2, taper = 0 }, ctx) {
-    const { sketch: sk, face, edges } = profileFace(given, regions, ctx);
+  build({ sketch: given, regions, distance = 10, operation = "new", target, extent = "distance", to, toBody, direction = "one", distance2, taper = 0, thin = false, thickness = 1, wall = "inside" }, ctx) {
+    const { sketch: sk, ...region } = profileFace(given, regions, ctx);
+    if (typeof thin !== "boolean") throw new FeatureError(`thin: expected true or false, got ${String(thin)}`);
+    if (thin && (typeof thickness !== "number" || !Number.isFinite(thickness) || thickness <= 0)) throw new FeatureError(`thickness: expected a length greater than 0, got ${String(thickness)}`);
+    if (thin && !WALLS.includes(wall)) throw new FeatureError(`wall: expected ${WALLS.join(", ")}, got ${String(wall)}`);
+    // A thin extrusion extrudes a wall along the profile's outline (research/26, "Thin extrude").
+    const { face, edges } = thin ? thinProfile(region.face, region.edges, thickness, wall, ctx.name) : region;
     checkOperation(operation, target);
     if (!EXTENTS.includes(extent)) throw new FeatureError(`extent: expected ${EXTENTS.join(", ")}, got ${String(extent)}`);
     if (!DIRECTIONS.includes(direction)) throw new FeatureError(`direction: expected ${DIRECTIONS.join(", ")}, got ${String(direction)}`);
@@ -160,7 +165,7 @@ export const extrude = markReusable(defineFeature<
     if (!mk.IsDone()) throw new FeatureError("the extrusion failed");
     // Prism history refers to the (possibly moved) base face's edges, in the same order.
     const baseEdges = subShapes(base, "edge");
-    const swept = sweepTopo(mk.Shape(), (e) => listToArray(mk.Generated(e)), edges.map(({ ids }, k) => ({ edge: baseEdges[k]!, ids })), { start: subShapes(mk.FirstShape(), "face"), end: subShapes(mk.LastShape(), "face") }, ctx.name);
+    const swept = sweepTopo(mk.Shape(), (e) => listToArray(mk.Generated(e)), edges.map((x, k) => ({ ...x, edge: baseEdges[k]! })), { start: subShapes(mk.FirstShape(), "face"), end: subShapes(mk.LastShape(), "face") }, ctx.name);
     let tool = swept.topo;
     // The side faces are those that aren't caps.
     const isCap = (i: number) => [...tool.faceHist[i]!.values()].some((x) => x.t === "cap");
@@ -179,6 +184,52 @@ export const extrude = markReusable(defineFeature<
     return new Body(ctx.name, operate(operation, target, tool, ctx.name));
   },
 }));
+
+type Wall = "inside" | "outside" | "center";
+const WALLS: readonly Wall[] = ["inside", "outside", "center"];
+
+/** A wire offset in its plane by `by`, out for a positive length, its corners kept sharp, and the edge of `wire` each of its edges comes from. */
+function offsetWire(face: Shape, by: number): { wire: Shape; from: (e: Shape) => Shape | undefined } {
+  const o = oc();
+  const mk = new o.BRepOffsetAPI_MakeOffset();
+  mk.Init(o.TopoDS.Face(face), o.GeomAbs_JoinType.GeomAbs_Intersection, false);
+  mk.Perform(by, 0);
+  if (!mk.IsDone()) throw new FeatureError("thickness: the profile can't be offset by the wall's thickness");
+  const wires = subShapes(mk.Shape(), "wire");
+  if (wires.length !== 1) throw new FeatureError(`thickness: offset by the wall's thickness, the profile falls apart into ${wires.length} outlines`);
+  const sources = subShapes(face, "edge").map((e) => ({ e, made: listToArray(mk.Generated(e)) }));
+  return { wire: wires[0]!, from: (e) => sources.find((s) => s.made.some((m) => m.IsSame(e)))?.e };
+}
+
+/**
+ * A thin extrusion's profile (research/26, "Thin extrude"): a wall `thickness` thick along the
+ * profile's outline, inside it, outside it or centred on it, as Fusion's Wall Location. Its outer
+ * edges sweep the side faces, named by their segments, `extrude1.side.front`; its inner ones the
+ * other sides of the wall, named as their offsets, `extrude1.offset(extrude1.side.front)`.
+ */
+function thinProfile(face: Shape, edges: { edge: Shape; ids: string[] }[], thickness: number, wall: Wall, name: string): { face: Shape; edges: { edge: Shape; ids: string[]; names?: Name[] }[] } {
+  const o = oc();
+  if (subShapes(face, "face").length !== 1 || subShapes(face, "wire").length !== 1) throw new FeatureError("thickness: a thin extrusion's profile is one region without holes");
+  const outerBy = wall === "inside" ? 0 : wall === "outside" ? thickness : thickness / 2;
+  const innerBy = wall === "inside" ? -thickness : wall === "outside" ? 0 : -thickness / 2;
+  const own = o.BRepTools.OuterWire(o.TopoDS.Face(face));
+  const outer = outerBy === 0 ? { wire: own, from: (e: Shape) => e } : offsetWire(face, outerBy);
+  const inner = innerBy === 0 ? { wire: own, from: (e: Shape) => e } : offsetWire(face, innerBy);
+  const mk = new o.BRepBuilderAPI_MakeFace(o.TopoDS.Wire(outer.wire), true);
+  mk.Add(o.TopoDS.Wire(inner.wire.Reversed()));
+  if (!mk.IsDone()) throw new FeatureError("thickness: the wall's outline failed");
+  const made = mk.Face();
+  const idsOf = (e: Shape | undefined) => edges.find((x) => e && x.edge.IsSame(e))?.ids ?? [];
+  const outerEdges = new ShapeIndex(subShapes(outer.wire, "edge"));
+  return {
+    face: made,
+    edges: subShapes(made, "edge").map((edge) => {
+      if (outerEdges.indexOf(edge) >= 0) return { edge, ids: idsOf(outer.from(edge)) };
+      const ids = idsOf(inner.from(edge));
+      return { edge, ids, names: [{ t: "offset", feature: name, face: ids.map((seg): Name => ({ t: "side", feature: name, seg })) }] };
+    }),
+  };
+}
 
 /**
  * The sides of a prism tilted by `angle` degrees about where they meet the sketch's plane, outwards

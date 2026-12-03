@@ -1,6 +1,6 @@
 /** Copies (research/26, "Copies"): rotate, mirror and linear and circular patterns of bodies. */
 import { beforeAll, expect, test } from "vitest";
-import { axis, circle, circularPattern, edge, extrude, fillet, linearPattern, mirror, plane, rect, rotate, sketch, type Body, type Named } from "../src/index.ts";
+import { axis, circle, circularPattern, edge, extrude, fillet, linearPattern, mirror, plane, rect, rotate, scale, sketch, type Body, type Named } from "../src/index.ts";
 import { describe } from "../src/geom.ts";
 import { beginBuild, currentTrace, owners, pick } from "../src/runtime.ts";
 import { isValid } from "../src/ops.ts";
@@ -114,4 +114,20 @@ test("patterns with a bad count or no step fail with why, and pass their body th
   expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "angle: expected an angle other than 0, up to 360 degrees, got 0" });
   rotate({ body: b, axis: b.end, axisBody: b, angle: 10 }, { name: "flat" });
   expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "axis: a planar face has no axis; select a straight or circular edge or a cylindrical face" });
+});
+
+test("a scaled copy is a body of its own, scaled about a point", () => {
+  beginBuild({ lenient: false });
+  const b = block();
+  const twice = scale({ body: b, factor: 2, center: [0, 0, 0] }, { name: "twice" });
+  expect(volume(twice)).toBeCloseTo(80 * 8, 6);
+  expect(currentTrace().at(-1)!.after).toEqual([b, twice]);
+  const end = twice.topo.faces.findIndex((_, i) => String(pick(twice, "face", i)) === "ref.twice.block.end");
+  expect(round(describe(twice.topo.faces[end]!, "face").centroid)).toEqual([10, 4, 4]);
+});
+
+test("a scale by nothing fails with why", () => {
+  beginBuild({ lenient: true });
+  scale({ body: block(), factor: 0 }, { name: "none" });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "factor: expected a number greater than 0, got 0" });
 });
