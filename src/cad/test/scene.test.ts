@@ -103,6 +103,7 @@ test("layers are named by what main returns, unique and in order", () => {
 /** A unit square in the XY plane at height `z`, with its outline as edges. */
 const square = (name: string, z: number, extra: Partial<MeshedShape> = {}): MeshedShape => ({
   name,
+  key: undefined,
   color: undefined,
   opacity: undefined,
   faces: { vertices: [0, 0, z, 10, 0, z, 10, 10, z, 0, 10, z], triangles: [0, 1, 2, 0, 2, 3], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1] },

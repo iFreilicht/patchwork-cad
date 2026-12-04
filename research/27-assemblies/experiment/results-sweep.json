@@ -1,0 +1,255 @@
+[
+  {
+    "case": "lever, revolute about its bore, 0–90°",
+    "part": {
+      "volume": 3100.938,
+      "faces": 10
+    },
+    "copies": [
+      {
+        "n": 8,
+        "ms": 295.3,
+        "faces": 16,
+        "valid": true,
+        "volume": 11949.14,
+        "deficit": 0.016
+      },
+      {
+        "n": 32,
+        "ms": 871.9,
+        "faces": 40,
+        "valid": true,
+        "volume": 12131.719,
+        "deficit": 0.000958
+      },
+      {
+        "n": 128,
+        "ms": 4819,
+        "faces": 136,
+        "valid": true,
+        "volume": 12142.624,
+        "deficit": 0.0000598
+      }
+    ],
+    "clearanceWithCopies32": {
+      "ms": 27.5,
+      "faces": 25,
+      "valid": true
+    },
+    "exact": {
+      "ms": 1636.6,
+      "volume": 12143.35,
+      "faces": 10,
+      "solids": 1,
+      "valid": true,
+      "sweptFaces": 6,
+      "splitFaces": 0,
+      "skippedFaces": 4,
+      "retriedFuses": 0,
+      "variant": 2,
+      "failedVariants": [
+        "variant 0: the fuse failed with errors and warnings at the sweep of face 2, a cylinder, valid true",
+        "variant 1: the fuse failed with errors and warnings at the sweep of face 4, a cylinder, valid true"
+      ]
+    },
+    "copiesOutsideExact": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "exactBeyond128Copies": 0.0000597,
+    "clearance": {
+      "ms": 8.6,
+      "faces": 7,
+      "valid": true
+    },
+    "gap": {
+      "ms": 135620.2,
+      "ok": false,
+      "error": "every variant's fuse failed"
+    }
+  },
+  {
+    "case": "flap, revolute about an edge's axis, 0–120°",
+    "part": {
+      "volume": 1755.844,
+      "faces": 26
+    },
+    "copies": [
+      {
+        "n": 8,
+        "ms": 817,
+        "faces": 202,
+        "valid": true,
+        "volume": 13346.17,
+        "deficit": 0.221
+      },
+      {
+        "n": 32,
+        "ms": 7711,
+        "faces": 634,
+        "valid": true,
+        "volume": 17050.688,
+        "deficit": 0.00487
+      },
+      {
+        "n": 128,
+        "ms": 58325,
+        "faces": 1818,
+        "valid": true,
+        "volume": 17126.428,
+        "deficit": 0.000452
+      }
+    ],
+    "clearanceWithCopies32": {
+      "ms": 83.3,
+      "faces": 112,
+      "valid": true
+    },
+    "exact": {
+      "ms": 15076.6,
+      "volume": 17134.169,
+      "faces": 38,
+      "solids": 1,
+      "valid": true,
+      "sweptFaces": 15,
+      "splitFaces": 6,
+      "skippedFaces": 17,
+      "retriedFuses": 0,
+      "variant": 1,
+      "failedVariants": [
+        "variant 0: the fuse failed with errors and warnings at the sweep of face 25 piece 1, a sphere, valid true"
+      ]
+    },
+    "copiesOutsideExact": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "exactBeyond128Copies": 0.000452,
+    "clearance": {
+      "ms": 21.7,
+      "faces": 12,
+      "valid": true
+    },
+    "gap": {
+      "ms": 4410.2,
+      "ok": true,
+      "volume": 19194.988,
+      "clearanceValid": true
+    }
+  },
+  {
+    "case": "arm, revolute about a skewed axis, -30–60°",
+    "part": {
+      "volume": 3532.473,
+      "faces": 11
+    },
+    "copies": [
+      {
+        "n": 8,
+        "ms": 449.9,
+        "faces": 140,
+        "valid": true,
+        "volume": 15625.681
+      },
+      {
+        "n": 32,
+        "ms": 2944.7,
+        "faces": 542,
+        "valid": true,
+        "volume": 16761.047
+      },
+      {
+        "n": 128,
+        "ms": 26733.8,
+        "faces": 2156,
+        "valid": true,
+        "volume": 17041.716
+      }
+    ],
+    "clearanceWithCopies32": {
+      "ms": 106,
+      "faces": 79,
+      "valid": true
+    },
+    "exact": {
+      "ms": 86.9,
+      "unsupported": "face 7, a cylinder, folds and can't be split by a plane"
+    }
+  },
+  {
+    "case": "lever, slider along x and y, 0–30",
+    "part": {
+      "volume": 3100.938,
+      "faces": 10
+    },
+    "copies": [
+      {
+        "n": 8,
+        "ms": 198.8,
+        "faces": 26,
+        "valid": true,
+        "volume": 9861.957,
+        "deficit": 0.015
+      },
+      {
+        "n": 32,
+        "ms": 850,
+        "faces": 70,
+        "valid": true,
+        "volume": 10010.437,
+        "deficit": 0.00022
+      },
+      {
+        "n": 128,
+        "ms": 4985.5,
+        "faces": 262,
+        "valid": true,
+        "volume": 10012.499,
+        "deficit": 0.0000137
+      }
+    ],
+    "clearanceWithCopies32": {
+      "ms": 23.7,
+      "faces": 7,
+      "valid": true
+    },
+    "exact": {
+      "ms": 146.9,
+      "volume": 10012.636,
+      "faces": 10,
+      "solids": 1,
+      "valid": true,
+      "sweptFaces": 6,
+      "splitFaces": 4,
+      "skippedFaces": 8,
+      "retriedFuses": 0,
+      "variant": 0,
+      "failedVariants": []
+    },
+    "copiesOutsideExact": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "exactBeyond128Copies": 0.0000137,
+    "clearance": {
+      "ms": 7.6,
+      "faces": 7,
+      "valid": true
+    },
+    "gap": {
+      "ms": 6812.8,
+      "ok": true,
+      "volume": 12262.383,
+      "clearanceValid": true
+    }
+  }
+]

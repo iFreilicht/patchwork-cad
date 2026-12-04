@@ -54,3 +54,4 @@ A model is also edited where it stands: its **Open** (the scene's Open conventio
 - `src/model/`: reading the source (`analyze.ts`, `timeline.ts`, `documents.ts`) and editing it with minimal splices (`splice.ts`), and the locks of followed documents (`locks.ts`)
 - `src/scene/`: the scene's content provider (`source.ts`), its shared kernel (`kernel.ts`) and the GLB of a build (`modelGlb.ts`, with the scene's encoder `glb.js`, copied whole, and the canvases' pictures, `canvasGlb.ts`); editing in a scene (`editTool.tsx`, `sceneViewer.ts`)
 - `src/components/`: the shared model (`createModel.ts`), code editor, 3D view and status bar, and reading drags and pastes of documents (`dnd.ts`); `editor/` holds the WYSIWYG editor
+- `src/assets/icons/`: the icons of features and of the toolbar's menus, SolidCraft's and our own in its style; where they come from and how new ones are drawn: [`icons/`](icons/README.md)

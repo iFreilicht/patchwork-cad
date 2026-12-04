@@ -1,7 +1,7 @@
 import { createSignal, For, Index, Show, type JSX } from "solid-js";
 import type { ParamValues } from "../../kernel/protocol.ts";
 import { isLinked } from "../../model/configurations.ts";
-import { unitOf, usesOf, type ParamConfig } from "../../model/params.ts";
+import { unitOf, usesOf, type Limit, type ParamConfig } from "../../model/params.ts";
 import type { LinkedValue, ParamValue } from "../../types.ts";
 import { ExpressionInput } from "./FeatureDialog.tsx";
 import { NameField } from "./NameField.tsx";
@@ -24,9 +24,13 @@ function parseValue(text: string): { value: ParamValue | LinkedValue | undefined
   }
 }
 
-/** Why `value` is outside what `config` allows, if it is. */
-function rangeProblem(value: unknown, config: ParamConfig | undefined): string | undefined {
-  if (typeof value !== "number" || !config) return undefined;
+/** Why `value` is outside what `config` allows, or the range of the joints it moves (`limit`), if it is. */
+function rangeProblem(value: unknown, config: ParamConfig | undefined, limit?: Limit): string | undefined {
+  if (typeof value !== "number") return undefined;
+  const of = limit ? ` of ${limit.joints.join(", ")}` : "";
+  if (limit && value < limit.minimum) return `less than ${limit.minimum}, where the range${of} starts`;
+  if (limit && value > limit.maximum) return `more than ${limit.maximum}, where the range${of} ends`;
+  if (!config) return undefined;
   if (config.minimum !== undefined && value < config.minimum) return `less than the minimum, ${config.minimum}`;
   if (config.maximum !== undefined && value > config.maximum) return `more than the maximum, ${config.maximum}`;
   if (config.multipleOf !== undefined && Math.abs(value / config.multipleOf - Math.round(value / config.multipleOf)) > 1e-9) return `not a multiple of ${config.multipleOf}`;
@@ -246,7 +250,7 @@ export function ParamsDialog(props: {
                       <OverrideInput label={`${param().key} in ${selected()?.name ?? ""}`} value={shown(value())} problem={linked()?.problem ? `Its linked value ${linked()!.problem}` : undefined} onCommit={(v) => props.params.setValue(param().key, v)} />
                     </td>
                   </Show>
-                  <FinalValue value={final()} problem={rangeProblem(final(), config())} />
+                  <FinalValue value={final()} problem={rangeProblem(final(), config(), props.params.limits().get(param().local))} />
                   <td class="cad-editor__muted cad-editor__param-unit">{unit(param().local, param().key) ?? ""}</td>
                   <Show when={editable()} fallback={<td />}>
                     <td>
@@ -295,7 +299,7 @@ export function ParamsDialog(props: {
                         <ExpressionInput label={`Expression of ${d().name}`} value={d().text} onCommit={(text) => props.params.setDerived(d().name, text)} />
                       </td>
                     </Show>
-                    <FinalValue value={final()} problem={rangeProblem(final(), info()?.config[d().name])} />
+                    <FinalValue value={final()} problem={rangeProblem(final(), info()?.config[d().name], props.params.limits().get(d().name))} />
                     <td class="cad-editor__muted cad-editor__param-unit">{unit(d().name, d().name) ?? ""}</td>
                     <Show when={editable()} fallback={<td />}>
                       <td>

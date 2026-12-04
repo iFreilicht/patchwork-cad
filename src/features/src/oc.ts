@@ -1,5 +1,5 @@
 import { getOC } from "replicad";
-import type { OpenCascadeInstance, TopoDS_Shape } from "replicad-opencascadejs";
+import type { BRepAlgoAPI_BooleanOperation, OpenCascadeInstance, TopoDS_Shape } from "replicad-opencascadejs";
 
 export type OC = OpenCascadeInstance;
 export type Shape = TopoDS_Shape;
@@ -8,8 +8,9 @@ export type Kind = "face" | "edge";
 /** The OCCT instance replicad was set up with (`setOC`); the library never loads its own. */
 export const oc = (): OC => getOC();
 
-const shapeEnum = (kind: Kind | "vertex" | "solid") =>
+const shapeEnum = (kind: Kind | "vertex" | "solid" | "wire") =>
   ({
+    wire: oc().TopAbs_ShapeEnum.TopAbs_WIRE,
     face: oc().TopAbs_ShapeEnum.TopAbs_FACE,
     edge: oc().TopAbs_ShapeEnum.TopAbs_EDGE,
     vertex: oc().TopAbs_ShapeEnum.TopAbs_VERTEX,
@@ -20,7 +21,7 @@ const shapeEnum = (kind: Kind | "vertex" | "solid") =>
  * Unique sub-shapes of `s` in OCCT's exploration order, deduplicated like replicad's `iterTopo`
  * (and TopExp::MapShapes), so indices match replicad's `faces`/`edges`.
  */
-export function subShapes(s: Shape, kind: Kind | "vertex" | "solid"): Shape[] {
+export function subShapes(s: Shape, kind: Kind | "vertex" | "solid" | "wire"): Shape[] {
   const out = new ShapeIndex();
   const ex = new (oc().TopExp_Explorer)(s, shapeEnum(kind), oc().TopAbs_ShapeEnum.TopAbs_SHAPE);
   for (; ex.More(); ex.Next()) {
@@ -74,3 +75,35 @@ export function listToArray(list: { Size(): number; First(): Shape; RemoveFirst(
 }
 
 export const progress = () => new (oc().Message_ProgressRange)();
+
+/** A list of shapes as OCCT's algorithms take them. */
+export function shapeList(shapes: readonly Shape[]) {
+  const list = new (oc().NCollection_List_TopoDS_Shape)();
+  for (const s of shapes) list.Append(s);
+  return list;
+}
+
+/** A deep copy of a shape: new faces and edges with copies of their geometry, which share nothing with it. */
+export function copyShape(s: Shape): Shape {
+  const o = oc();
+  const copy = new o.BRepBuilderAPI_Transform(s, new o.gp_Trsf(), true, false);
+  const shape = copy.Shape();
+  copy.delete();
+  return shape;
+}
+
+/**
+ * A boolean of `target` with `tool` that leaves both as they were. By default OCCT's booleans
+ * change their arguments, e.g. "tolerance increase, addition of the P-Curves on edges"
+ * (research/25, "Bodies don't change"), so a body would differ after every later feature
+ * that used it, and a reused body would carry the previous build's changes into the next.
+ */
+export function boolean(op: "fuse" | "cut" | "common", target: Shape, tool: Shape): BRepAlgoAPI_BooleanOperation {
+  const o = oc();
+  const bop = op === "fuse" ? new o.BRepAlgoAPI_Fuse() : op === "cut" ? new o.BRepAlgoAPI_Cut() : new o.BRepAlgoAPI_Common();
+  bop.SetArguments(shapeList([target]));
+  bop.SetTools(shapeList([tool]));
+  bop.SetNonDestructive(true);
+  bop.Build(progress());
+  return bop;
+}

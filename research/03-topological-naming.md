@@ -128,7 +128,7 @@ Two failures during development turned out to be bugs in the prototype, and both
 
 ### Kernel findings
 
-- **OCCT history has gaps.** `BRepPrimAPI_MakeRevol` reports no `Generated` face for profile edges that touch the axis (the end disks of a revolved part). `BRepOffsetAPI_MakeThickSolid` reports the inner faces as `Generated`, not `Modified` ([debug-history.ts](03-topological-naming/prototype/investigations/debug-history.ts)). The prototype names such disks by the profile segment that lies in them.
+- **OCCT history has gaps.** `BRepPrimAPI_MakeRevol` reports no `Generated` face for profile edges that touch the axis (the end disks of a revolved part) of a revolution all the way round. `BRepOffsetAPI_DraftAngle` reports no `Modified` faces, only `ModifiedShape` ([26](26-feature-completeness.md#kernel-findings)). `BRepOffsetAPI_MakeThickSolid` reports the inner faces as `Generated`, not `Modified` ([debug-history.ts](03-topological-naming/prototype/investigations/debug-history.ts)). The prototype names such disks by the profile segment that lies in them.
 - **OCCT history can be inconsistent.** `BRepFilletAPI_MakeFillet`/`MakeChamfer` report `IsDeleted() = true` for edges that are still present (`IsSame`) in the result: 25 times in a single M1 build, edges only ([quirks.ts](03-topological-naming/prototype/investigations/quirks.ts), [debug-notch2b.ts](03-topological-naming/prototype/investigations/debug-notch2b.ts)). Presence in the result therefore takes precedence over `IsDeleted`.
 - **The order of split pieces follows the split entity's direction, not its position.** Moving a notch or rib along the whole part, or flipping the extrude, never changed which piece is `#1`. Drawing the sketch in the opposite direction did change it, for M1's front face and M3's corner edge ([split-order.ts](03-topological-naming/prototype/investigations/split-order.ts)). Any name that relies on this order needs the geometric cross-check of S5.
 - **`SimplifyResult` keeps history intact.** Merged coplanar faces carry both parents' names ([model.test.ts](03-topological-naming/prototype/test/model.test.ts)).
@@ -155,7 +155,7 @@ The strings below are the prototype's own serialization of each strategy's refer
 ### Limitations of this benchmark
 
 - The suite is small and hand-made: 5 models and 117 cells per strategy, and the intent conventions are mine.
-- S2's index and S1's minimal-prefix rule are only one way to implement each approach. S5 only cross-checks the last split level of a name.
+- S2's index and S1's minimal-prefix rule are only one way to implement each approach. S5 only cross-checks the last split level of a name; [24](24-piece-names.md) measures what changes piece numbers, names pieces without numbers where it can, and checks every number by a point the editor keeps.
 - The suite does not test sketch-level references (projections), assemblies, or concurrent edits to reference text.
 - Results are never checked for validity with `BRepCheck_Analyzer`, so an invalid kernel result could go unnoticed (see [04-kernel-robustness.md](04-kernel-robustness.md)).
 
@@ -179,7 +179,7 @@ References are written as valid JS. [PoC 2](07-poc-modelling-ui.md#the-reference
   | `any(base.side(front), upright.side(front))` | `any(base.side.front, upright.side.front)` |
 
 - **Every name the kernel can produce needs an expression form.** This includes faces created by fillets (`f3.face(edge(…))`), the inner faces of a shell (`shell.inner(f1.start)`), duplicate edges between the same two faces (the prototype's `~2`) and pattern instances (`holes[1]`).
-- **S4/S5 can refer to faces that no longer exist.** M3's corner edge would read `edge(upright.side.back, upright.start).piece(rib0, 1)`. Whether the syntax should instead re-express such references by their current faces is still open.
+- **S4/S5 can refer to faces that no longer exist.** M3's corner edge would read `edge(upright.side.back, upright.start).piece(rib0, 1)`. A pick writes it by the faces it touches instead, `edge(upright.side.back, upright.start).beside(rib0.end)` ([24](24-piece-names.md)).
 - **Feature names come from the variable names.** A JS object doesn't know which variable holds it, so the tool rewrites `const f1 = extrude({…})` to `extrude({…}, { name: "f1" })` in memory before executing. The stored file stays plain JS ([portable models](02-model-storage.md#design-goal-portable-models)). Without the rewrite, e.g. when the file is run outside the tool, features get fallback names such as `extrude#3` (the call count); in the tool, features without a variable, e.g. in loops, also get their line (`extrude@L12#3`). This only makes error messages less readable. Resolution is unaffected, because reference objects point to feature objects and keys only need to be consistent within one evaluation.
 
 ## Recommendation

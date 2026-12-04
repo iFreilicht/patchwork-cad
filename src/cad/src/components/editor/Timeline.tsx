@@ -1,9 +1,9 @@
 import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, untrack, type JSX } from "solid-js";
-import { schemas } from "@patchwork-cad/features/schema";
+import { isFeatureType, schemas } from "@patchwork-cad/features/schema";
 import type { FeatureTrace } from "../../kernel/protocol.ts";
 import type { Span } from "../../model/analyze.ts";
 import type { Entry, FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
-import type { Editor } from "./state.ts";
+import { hasForm, type Editor } from "./state.ts";
 import type { BuildStates } from "../createModel.ts";
 import { duration } from "../progress.ts";
 import { ContactToken } from "../presence.ts";
@@ -14,15 +14,12 @@ import markerSvg from "../../assets/timeline-marker.svg?raw";
 import { lanesHeight, type Columns, type LaneTarget } from "./laneGeometry.ts";
 import { ReturnGlyph, TimelineLanes, type NodeData } from "./TimelineLanes.tsx";
 import { NameField } from "./NameField.tsx";
+import { CadIcon } from "../icons.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
-
-// U+FE0E asks for the text form of each symbol: browsers may draw some as emoji, which ignore CSS colors.
-const GLYPHS: Record<string, string> = { sketch: "✎\uFE0E", extrude: "⬆\uFE0E", fillet: "◜\uFE0E", chamfer: "◸\uFE0E", combine: "⊕\uFE0E", move: "✥\uFE0E", body: "◆\uFE0E" };
-
 
 /** Picks a version for the open feature, entry `index`'s only one if none is given; says why not, if not. */
 const pickEntry = (editor: Editor, index: number, version = editor.versionAt(index)) => {
-  editor.setNotice(version ? editor.pickVersion(version) : "That entry isn't one body or sketch.");
+  editor.setNotice(version ? editor.pickVersion(version) : editor.pickingFeature() ? "That entry isn't a feature with one body." : "That entry isn't one body or sketch.");
 };
 
 /** A feature's trace, with its status and message from the running build once that is done with it (research/23). */
@@ -79,8 +76,10 @@ function FeatureItem(props: { entry: FeatureEntry; states: BuildStates | undefin
       title={`${label()} ${names()}${trace()?.message ? `\n${trace()!.message}` : ""}${trace()?.unused ? UNUSED : ""}${took(props.entry.trace)}`}
       onClick={() => props.onSelect()}
     >
-      <span class="cad-editor__glyph">{GLYPHS[props.entry.type]}</span>
-      <span>{names()}</span>
+      <span class="cad-editor__glyph">
+        <CadIcon name={schemas[props.entry.type].icon} />
+      </span>
+      <span class="cad-editor__names">{names()}</span>
     </button>
   );
 }
@@ -101,7 +100,9 @@ function ScriptItem(props: { entry: ScriptEntry; states: BuildStates | undefined
       title={`Custom Script, lines ${props.entry.lines.join("–")}`}
       onClick={() => props.onSelect()}
     >
-      <span class="cad-editor__glyph">{"{ }"}</span>
+      <span class="cad-editor__glyph">
+        <CadIcon name="code" />
+      </span>
       <span>
         lines {props.entry.lines[0]}–{props.entry.lines[1]}
       </span>
@@ -114,7 +115,7 @@ function ScriptItem(props: { entry: ScriptEntry; states: BuildStates | undefined
             data-build={props.states ? (props.states.running?.name === f.name ? "running" : props.states.done.has(f.name) ? "done" : "waiting") : undefined}
             title={`${f.type} ${f.name}${live(f, props.states)?.message ? `\n${live(f, props.states)!.message}` : ""}${f.unused ? UNUSED : ""}${took(f)}`}
           >
-            {GLYPHS[f.type]} {f.name}
+            {isFeatureType(f.type) ? <CadIcon name={schemas[f.type].icon} size={12} /> : null} {f.name}
           </span>
         )}
       </For>
@@ -193,6 +194,10 @@ export function Timeline(props: {
   parameters?: ParametersEntry;
   /** The documents entry `index` uses, with their titles, for "Edit ‹document›" (research/21, "The documents list"). */
   documentsOf?: (index: number) => { id: string; title: string }[];
+  /** Whether the model builds only up to the marker (research/23, "Building up to the marker"). */
+  buildToMarker?: { on: boolean; set(on: boolean): void };
+  /** Whether entries show their names; the entries' widths, and with them the lanes', depend on it. */
+  featureNames?: boolean;
 }) {
   let nav!: HTMLElement;
   let wrap!: HTMLDivElement;
@@ -249,7 +254,7 @@ export function Timeline(props: {
    */
   const selectEntry = (index: number, toggle: boolean, version?: string) => {
     if (!entryAt(index)) return;
-    if (editor.pickingVersion()) return pickEntry(editor, index, version);
+    if (editor.pickingEntry()) return pickEntry(editor, index, version);
     const item = { kind: "entry", index } as const;
     editor.select(toggle && editor.isSelected(item) ? undefined : item, "timeline");
   };
@@ -303,7 +308,7 @@ export function Timeline(props: {
       return editor.pickedVersions().includes(version) ? "true" : undefined;
     },
     get "data-pickable"() {
-      return editor.pickingVersion() ? (editor.pickable(version) ? "true" : "false") : undefined;
+      return editor.pickingEntry() ? (editor.pickable(version) ? "true" : "false") : undefined;
     },
     get "data-peer"() {
       return peerColor(index) ? "true" : undefined;
@@ -355,7 +360,7 @@ export function Timeline(props: {
     const e = entryAt(index);
     if (!e) return [];
     const items: MenuItem[] = [];
-    if (e.kind === "feature" && e.type !== "body") items.push({ label: "Edit", run: () => editor.select({ kind: "entry", index }, "timeline") });
+    if (e.kind === "feature" && hasForm(e.type)) items.push({ label: "Edit", run: () => editor.select({ kind: "entry", index }, "timeline") });
     items.push({ label: "Edit code", run: () => props.onOpenCode(e.span) });
     for (const d of props.documentsOf?.(index) ?? []) items.push({ label: `Edit ${d.title}`, run: () => editor.select({ kind: "document", id: d.id }, "timeline") });
     items.push({ label: "Roll back to here", run: () => editor.setMarker(index + 1) });
@@ -477,7 +482,7 @@ export function Timeline(props: {
       return version && editor.pickedVersions().includes(version) ? "true" : undefined;
     },
     get "data-pickable"() {
-      if (!editor.pickingVersion()) return undefined;
+      if (!editor.pickingEntry()) return undefined;
       const version = editor.versionAt(index);
       return version && editor.pickable(version) ? "true" : "false";
     },
@@ -573,7 +578,10 @@ export function Timeline(props: {
     if (!markerEl || !nav || !wrap) return;
     const xs = editor.timeline().entries.map((_, i) => centre(entryElement(i)));
     const markerX = centre(markerEl);
-    const next = { xs, returnX: returnEl ? centre(returnEl) : markerX, markerX, pastX: markerAt() <= count() ? markerX : nav.scrollWidth, width: nav.scrollWidth };
+    // Not nav.scrollWidth: the lanes' own, absolutely positioned svg counts towards it, so it would never shrink.
+    let width = 0;
+    for (const el of nav.children) if (el instanceof HTMLElement) width = Math.max(width, el.offsetLeft + el.offsetWidth);
+    const next = { xs, returnX: returnEl ? centre(returnEl) : markerX, markerX, pastX: markerAt() <= count() ? markerX : width, width };
     const prev = columns();
     if (!prev || JSON.stringify(prev) !== JSON.stringify(next)) setColumns(next);
     const slot = markerEl.getBoundingClientRect();
@@ -600,6 +608,7 @@ export function Timeline(props: {
     editor.timeline();
     editor.lanes();
     props.result?.count;
+    props.featureNames;
     props.peers?.map((p) => p.marker);
     requestAnimationFrame(place);
   });
@@ -719,8 +728,8 @@ export function Timeline(props: {
               title={`The model's parameters: ${parameters().count}`}
               onClick={() => parameters().onOpen()}
             >
-              <span class="cad-editor__glyph" aria-hidden="true">
-                ƒ
+              <span class="cad-editor__glyph">
+                <CadIcon name="params" />
               </span>
               <span>params</span>
             </button>
@@ -769,6 +778,20 @@ export function Timeline(props: {
           <button class="cad-editor__to-end" style={{ order: ORDER.marker(count() + 1) + 1 }} aria-label="Move the timeline marker to the end" title="Move the timeline marker to the end" onClick={() => editor.setMarker(count() + 1)}>
             ⏭{"\uFE0E"}
           </button>
+        </Show>
+        <Show when={props.buildToMarker}>
+          {(setting) => (
+            <button
+              class="cad-editor__to-end cad-editor__build-to-marker"
+              style={{ order: ORDER.marker(count() + 1) + 2 }}
+              aria-pressed={setting().on}
+              aria-label="Build only up to the marker"
+              title="Build only up to the marker"
+              onClick={() => setting().set(!setting().on)}
+            >
+              ⏸{"\uFE0E"}
+            </button>
+          )}
         </Show>
       </nav>
       <Show when={anchor()}>

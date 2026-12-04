@@ -126,9 +126,12 @@ const JS_TYPES = new Set(["application/javascript", "text/javascript", "applicat
 /** MIME types that don't say what a file is: the sidebar's for anything the browser doesn't know, and the file tool's default. */
 const GENERIC_TYPES = new Set(["", "application/octet-stream", "text/plain"]);
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico"]);
+/** STEP's MIME types (IANA's `model/step`, and others in use) and extensions. */
+const STEP_TYPES = new Set(["model/step", "application/step", "application/p21"]);
+const STEP_EXTENSIONS = new Set(["step", "stp", "p21"]);
 
 /** What a file is, for importing it (research/21, "The document dialog"). */
-export type FileKind = "js" | "json" | "svg" | "image" | "other";
+export type FileKind = "js" | "json" | "svg" | "image" | "step" | "other";
 
 /** A file document: `content`, and its `mimeType`, `extension` and `name` as Patchwork's `file` datatype has them. */
 export interface FileLike {
@@ -165,11 +168,13 @@ export function fileKind(file: FileLike): FileKind {
   if (type === "application/json") return "json";
   if (type === "image/svg+xml") return "svg";
   if (type.startsWith("image/")) return "image";
+  if (STEP_TYPES.has(type)) return "step";
   if (!GENERIC_TYPES.has(type)) return "other";
   const extension = typeof file.extension === "string" ? file.extension.replace(/^\./, "").toLowerCase() : "";
   if (extension === "js" || extension === "mjs" || extension === "cjs") return "js";
   if (extension === "json") return "json";
   if (extension === "svg") return "svg";
+  if (STEP_EXTENSIONS.has(extension)) return "step";
   return IMAGE_EXTENSIONS.has(extension) ? "image" : "other";
 }
 
@@ -204,6 +209,8 @@ export function importKinds(value: unknown): ("data" | "code" | "text" | "bytes"
   if (kind === "js") return ["code", ...(text ? (["text"] as const) : []), "bytes"];
   if (kind === "json") return ["data", ...(text ? (["text"] as const) : []), "bytes"];
   if (kind === "image") return ["bytes"];
+  // A STEP file is text, but `step()` reads its bytes, as a CAD program writes it.
+  if (kind === "step") return ["bytes", ...(text ? (["text"] as const) : [])];
   return [...(text ? (["text"] as const) : []), "bytes"];
 }
 

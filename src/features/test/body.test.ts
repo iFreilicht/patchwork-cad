@@ -4,7 +4,7 @@
  */
 import { drawCircle, drawRoundedRectangle, measureVolume, type Shape3D } from "replicad";
 import { beforeAll, expect, test } from "vitest";
-import { body, Body, edge, extrude, fillet, plane, rect, sketch } from "../src/index.ts";
+import { body, Body, edge, extrude, fillet, move, plane, rect, sketch } from "../src/index.ts";
 import { beginBuild, currentTrace, describe, owners, pick } from "../src/runtime.ts";
 import type { Vec } from "../src/geom.ts";
 import { loadOC } from "./oc.ts";
@@ -111,4 +111,24 @@ test("a failing closure fails its entry alone in a lenient build", () => {
   // Destructuring one shape, or keys it didn't make, is reported.
   expect(() => (beginBuild({ lenient: false }), body(() => plate(100), { destructured: { x: "x", y: "y" } }))).toThrow("x, y are declared, but it made one shape");
   expect(() => (beginBuild({ lenient: false }), body(() => ({ x: plate(100) }), { destructured: { x: "x", y: "y" } }))).toThrow("y isn't one of its outputs, which are x");
+});
+
+test("a body owns a copy of the shape it adopts, which replicad may delete, e.g. once it is garbage-collected", () => {
+  beginBuild({ lenient: false });
+  const shape = plate(60);
+  const before = volume(body(shape));
+  const block = body(shape, { name: "block" });
+  shape.delete();
+  const moved = move({ body: block, x: 100 }, { name: "moved" });
+  expect(volume(moved)).toBeCloseTo(before);
+});
+
+test("the bodies of features a closure calls, e.g. another model's, are the closure's own: only the adopted ones are visible after it", () => {
+  beginBuild({ lenient: false });
+  const outer = extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [5, 5] }) }, { name: "sketch1" }), distance: 1 }, { name: "outer" });
+  const part = () => ({ lid: extrude({ sketch: sketch({ plane: plane("XY"), profile: rect({ from: [10, 0], to: [20, 5] }) }), distance: 2 }) });
+  const { lid } = body(part, { name: "body1", destructured: { lid: "lid" } });
+  const entry = currentTrace().find((t) => t.name === "body1")!;
+  expect(entry.before).toEqual([outer]);
+  expect(entry.after).toEqual([outer, lid]);
 });

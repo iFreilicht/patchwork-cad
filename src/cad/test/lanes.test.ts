@@ -5,7 +5,7 @@ import { graph } from "../src/model/deps.ts";
 import { lanes, lanesAt, type Lanes } from "../src/model/lanes.ts";
 import { timeline } from "../src/model/timeline.ts";
 
-const model = (body: string) => `import { sketch, plane, rect, circle, extrude, fillet, chamfer, combine, move, body, edge } from "@patchwork-cad/features";
+const model = (body: string) => `import { sketch, plane, rect, circle, extrude, fillet, chamfer, combine, move, copy, body, edge, revolute } from "@patchwork-cad/features";
 
 export default function main() {
 ${body
@@ -73,9 +73,9 @@ test("a fork: the continuation with the longer chain keeps the lane, the earlier
   expect(summary(tie)).toEqual(["plate: sketch1 plate bore fillet1 [0-6] row 0 returned", "sketch2: sketch2 [2-3] row 1 merged@3", "chamfer1: chamfer1 [3-6] row 2 fork from plate@3 returned"]);
 });
 
-test("a move copies: its lane starts with a copy link and leaves the original's lane open", () => {
+test("a copy: its lane starts with a copy link and leaves the original's lane open", () => {
   const l = lanesOf(`${plate}
-    const move1 = move({ body: fillet1, x: 20 });
+    const move1 = copy({ body: fillet1 });
     return [fillet1, move1];`);
   expect(summary(l)).toEqual(["plate: sketch1 plate bore fillet1 [0-6] row 0 returned", "sketch2: sketch2 [2-3] row 1 merged@3", "move1: move1 [4-6] row 1 copy from plate@4 returned"]);
 });
@@ -97,8 +97,8 @@ test("several tools, one of them also returned, and one used twice", () => {
   const l = lanesOf(`
     const sketch1 = ${SKETCH};
     const a = extrude({ sketch: sketch1, distance: 5 });
-    const b = move({ body: a, x: 5 });
-    const c = move({ body: a, y: 5 });
+    const b = copy({ body: a });
+    const c = copy({ body: a });
     const ab = combine({ target: a, tools: [b, c] });
     const d = combine({ target: ab, tools: [c] });
     return [d, b];`);
@@ -160,7 +160,7 @@ test("Custom Script names that features use start lanes; body() starts one per n
 
 test("the lanes at the marker, with their heads there", () => {
   const l = lanesOf(`${plate}
-    const move1 = move({ body: fillet1, x: 20 });
+    const move1 = copy({ body: fillet1 });
     return [fillet1, move1];`);
   const at = (m: number) => lanesAt(l, m).map(({ lane, head }) => `${l.lanes[lane]!.name}:${head.name}`);
   expect(at(0)).toEqual([]);
@@ -183,4 +183,45 @@ test("Custom Script code carries a version on into what it declares, or ends its
   expect(summary(l)).toEqual(["upright: sketch1 upright body fillet1 [0-7] row 0 returned", "tool: sketch2 tool [4-6] row 1 merged@6"]);
   // The code that ends a lane has no lane to link to.
   expect(l.links).toEqual([]);
+});
+
+test("a joint continues its part's lane; its base goes into it by a mount link and carries on (research/27)", () => {
+  const l = lanesOf(`
+    const base = extrude({ sketch: ${SKETCH}, distance: 5 });
+    const lid = extrude({ sketch: ${SKETCH}, distance: 2 });
+    const hinge = revolute({ part: lid, to: lid.end, base, at: base.end, angle: 30 });
+    const rounded = fillet({ body: base, edges: [], radius: 1 });
+    return { base: rounded, lid: hinge };
+  `);
+  expect(summary(l)).toEqual(["base: base rounded [0-4] row 0 returned", "lid: lid hinge [1-4] row 1 returned"]);
+  expect(l.links).toEqual([{ kind: "mount", from: { lane: 0, entry: 0 }, to: { lane: 1, entry: 2 } }]);
+});
+
+test("a sketch on a body's face gets a mount link from that body, whose lane carries on (research/27)", () => {
+  const l = lanesOf(`
+    const plate = extrude({ sketch: ${SKETCH}, distance: 5 });
+    const sketch2 = sketch({ plane: plate.end, body: plate, profile: circle({ center: [5, 5], radius: 2 }) });
+    const boss = extrude({ sketch: sketch2, distance: 3, operation: "join", target: plate });
+    return { boss };
+  `);
+  expect(summary(l)).toEqual(["boss: plate boss [0-3] row 0 returned", "sketch2: sketch2 [1-2] row 1 merged@2"]);
+  expect(l.links.filter((k) => k.kind === "mount")).toEqual([{ kind: "mount", from: { lane: 0, entry: 0 }, to: { lane: 1, entry: 1 } }]);
+});
+
+test("a construction plane has no lane; a revolution of a sketch continues its lane, a mirror its body's", () => {
+  const source = `import { sketch, plane, rect, revolve, mirror, offsetPlane, axis } from "@patchwork-cad/features";
+
+export default function main() {
+  const above = offsetPlane({ plane: plane("XY"), distance: 5 });
+  const sketch1 = sketch({ plane: above, profile: rect({ from: [1, 0], to: [5, 5] }) });
+  const ring = revolve({ sketch: sketch1, axis: axis("Y") });
+  const twice = mirror({ body: ring, plane: plane("XZ") });
+  return { twice };
+}
+`;
+  const a = analyze(source);
+  const tl = timeline(source, a, []);
+  const l = lanes(tl, graph(a, tl));
+  expect([...l.versions.keys()]).toEqual(["sketch1", "ring", "twice"]);
+  expect(summary(l)).toEqual(["twice: sketch1 ring twice [1-4] row 0 returned"]);
 });

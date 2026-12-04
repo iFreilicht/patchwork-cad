@@ -3,7 +3,7 @@ import * as A from "@automerge/automerge";
 import type { DocHandle } from "@automerge/automerge-repo";
 import { expect, test } from "vitest";
 import { analyze } from "../src/model/analyze.ts";
-import { apply, appendElement, deleteFeature, insertFeature, resketch, retarget, setProp, type Edit } from "../src/model/splice.ts";
+import { apply, appendElement, applyToText, deleteFeature, insertFeature, removeProps, resketch, retarget, setProp, usedFunctions, type Edit } from "../src/model/splice.ts";
 import { timeline, type FeatureEntry } from "../src/model/timeline.ts";
 import type { FeatureTrace } from "../src/kernel/protocol.ts";
 import type { CadModelDoc } from "../src/types.ts";
@@ -34,7 +34,7 @@ test("M1's timeline is a list of features", () => {
 
 test("M3's rib loop is a Custom Script entry with the features it ran", () => {
   const source = example("m3");
-  const trace = [16, 16].map((line, i): FeatureTrace => ({ name: `rib${i}`, type: "extrude", line, variable: false, status: "ok", message: undefined, refs: [], before: [], inputs: [], result: `rib${i}`, results: [`rib${i}`], names: undefined, outline: undefined, warnings: undefined, unused: false, ms: 0, namingMs: 0 }));
+  const trace = [16, 16].map((line, i): FeatureTrace => ({ name: `rib${i}`, type: "extrude", line, variable: false, status: "ok", message: undefined, refs: [], before: [], inputs: [], result: `rib${i}`, results: [`rib${i}`], names: undefined, outline: undefined, warnings: undefined, unused: false, ms: 0, namingMs: 0, cached: false, cost: 0, uses: [] }));
   const tl = timeline(source, analyze(source), trace);
   expect(tl.entries.map((e) => (e.kind === "feature" ? e.name : `script ${e.lines.join("-")}`))).toEqual(["sketch1", "base", "sketch2", "upright", "script 12-18", "fillet1", "chamfer1", "sketch3", "extrude1"]);
   const script = tl.entries[4]!;
@@ -92,7 +92,8 @@ test("deleting a feature rewires its users and turns references to it into ref l
   const out = edit(source, (a) => deleteFeature(source, a, feature(source, "notch")));
   expect(out).not.toContain("const notch");
   expect(out).toContain("const fillet1 = fillet({ body: extrude1, edges: [edge(extrude1.end, ref.notch.side.c)], radius: 1.5 });");
-  expect(out).toContain(".piece(ref.notch, 1, ");
+  // References that name the notch's pieces by the faces they touch don't name the notch.
+  expect(out).toContain("edges: [edge(extrude1.end, extrude1.side.front).beside(extrude1.side.right)]");
   expect(out).toContain('edge, ref } from "@patchwork-cad/features"');
   expect(analyze(out).calls).toHaveLength(analyze(source).calls.length - 1);
 });
@@ -178,4 +179,25 @@ test("a body that a retargeted feature no longer uses comes back into the result
 test("a body that another feature still uses doesn't come back", () => {
   // fillet1 stays used by chamfer1.
   expect(retargetExtrude(branching("fillet1", "{ extrude1, chamfer1 }"), "chamfer1")).toBe("return { extrude1 };");
+});
+
+test("generated code imports the library functions it calls, `text` only where it is called", () => {
+  expect(usedFunctions('sketch({ plane: plane("XY"), profile: text("Hi", { size: 8 }) })')).toEqual(["sketch", "plane", "text"]);
+  expect(usedFunctions('decal({ body: plate, face: plate.end, image: label, width: 20 })')).toEqual(["decal"]);
+  // An import's attribute, or a variable named text, is no call.
+  expect(usedFunctions('import logo from "automerge:x" with { type: "text" };')).toEqual([]);
+  expect(usedFunctions("svg(text)")).toEqual(["svg"]);
+  expect(usedFunctions("step({ file: bracket })")).toEqual(["step"]);
+  expect(usedFunctions("move({ body: b, x: step * 2 })")).toEqual(["move"]);
+});
+
+test("several properties go at once, neighbours or not, without edits that overlap", () => {
+  const source = `const e = extrude({ sketch: s, distance: 10, thin: true, wall: "outside", direction: "two", distance2: 3 });\n`;
+  const call = analyze(`import { extrude } from "@patchwork-cad/features";\nexport default function main() {\n  ${source}}\n`).calls[0]!;
+  const text = `import { extrude } from "@patchwork-cad/features";\nexport default function main() {\n  ${source}}\n`;
+  const cut = (keys: string[]) => applyToText(text, removeProps(call, keys)).split("\n")[2]!.trim();
+  expect(cut(["thin", "wall"])).toBe(`const e = extrude({ sketch: s, distance: 10, direction: "two", distance2: 3 });`);
+  expect(cut(["direction", "distance2"])).toBe(`const e = extrude({ sketch: s, distance: 10, thin: true, wall: "outside" });`);
+  expect(cut(["distance", "wall", "distance2"])).toBe(`const e = extrude({ sketch: s, thin: true, direction: "two" });`);
+  expect(cut(["sketch", "distance", "thin", "wall", "direction", "distance2"])).toBe(`const e = extrude({});`);
 });

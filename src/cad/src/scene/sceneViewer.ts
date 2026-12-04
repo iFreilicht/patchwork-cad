@@ -525,7 +525,7 @@ export function sceneView(host: SceneHost): SceneView {
       props.onPointer?.(hitAt(ev.x, ev.y, "face")?.point);
       return;
     }
-    const hit = hitAt(ev.x, ev.y, props?.pick);
+    const hit = hitAt(ev.x, ev.y, props?.pick === "any" ? undefined : props?.pick);
     setHovered(props?.pick && hit?.entity && !pickableBody(hit.entity.body) ? undefined : hit?.entity);
     props?.onPointer?.(hit?.point);
   };
@@ -559,7 +559,7 @@ export function sceneView(host: SceneHost): SceneView {
       }
       if (props.pick) {
         // While a field picks, a click picks or does nothing, as in the CAD view.
-        const e = hitAt(ev.x, ev.y, props.pick)?.entity;
+        const e = hitAt(ev.x, ev.y, props.pick === "any" ? undefined : props.pick)?.entity;
         if (e && pickableBody(e.body)) props.onPick?.(e);
         return true;
       }

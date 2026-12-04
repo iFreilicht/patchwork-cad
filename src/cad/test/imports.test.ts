@@ -56,12 +56,18 @@ test("an import that can't be resolved is an import error on its line", () => {
   expect(() => prepare(`import x from "https://example.com/x.js";\n`)).toThrow(/automerge: URLs/);
 });
 
-test("an imported JS document gets provided modules, but its feature calls aren't named", () => {
+test("an imported JS document gets provided modules; only calls with a variable in main are named, as imported, without lines", () => {
   const code = `import { extrude } from "@patchwork-cad/features";\nimport { d } from "automerge:abc";\nexport const plate = (s) => extrude({ sketch: s, distance: d });\n`;
   const out = prepareImported(code, () => "abc");
   expect(out).toContain(`const extrude = globalThis.patchworkCadFeatures["extrude"];`);
   expect(out).toContain(`const d = __cadImport("abc", "d");`);
   expect(out).toContain("extrude({ sketch: s, distance: d });");
+  const model = `import { extrude, sketch, plane, rect } from "@patchwork-cad/features";\nexport default function main({ w }) {\n  const s = sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [w, 4] }) });\n  const { lid } = { lid: extrude({ sketch: s, distance: 1 }) };\n  const plate = extrude({ sketch: s, distance: 2 });\n  return { plate, lid };\n}\n`;
+  const named = prepareImported(model, () => "abc");
+  expect(named).toContain(`const s = sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [w, 4] }) }, { name: "s", variable: true, imported: true });`);
+  expect(named).toContain(`const plate = extrude({ sketch: s, distance: 2 }, { name: "plate", variable: true, imported: true });`);
+  // A call without a variable of its own stays unnamed.
+  expect(named).toContain("{ lid: extrude({ sketch: s, distance: 1 }) }");
 });
 
 test("imports are read through imported JS; a pinned one keeps its version, a followed one reports changes", async () => {
@@ -108,6 +114,11 @@ test("what a file is: its MIME type, else its extension, and its content as text
   expect(fileKind({ content: "", mimeType: "text/plain", extension: ".JSON" })).toBe("json");
   expect(fileKind({ content: "", extension: "png" })).toBe("image");
   expect(fileKind({ content: "", mimeType: "application/octet-stream", extension: "stl" })).toBe("other");
+  // STEP, by its MIME types or extensions, which the browser knows none of; imported as bytes first, a body's role (research/21, "Files as modules").
+  expect(fileKind({ content: "", mimeType: "model/step" })).toBe("step");
+  expect(fileKind({ content: "", mimeType: "application/octet-stream", extension: "STP" })).toBe("step");
+  expect(fileKind({ content: "", extension: "step" })).toBe("step");
+  expect(importKinds({ "@patchwork": { type: "file" }, content: new TextEncoder().encode("ISO-10303-21;"), mimeType: "model/step" })).toEqual(["bytes", "text"]);
 
   const utf8 = new TextEncoder().encode("Grüße");
   expect(fileText({ content: "a" })).toBe("a");

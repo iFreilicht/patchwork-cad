@@ -97,7 +97,7 @@ test("an image inserted as a canvas lies on XY; its dialog places, turns, scales
   await expect(status(page)).toContainText("Insert grid.svg");
   await page.mouse.up();
   const roles = dialog(page).getByRole("radiogroup", { name: "Use as" }).getByRole("radio");
-  await expect(roles).toHaveText(["Sketch", "Canvas", "Import", "Annotation"]);
+  await expect(roles).toHaveText(["Sketch", "Decal", "Canvas", "Import", "Annotation"]);
   await roles.getByText("Canvas", { exact: true }).click();
   await expect.poll(() => canvasesOf(page).then((l) => l.length)).toBe(1);
   const [stored] = await canvasesOf(page);

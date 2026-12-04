@@ -5,12 +5,15 @@ import * as replicad from "replicad";
 import { createBuilder } from "replicad-evaluator/builder";
 import { createBrowserCodeEvaluator } from "replicad-evaluator/evaluate/browser";
 import * as features from "@patchwork-cad/features";
-import { beginBuild, changedVolume, currentTrace, liveBodies, locate, meshIds, outline, owners, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { beginBuild, decalsOf, placementOf, stoppedAt, changedVolume, pieceRewrites, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, creators, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, sketchLines, sketchPoints, threadsOf, datumOutline, type CosmeticThread, type Decal, type Joint, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
 import { loadFonts, mayDrawText } from "./fonts.ts";
 import { moduleKey, type Imports } from "./imports.ts";
 import { dataNamespace, evaluate, fileNamespace, lineFromStack, type Namespace } from "./modules.ts";
-import { DERIVED, prepare, prepareImported, PrepareError, PROVIDED, type Resolve } from "./prepare.ts";
-import type { BuildParams, BuildTimings, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, ShownSketch, SketchRegion, WorkerRequest, WorkerResponse } from "./protocol.ts";
+import { DERIVED, KEYED, prepare, prepareImported, PrepareError, PROVIDED, type Resolve } from "./prepare.ts";
+import { analyze } from "../model/analyze.ts";
+import { graph } from "../model/deps.ts";
+import { timeline } from "../model/timeline.ts";
+import type { BuildParams, BuildTimings, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, RefPoints, ShownDecal, ShownJoint, ShownSketch, SketchRegion, WorkerRequest, WorkerResponse } from "./protocol.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -76,11 +79,17 @@ const json = (value: unknown): unknown => {
   }
 };
 (globalThis as Record<string, unknown>)[DERIVED] = (name: string, value: unknown) => (paramValues.derived[name] = json(value));
+/** Marks body() closures that a build may reuse, as prepare.ts found them (research/25, "Closures"). */
+(globalThis as Record<string, unknown>)[KEYED] = keyed;
 
 /** What `main` returned in the running build, to find the bodies behind the meshed shapes. */
 let returned: unknown;
 /** The last successful build's trace, with its bodies, for rollback and picking. */
 let lastTrace: readonly TraceEntry[] = [];
+/** The results of the last builds' features, which a build reuses where its calls are the same (research/25). */
+const cache = new FeatureCache();
+/** A body as the evaluator meshes it: a copy of its shape, which leaves the body as it was (`meshable`). */
+const asShown = (name: string, body: features.Body) => ({ name, shape: meshable(body).meshes });
 
 /** A body without faces, which a failed feature leaves behind; there is nothing to mesh. */
 const isEmptyBody = (v: unknown) => v instanceof features.Body && v.topo.faces.length === 0;
@@ -106,10 +115,11 @@ function recordMain(module: Record<string, unknown>): Record<string, unknown> {
       if (isOutputs(value)) {
         const entries = Object.entries(value).filter(([, v]) => !isEmptyBody(v));
         returned = entries.map(([, v]) => v);
-        return entries.flatMap(([name, v]) => (v instanceof features.Sketch ? [] : v instanceof features.Body ? [{ name, shape: v.shape }] : v instanceof replicad.Shape ? [{ name, shape: v }] : [v]));
+        return entries.flatMap(([name, v]) => (v instanceof features.Sketch ? [] : v instanceof features.Body ? [asShown(name, v)] : v instanceof replicad.Shape ? [{ name, shape: v }] : [v]));
       }
       returned = Array.isArray(value) ? value.filter((v) => !isEmptyBody(v)) : isEmptyBody(value) ? [] : value;
-      return Array.isArray(returned) ? returned.filter((v) => !(v instanceof features.Sketch)) : returned instanceof features.Sketch ? [] : returned;
+      const shown = (v: unknown) => (v instanceof features.Body ? asShown(v.name, v) : v);
+      return Array.isArray(returned) ? returned.filter((v) => !(v instanceof features.Sketch)).map(shown) : returned instanceof features.Sketch ? [] : shown(returned);
     },
   };
 }
@@ -132,9 +142,13 @@ const load = (key: string): Namespace => {
   return module;
 };
 
-/** Evaluates a prepared module once the documents it imports (`keys`) are. */
+/**
+ * Evaluates a prepared module once the documents it imports (`keys`) are, and once the globals that
+ * its imports of replicad read are there (`provided`): a build resolves the documents a model
+ * imports before it waits for the kernel, which in a new worker is still loading.
+ */
 async function run(code: string, name: "cad-model" | "cad-document", keys: readonly string[]): Promise<Namespace> {
-  await Promise.all(keys.map((key) => documentModules.get(key)));
+  await Promise.all([provided, ...keys.map((key) => documentModules.get(key))]);
   return evaluate(code, name, load);
 }
 
@@ -175,7 +189,18 @@ function resolver(imports: Imports): (keys: string[]) => Resolve {
       key = `bytes\n${imported.id}`;
       make = async () => fileNamespace(imported.bytes);
     }
-    if (!documentModules.has(key)) documentModules.set(key, make().then((module) => (evaluated.set(key, module), module)));
+    // One that fails isn't kept, so that the next build evaluates it again rather than failing as this one did.
+    if (!documentModules.has(key))
+      documentModules.set(
+        key,
+        make().then(
+          (module) => (evaluated.set(key, module), module),
+          (error: unknown) => {
+            documentModules.delete(key);
+            throw error;
+          },
+        ),
+      );
     keys.push(key);
     return key;
   };
@@ -184,6 +209,11 @@ function resolver(imports: Imports): (keys: string[]) => Resolve {
 /** The running build's or check's documents. */
 let resolveInto = resolver({});
 const kernel = loadKernel();
+/**
+ * The globals that replicad-evaluator's builder gives a model (`evaluateModule` in its builder), and
+ * that its imports of `replicad` and `replicad/shape-functions` read (`PROVIDED`), there once the kernel is.
+ */
+const provided = kernel.then(({ oc }) => void Object.assign(globalThis, { replicad, replicadShapeFns: undefined, oc }));
 const builder = createBuilder({
   runtime: async () => ({ replicad, oc: (await kernel).oc }),
   codeEvaluator: {
@@ -221,10 +251,10 @@ interface BuiltShape {
  * model silently drops, e.g. after a feature was retargeted to an earlier body.
  */
 function unusedResults(trace: readonly TraceEntry[], values: unknown[]): Set<features.Body | features.Sketch> {
-  const shown = new Set(values.flatMap((v) => (v instanceof features.Body ? [v.shape] : v && typeof v === "object" && "shape" in v ? [(v as { shape: unknown }).shape] : [])));
+  const shown = new Set(values.flatMap((v) => (v instanceof features.Body ? [v] : v && typeof v === "object" && "shape" in v ? [(v as { shape: unknown }).shape] : [])));
   const used = new Set(trace.flatMap((t) => t.sketches));
   const sketches = trace.flatMap((t) => (t.sketch && !used.has(t.sketch) && !values.includes(t.sketch) ? [t.sketch] : []));
-  return new Set([...liveBodies().filter((b) => !shown.has(b.shape)), ...sketches]);
+  return new Set([...liveBodies().filter((b) => !shown.has(b) && !shown.has(shapeOf(b))), ...sketches]);
 }
 
 const shownSketch = (sketch: features.Sketch): ShownSketch[] => (sketch.broken ? [] : [{ name: sketch.name, outline: outline(sketch) }]);
@@ -236,7 +266,17 @@ function liveSketches(trace: readonly TraceEntry[], end: number): ShownSketch[] 
   return ran.flatMap((t) => (t.sketch && !used.has(t.sketch) ? shownSketch(t.sketch) : []));
 }
 
-/** A trace entry as a feature's progress message sends it: without its sketch's geometry, and not unused, which only the whole build tells. */
+/** How large a construction plane or axis is drawn: as large as the bodies before it, at least 20. */
+function datumSize(t: TraceEntry): number {
+  const o = replicad.getOC();
+  const box = new o.Bnd_Box();
+  for (const b of t.before) o.BRepBndLib.Add(b.topo.shape, box, true);
+  const size = box.IsVoid() ? 0 : Math.sqrt(box.SquareExtent());
+  box.delete();
+  return Math.max(20, size);
+}
+
+/** A trace entry as a feature's progress message sends it: a sketch's outline, which the view shows early, but not its regions; not unused, which only the whole build tells. */
 const brief = (t: TraceEntry): FeatureTrace => ({
   name: t.name,
   type: t.type,
@@ -250,18 +290,23 @@ const brief = (t: TraceEntry): FeatureTrace => ({
   result: t.result?.name,
   results: t.results.map((b) => b.name),
   names: t.names,
-  outline: undefined,
+  outline: t.sketch && !t.sketch.broken ? outline(t.sketch) : t.datum ? datumOutline(t.datum, datumSize(t)) : undefined,
   warnings: t.warnings,
   unused: false,
   ms: t.ms,
   namingMs: t.namingMs,
+  cached: t.cached,
+  cost: t.cost,
+  uses: t.uses,
 });
 
 const serialize = (trace: readonly TraceEntry[], unused: Set<features.Body | features.Sketch> = new Set()): FeatureTrace[] =>
   trace.map((t) => ({
     ...brief(t),
-    outline: t.sketch && !t.sketch.broken ? outline(t.sketch) : undefined,
     regions: t.sketch && !t.sketch.broken ? regionsOf(t.sketch) : undefined,
+    lines: t.sketch && !t.sketch.broken ? [...sketchLines(t.sketch).keys()] : undefined,
+    pointIds: t.sketch && !t.sketch.broken ? Object.keys(sketchPoints(t.sketch.profile)) : undefined,
+    paths: t.sketch && !t.sketch.broken ? [...pathsOf(t.sketch.profile).paths].sort((a, b) => Number(a.closed) - Number(b.closed)).map((p) => p.id) : undefined,
     size: t.sketch && !t.sketch.broken ? sizeOf(t.sketch) : undefined,
     unused: t.sketch ? unused.has(t.sketch) : t.results.length > 0 && t.results.every((b) => unused.has(b)),
   }));
@@ -303,26 +348,127 @@ function bodiesOf(trace: readonly TraceEntry[]): Map<string, features.Body> {
 
 const MESH = { tolerance: 0.1, angularTolerance: 30 };
 
-/** Meshes a body directly, as replicad-evaluator would, with its pickable entity indices. */
+/** Meshes a body, as replicad-evaluator would, with its pickable entity indices; a copy, which leaves the body as it was (`meshable`). */
 function meshBody(body: features.Body): MeshedShape {
-  const shape = body.shape as unknown as { mesh(o: typeof MESH): MeshedShape["faces"]; meshEdges(o: typeof MESH): NonNullable<MeshedShape["edges"]> };
+  const shape = meshable(body).meshes as unknown as { mesh(o: typeof MESH): MeshedShape["faces"]; meshEdges(o: typeof MESH): NonNullable<MeshedShape["edges"]> };
   const faces = shape.mesh(MESH);
   const edges = shape.meshEdges(MESH);
   return { name: body.name, color: undefined, opacity: undefined, faces, edges, ...indices(body, faces, edges) };
 }
 
 function indices(body: features.Body, faces: MeshedShape["faces"], edges: MeshedShape["edges"]) {
-  const faceIds = meshIds(body, "face");
-  const edgeIds = meshIds(body, "edge");
+  const { faceIds, edgeIds } = meshable(body);
   return {
     body: body.name,
     faceIndex: faces.faceGroups?.map((g) => faceIds.indexOf(g.faceId)),
     edgeIndex: edges?.edgeGroups?.map((g) => edgeIds.indexOf(g.edgeId)),
     features: owners(body),
+    creators: creators(body),
+    key: keyOf(body),
+    decals: decalsOf(body).map(shownDecal),
+    threads: threadsOf(body).map(shownThread),
+    joints: placementOf(body)?.joints.map(shownJoint),
   };
 }
 
-async function build(id: number, source: string, buildParams: BuildParams | undefined, imports: Imports): Promise<void> {
+/** A cosmetic thread as a polyline for the view: a helix a hair off its face, so that the face doesn't hide it. */
+function shownThread(t: CosmeticThread): { name: string; points: [number, number, number][] } {
+  const y = [t.axis[1] * t.x[2] - t.axis[2] * t.x[1], t.axis[2] * t.x[0] - t.axis[0] * t.x[2], t.axis[0] * t.x[1] - t.axis[1] * t.x[0]];
+  const r = t.radius * (t.internal ? 0.99 : 1.01);
+  const turns = t.length / t.pitch;
+  const steps = Math.min(20000, Math.max(16, Math.ceil(turns * 48)));
+  const points: [number, number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * turns * 2 * Math.PI * (t.lefthand ? -1 : 1);
+    const along = (i / steps) * t.length;
+    points.push([0, 1, 2].map((k) => t.origin[k]! + t.axis[k]! * along + r * (Math.cos(a) * t.x[k]! + Math.sin(a) * y[k]!)) as [number, number, number]);
+  }
+  return { name: t.name, points };
+}
+
+/** A joint as data for the view (research/27). */
+function shownJoint(j: Joint): ShownJoint {
+  const v = (x: readonly number[]) => [x[0]!, x[1]!, x[2]!] as [number, number, number];
+  return { name: j.name, kind: j.kind, origin: v(j.origin), axis: v(j.axis), x: v(j.x), values: { ...j.values }, ...(j.ranges ? { ranges: Object.fromEntries(Object.entries(j.ranges).map(([k, r]) => [k, [r[0], r[1]] as [number, number]])) } : {}) };
+}
+
+/** Keys of decals' images (`ShownDecal.key`): bytes by identity, as an import's are the same while its file's version is; an SVG's text by itself. */
+const imageKeys = new WeakMap<Uint8Array, string>();
+const textKeys = new Map<string, string>();
+let imagesKeyed = 0;
+function shownDecal(d: Decal): ShownDecal {
+  const text = typeof d.image === "string";
+  let key = text ? textKeys.get(d.image as string) : imageKeys.get(d.image as Uint8Array);
+  if (key === undefined) {
+    key = `${workerKey}:image:${++imagesKeyed}`;
+    if (text) {
+      // Only the latest texts: an SVG edited in place is a new text in every version.
+      if (textKeys.size > 32) textKeys.delete(textKeys.keys().next().value!);
+      textKeys.set(d.image as string, key);
+    } else imageKeys.set(d.image as Uint8Array, key);
+  }
+  const v = (x: readonly number[]) => [x[0]!, x[1]!, x[2]!] as [number, number, number];
+  const image = text ? new TextEncoder().encode(d.image as string) : (d.image as Uint8Array);
+  return { name: d.name, key, image, mimeType: d.mimeType, center: v(d.center), u: v(d.u), v: v(d.v), normal: v(d.normal), width: d.width, height: d.height };
+}
+
+/** Keys of this worker's bodies (`MeshedShape.key`); a new worker's are new. */
+const workerKey = Math.random().toString(36).slice(2, 10);
+const bodyKeys = new WeakMap<features.Body, string>();
+let bodiesKeyed = 0;
+function keyOf(body: features.Body): string {
+  let key = bodyKeys.get(body);
+  if (key === undefined) bodyKeys.set(body, (key = `${workerKey}:${++bodiesKeyed}`));
+  return key;
+}
+
+/**
+ * A returned body's mesh as the build's result will have it, with replicad-evaluator's options, so
+ * that its meshing at the end reuses this one (`meshable`).
+ */
+function resultMesh(body: features.Body, name: string): MeshedShape {
+  const shape = meshable(body).meshes as unknown as { mesh(o: object): MeshedShape["faces"]; meshEdges(o: object): NonNullable<MeshedShape["edges"]> };
+  const faces = shape.mesh(MESH);
+  const edges = shape.meshEdges({ tolerance: MESH.tolerance, keepMesh: true });
+  return { name, color: undefined, opacity: undefined, faces, edges, ...indices(body, faces, edges) };
+}
+
+/** The returned bodies the last build showed, by output: a body that is done and is one of them needs no new mesh. */
+let shown = new Map<string, features.Body>();
+
+/** How many `return` statements a node has, outside the functions in it. */
+function returns(node: unknown): number {
+  if (Array.isArray(node)) return node.reduce((n: number, child) => n + returns(child), 0);
+  if (!node || typeof node !== "object" || typeof (node as { type?: unknown }).type !== "string") return 0;
+  const type = (node as { type: string }).type;
+  if (type.includes("Function")) return 0;
+  return (type === "ReturnStatement" ? 1 : 0) + Object.entries(node).reduce((n, [k, v]) => (k === "loc" ? n : n + returns(v)), 0);
+}
+
+/**
+ * The outputs that `main` returns each feature's variable as, e.g. `notched` as `plate` in
+ * `return { plate: notched }`, or as itself in `return [a, b]` (research/23, "The view"). A body
+ * doesn't change once made (research/25), so a returned one is final as soon as its feature is
+ * done. Only variables of features count, and only when `main` returns at its end alone.
+ */
+function outputsOf(source: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  try {
+    const analysis = analyze(source);
+    if (returns(analysis.main?.statements ?? []) !== 1) return out;
+    const tl = timeline(source, analysis, []);
+    const g = graph(analysis, tl);
+    for (const u of g.uses) {
+      if (u.role !== "return" || tl.entries[g.declaredBy.get(u.name) ?? -1]?.kind !== "feature") continue;
+      out.set(u.name, [...(out.get(u.name) ?? []), u.output?.key ?? u.name]);
+    }
+  } catch {
+    // The build reports what doesn't parse.
+  }
+  return out;
+}
+
+async function build(id: number, source: string, buildParams: BuildParams | undefined, imports: Imports, points: RefPoints | undefined, stopAt: number | undefined): Promise<void> {
   params = buildParams;
   resolveInto = resolver(imports);
   paramValues = { params: {}, derived: {} };
@@ -342,15 +488,32 @@ async function build(id: number, source: string, buildParams: BuildParams | unde
   const t1 = performance.now();
   buildModule = undefined;
   returned = undefined;
-  // A message per feature, which also tells the engine's watchdog that the build is alive (research/23).
+  const outputs = outputsOf(source);
+  // A message per feature, which also tells the engine's watchdog that the build is alive, and one per returned body once it is final (research/23).
   beginBuild({
     lenient: true,
-    onFeature: (t, done) => post(done ? { type: "featureDone", id, feature: brief(t) } : { type: "featureStarted", id, name: t.name, featureType: t.type, line: t.line, variable: t.variable }),
+    ...(points ? { points } : {}),
+    cache,
+    ...(stopAt !== undefined ? { stopAt } : {}),
+    onFeature: (t, done) => {
+      post(done ? { type: "featureDone", id, feature: brief(t) } : { type: "featureStarted", id, name: t.name, featureType: t.type, line: t.line, variable: t.variable });
+      if (!done || t.status !== "ok") return;
+      for (const body of t.results)
+        for (const output of outputs.get(body.name) ?? []) if (body.topo.faces.length > 0) post({ type: "bodyDone", id, output, key: keyOf(body), shape: shown.get(output) === body ? undefined : resultMesh(body, output) });
+    },
   });
   const result = (await builder.buildShapesFromCode(source).finally(() => (buildModule = undefined))) as
     | BuiltShape[]
     | { error: true; message: string; stack?: unknown };
   const t2 = performance.now();
+  const stopped = stoppedAt();
+  if (stopped !== undefined) {
+    // Stopped at the marker: the features before it are the last build, for rollback and picking; main returned nothing.
+    lastTrace = [...currentTrace()];
+    shown = new Map();
+    post({ type: "built", id, shapes: [], sketches: [], dropped: 0, trace: serialize(lastTrace), timings: { build: t2 - t1, total: performance.now() - t0 }, heapBytes: heapBytes(), paramValues, stoppedAt: stopped });
+    return;
+  }
   if (!Array.isArray(result)) {
     const line = lineFromStack(result.stack);
     return fail({ message: result.message, line, kind: line === undefined ? "kernel" : "runtime" });
@@ -362,15 +525,18 @@ async function build(id: number, source: string, buildParams: BuildParams | unde
   // what it kept, in the order of the meshes (its `$` debug shapes follow them), so a mesh's body is
   // the returned one with the entry's shape.
   const kept = builder.getShapeEntries() as { shape: unknown }[];
-  const bodies = new Map(values.flatMap((v) => (v instanceof features.Body ? [[v.shape as unknown, v] as const] : [])));
+  const bodies = new Map(values.flatMap((v) => (v instanceof features.Body ? [[meshable(v).meshes as unknown, v] as const] : [])));
+  const showing = new Map<string, features.Body>();
   const shapes: MeshedShape[] = result.flatMap((shape, i) => {
     if (shape.format === "svg" || !shape.mesh) return [];
     const body = bodies.get(kept[i]?.shape);
+    if (body) showing.set(shape.name, body);
     const edges = shape.edges ?? undefined;
-    const pickable = body ? indices(body, shape.mesh, edges) : { body: undefined, faceIndex: undefined, edgeIndex: undefined, features: undefined };
+    const pickable = body ? indices(body, shape.mesh, edges) : { body: undefined, faceIndex: undefined, edgeIndex: undefined, features: undefined, key: undefined };
     return [{ name: shape.name, color: shape.color, opacity: shape.opacity, faces: shape.mesh, edges, ...pickable }];
   });
   lastTrace = [...currentTrace()];
+  shown = showing;
   const timings: BuildTimings = { build: t2 - t1, total: performance.now() - t0 };
   const sketches = values.flatMap((v) => (v instanceof features.Sketch ? shownSketch(v) : []));
   const dropped = values.filter((v) => !(v instanceof features.Sketch)).length - kept.length;
@@ -381,7 +547,7 @@ async function build(id: number, source: string, buildParams: BuildParams | unde
  * Runs a model on trial without meshing, keeping the last build's trace for rollback and picking.
  * Its bodies are left to the heap limit (research/08).
  */
-async function check(id: number, source: string, buildParams: BuildParams | undefined, imports: Imports): Promise<void> {
+async function check(id: number, source: string, buildParams: BuildParams | undefined, imports: Imports, points: RefPoints | undefined): Promise<void> {
   params = buildParams;
   resolveInto = resolver(imports);
   const problems = () => currentTrace().filter((t) => t.status !== "ok").length;
@@ -391,7 +557,8 @@ async function check(id: number, source: string, buildParams: BuildParams | unde
     const code = prepare(source, resolveInto(keys));
     await kernel;
     if (mayDrawText(source, imports)) await loadFonts();
-    beginBuild({ lenient: true });
+    // It reuses the last builds' results but keeps none of its own, which would push out theirs.
+    beginBuild({ lenient: true, cache, cacheReadOnly: true, ...(points ? { points } : {}) });
     // The globals that replicad-evaluator's builder gives a model (`evaluateModule` in its builder).
     Object.assign(globalThis, { replicad, replicadShapeFns: undefined, oc: (await kernel).oc });
     const module = await run(code, "cad-model", keys);
@@ -424,7 +591,7 @@ function answer(request: Exclude<WorkerRequest, { type: "build" | "check" | "exp
       id: request.id,
       shapes: shapes.map((shape, i) => {
         const meshable = shape as unknown as { mesh(o: typeof MESH): MeshedShape["faces"]; meshEdges(o: typeof MESH): NonNullable<MeshedShape["edges"]> };
-        return { name: `${request.feature}:changed:${i}`, color: undefined, opacity: undefined, faces: meshable.mesh(MESH), edges: meshable.meshEdges(MESH), body: undefined, faceIndex: undefined, edgeIndex: undefined, features: undefined };
+        return { name: `${request.feature}:changed:${i}`, color: undefined, opacity: undefined, faces: meshable.mesh(MESH), edges: meshable.meshEdges(MESH), body: undefined, faceIndex: undefined, edgeIndex: undefined, features: undefined, key: undefined };
       }),
     });
   } else if (request.type === "refs") {
@@ -437,6 +604,8 @@ function answer(request: Exclude<WorkerRequest, { type: "build" | "check" | "exp
       }
     });
     post({ type: "refsMade", id: request.id, refs });
+  } else if (request.type === "rewrites") {
+    post({ type: "rewritten", id: request.id, rewrites: pieceRewrites(lastTrace) });
   } else if (request.type === "locate") {
     const shown = request.bodies.flatMap((name) => {
       const body = bodies.get(name);
@@ -451,7 +620,7 @@ function answer(request: Exclude<WorkerRequest, { type: "build" | "check" | "exp
   } else {
     const body = bodies.get(request.body);
     if (!body) throw new Error(`No body ${request.body} in the last build`);
-    post({ type: "picked", id: request.id, code: pickCode(body, request.kind, request.index, lastTrace), ref: pickData(body, request.kind, request.index) });
+    post({ type: "picked", id: request.id, code: pickCode(body, request.kind, request.index, lastTrace, request.point), ref: pickData(body, request.kind, request.index, request.point) });
   }
 }
 
@@ -473,7 +642,7 @@ const enqueue = (job: () => Promise<void>) => (queue = queue.then(job, job));
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const request = event.data;
   if (request.type === "check") {
-    enqueue(() => check(request.id, request.source, request.params, request.imports ?? {}));
+    enqueue(() => check(request.id, request.source, request.params, request.imports ?? {}, request.points));
     return;
   }
   if (request.type === "exports") {
@@ -489,7 +658,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     }
     return;
   }
-  enqueue(() => build(request.id, request.source, request.params, request.imports ?? {}).catch((error: unknown) =>
+  enqueue(() => build(request.id, request.source, request.params, request.imports ?? {}, request.points, request.stopAt).catch((error: unknown) =>
     post({
       type: "failed",
       id: request.id,

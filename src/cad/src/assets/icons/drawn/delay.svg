@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Delay</title>
+  <path d="M20 10L44 10C44 23 35 27 35 32C35 37 44 41 44 54L20 54C20 41 29 37 29 32C29 27 20 23 20 10Z" fill="#e2e8ef"/>
+  <path d="M23.5 51L40.5 51C39.5 45 34 41.5 32 41.5C30 41.5 24.5 45 23.5 51Z" fill="#328bd3"/>
+  <path d="M25 19L39 19C37.5 24 33.5 26.5 32 28C30.5 26.5 26.5 24 25 19Z" fill="#b9ddf8"/>
+  <path d="M32 29L32 41" fill="none" stroke="#236ead" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M20 10L44 10C44 23 35 27 35 32C35 37 44 41 44 54L20 54C20 41 29 37 29 32C29 27 20 23 20 10Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M15 8L49 8" fill="none" stroke="#34465b" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M15 56L49 56" fill="none" stroke="#34465b" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

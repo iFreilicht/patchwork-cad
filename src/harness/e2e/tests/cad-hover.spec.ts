@@ -71,7 +71,7 @@ test("the 3D view hovers and selects faces, names them, and marks the features t
 
   // The front face right of the notch: extrude1 made it, and notch split it.
   const size = await viewer(page).boundingBox();
-  const face = await hoverNamed(page, "face", "extrude1.side.front.piece(notch, 2");
+  const face = await hoverNamed(page, "face", "extrude1.side.front.beside(extrude1.side.right)");
   expect(await hoverHighlight(page, "face")).toEqual([face]);
   // A long name doesn't grow the status bar, which would move the view under the pointer.
   expect(await viewer(page).boundingBox()).toEqual(size);
@@ -93,7 +93,7 @@ test("the 3D view hovers and selects faces, names them, and marks the features t
   await page.mouse.up();
   await expect(viewer(page)).toHaveAttribute("data-selected", `${face.body}:face:${face.index}`);
   await page.mouse.move(0, 0);
-  await expect(reference(page)).toContainText("extrude1.side.front.piece(notch, 2");
+  await expect(reference(page)).toContainText("extrude1.side.front.beside(extrude1.side.right)");
   expect(await viewer(page).boundingBox()).toEqual(size);
   if (shots) await page.screenshot({ path: `${shots}/hover-2-selected.png` });
   // Only Chromium lets a page read the clipboard back.

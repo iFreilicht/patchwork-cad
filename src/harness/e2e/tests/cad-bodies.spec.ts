@@ -51,15 +51,15 @@ test("M4's bodies: the browser lists what exists at the marker, the lanes show h
   await openM4(page);
   await page.mouse.move(0, 0);
   // Past the return, at the end, what main returns: plate, the body from sketch1 to notched, and lid, a copy.
-  await expect(editorView(page)).toHaveAttribute("data-marker", "11");
+  await expect(editorView(page)).toHaveAttribute("data-marker", "13");
   await expect(browser(page).getByText("Returned")).toBeVisible();
   await expect.poll(() => rows(page)).toEqual(["plate:notched shown", "lid:lid shown"]);
   await expect.poll(() => shownBodies(page)).toEqual(["lid", "notched"]);
   await expect(lanes(page)).toHaveAttribute("data-rows", "5");
-  // One lane per lineage: plate's, the boss's (from sketch2), and rounded's, corner's and lid's.
+  // One lane per lineage: plate's, the boss's (from sketch2), and rounded's, the cutter's, which is moved to the corner, and lid's.
   const laneNames = await lanes(page).locator("path.cad-editor__lane[data-name]").evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute("data-name")))]);
-  expect(laneNames.sort()).toEqual(["boss", "corner", "lid", "plate", "rounded"]);
-  // Links: the boss and the corner merge into the plate, rounded forks, corner and lid are copies.
+  expect(laneNames.sort()).toEqual(["boss", "cutter", "lid", "plate", "rounded"]);
+  // Links: the boss and the corner merge into the plate, rounded forks, the cutter and the lid are copies.
   const links = await lanes(page).locator("path.cad-editor__lane[data-link]").evaluateAll((els) => els.map((e) => e.getAttribute("data-link")).sort());
   expect(links).toEqual(Array(2).fill(["copy", "copy", "fork", "merge", "merge"]).flat().sort());
   // Ports, each drawn before and past the marker: plate and lid are returned, rounded is private.
@@ -74,7 +74,7 @@ test("M4's bodies: the browser lists what exists at the marker, the lanes show h
 
   // Before the return, everything that no feature used: also rounded, which main doesn't return.
   await markerBack(page, 1);
-  await expect(editorView(page)).toHaveAttribute("data-marker", "10");
+  await expect(editorView(page)).toHaveAttribute("data-marker", "12");
   await expect(returnEntry(page)).toHaveAttribute("data-past-marker", "true");
   await expect(browser(page).getByText("Before the return")).toBeVisible();
   await expect.poll(() => rows(page)).toEqual(["plate:notched shown", "rounded:rounded shown", "lid:lid shown"]);
@@ -82,7 +82,7 @@ test("M4's bodies: the browser lists what exists at the marker, the lanes show h
   if (shots) await page.screenshot({ path: `${shots}/bodies-before-return.png` });
 
   // Rolled back to before joined, plate is the extrusion and the boss a body of its own.
-  await markerBack(page, 6);
+  await markerBack(page, 8);
   await expect(editorView(page)).toHaveAttribute("data-marker", "5");
   await expect.poll(() => rows(page)).toEqual(["plate:plate shown", "boss:fillet1 shown"]);
   await expect(browser(page).getByText("At the timeline marker")).toBeVisible();
@@ -91,7 +91,7 @@ test("M4's bodies: the browser lists what exists at the marker, the lanes show h
   await expect.poll(() => rows(page)).toEqual([]);
   // The ⏭ button goes past the return.
   await page.getByRole("button", { name: "Move the timeline marker to the end" }).click();
-  await expect(editorView(page)).toHaveAttribute("data-marker", "11");
+  await expect(editorView(page)).toHaveAttribute("data-marker", "13");
 });
 
 /** An entry's node in the lanes, by its version: drawn before and past the marker, the first one. */
@@ -236,7 +236,7 @@ test("hiding and showing are this user's; the return entry picks what main retur
   expect(await modelSource(page)).toBe(source);
   await reloadStored(page);
   await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
-  await expect(editorView(page)).toHaveAttribute("data-marker", "10");
+  await expect(editorView(page)).toHaveAttribute("data-marker", "12");
   await expect.poll(() => shownBodies(page), { timeout: 30_000 }).toEqual(["lid"]);
   await eye(page, "plate").click();
   await eye(page, "rounded").click();
@@ -396,7 +396,7 @@ test("combine from the toolbar: its target is the last body, its tools are picke
   if (!a) throw new Error("users(1) returned no user");
   const { page } = a;
   await openM4(page);
-  await setModelSource(page, (await modelSource(page)).replace("const lid = move({ body: plate, z: 30 });", "const lid = move({ body: plate, z: 10 });"));
+  await setModelSource(page, (await modelSource(page)).replace("const lid = move({ body: blank, z: 30 });", "const lid = move({ body: blank, z: 10 });"));
   await expect(editorView(page)).toHaveAttribute("data-state", "ready");
   await toolbarButton(page, "Combine").click();
   await expect(dialog(page)).toHaveAttribute("data-feature", "combine1");
@@ -462,4 +462,45 @@ test("a body one user hid still shows what a collaborator points at, as a ghost"
   const peer = () => b.page.locator(".cad-model__viewer").first().evaluate((el) => (el as unknown as { cadViewer: { highlighted(s: "peer"): Entity[] } }).cadViewer.highlighted("peer"));
   await expect.poll(async () => (await peer()).some((e) => e.body === "notched"), { timeout: 15_000 }).toBe(true);
   if (shots) await b.page.screenshot({ path: `${shots}/bodies-peer-ghost.png` });
+});
+
+test("Names toggles the feature names on the timeline, and the lanes and their hit area follow the entries' width, both ways", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await openM4(page);
+  const names = page.locator(".cad-editor__toolbar").getByRole("button", { name: "Names", exact: true });
+  const hit = lanes(page).locator(".cad-editor__lanes-hit");
+  const width = async (locator: ReturnType<typeof lanes>) => Number(await locator.evaluate((el) => (el instanceof SVGRectElement ? el.width.baseVal.value : (el as unknown as SVGSVGElement).width.baseVal.value)));
+  /** The right edge of the last entry, in the timeline's scrolled content. */
+  const entriesEnd = () =>
+    page.locator(".cad-editor__lanes").evaluate((svg) => {
+      let end = 0;
+      for (const el of svg.parentElement!.children) if (el instanceof HTMLElement) end = Math.max(end, el.offsetLeft + el.offsetWidth);
+      return end;
+    });
+
+  await expect(names).toHaveAttribute("aria-pressed", "true");
+  const shown = await entriesEnd();
+  await expect.poll(() => width(lanes(page))).toBe(shown);
+  await expect.poll(() => width(hit)).toBe(shown);
+
+  await names.click();
+  await expect(names).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".cad-editor__names").first()).toBeHidden();
+  const hidden = await entriesEnd();
+  expect(hidden).toBeLessThan(shown);
+  // The svg itself no longer holds the width up.
+  await expect.poll(() => width(lanes(page))).toBe(hidden);
+  await expect.poll(() => width(hit)).toBe(hidden);
+
+  // The choice is stored per model.
+  await reloadStored(page);
+  await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
+  await expect(names).toHaveAttribute("aria-pressed", "false");
+
+  await names.click();
+  await expect(page.locator(".cad-editor__names").first()).toBeVisible();
+  await expect.poll(async () => (await entriesEnd()) - (await width(lanes(page)))).toBe(0);
+  expect(await entriesEnd()).toBeGreaterThan(hidden);
 });

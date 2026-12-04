@@ -1,8 +1,8 @@
-import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { paramsKey, shareBuilds } from "./sharedBuilds.ts";
 import type { DocHandle, UrlHeads } from "@automerge/automerge-repo";
 import { Engine, type BuildEvent, type BuildResult } from "../kernel/engine.ts";
-import { estimate, loadTimes, PROGRESS_DELAY_MS, PROGRESS_MIN_MS, SLOW_BUILD_MS, storeTimes, timesOf, type FeatureTimes, type RunningFeature } from "./progress.ts";
+import { estimate, fullTime, loadTimes, PAUSE_MS, PROGRESS_DELAY_MS, PROGRESS_MIN_MS, SLOW_BUILD_MS, storeTimes, timesOf, whileBuilding, type FeatureTimes, type FinalBody, type RunningFeature } from "./progress.ts";
 import type { Imports } from "../kernel/imports.ts";
 import { createImports, headsOf, type ImportedDocument, type ReadImports } from "./imports.ts";
 import type { BuildParams, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, ShownSketch } from "../kernel/protocol.ts";
@@ -43,6 +43,8 @@ export interface BuildStates {
   running: RunningFeature | undefined;
   /** Features that are done in this build, with their new status. */
   done: ReadonlyMap<string, FeatureTrace>;
+  /** The returned bodies it is done with, by output (`whileBuilding`). */
+  bodies: ReadonlyMap<string, FinalBody>;
 }
 
 /** A model document built by one kernel worker: the shared core of every tool that shows the model. */
@@ -50,6 +52,10 @@ export interface Model {
   engine: Engine;
   /** The shapes of the last successful build; they stay while later builds fail. */
   shapes: Accessor<MeshedShape[] | undefined>;
+  /** What the view shows: `shapes`, and while a build's progress shows, the bodies it is done with in their place (`whileBuilding`). */
+  shown: Accessor<MeshedShape[] | undefined>;
+  /** While a build's progress shows, the shown shapes that may still change. */
+  stale: Accessor<ReadonlySet<MeshedShape> | undefined>;
   /** The sketches main returned in the last successful build. */
   sketches: Accessor<ShownSketch[]>;
   error: Accessor<ModelError | undefined>;
@@ -76,6 +82,8 @@ export interface Model {
   held: Accessor<HeldDocument[]>;
 }
 
+/** The same shapes in the same order, so that the view keeps what it drew. */
+const sameShapes = (a: readonly MeshedShape[] | undefined, b: readonly MeshedShape[] | undefined) => a === b || (!!a && !!b && a.length === b.length && a.every((s, i) => s === b[i]));
 
 /** A build's errors, as locks compare them. */
 const errorsOf = (result: BuildResult): BuildErrors => ({ error: result.ok ? undefined : result.error, failures: result.trace.flatMap((t) => (t.status === "ok" ? [] : [{ name: t.name, status: t.status, message: t.message }])) });
@@ -100,6 +108,7 @@ interface Plan {
   locked: ReadImports | undefined;
   followed: Followed[];
   writable: boolean;
+  stopAt: number | undefined;
   /** What was decided, once it needed another build to show, and the latest build's errors' messages. */
   decision?: Decision;
   texts?: Record<string, string>;
@@ -111,6 +120,13 @@ export interface ModelOptions {
    * document shown read-only, e.g. at an old version. The viewer and embeds read them.
    */
   writeLocks?: boolean;
+  /** Whether this tool writes where references to pieces resolved (`CadData.points`): only the editor does, as it does locks. */
+  writePoints?: boolean;
+  /**
+   * A line to build up to: the build stops before the first feature called on it or after it, e.g.
+   * the first entry past the editor's timeline marker (research/23, "Building up to the marker").
+   */
+  stopAt?: Accessor<number | undefined>;
 }
 
 /**
@@ -128,14 +144,18 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   const [init, setInit] = createSignal<InitTimings>();
   const [initError, setInitError] = createSignal<string>();
   const [last, setLast] = createSignal<BuildResult>();
-  const [building, setBuilding] = createSignal(false);
+  const [running, setBuilding] = createSignal(false);
+  /** Whether an edit waits for typing to pause before it builds (`edited`). */
+  const [pausing, setPausing] = createSignal(false);
+  /** A build runs or waits, so the view isn't the code's result. */
+  const building = () => running() || pausing();
   const [documents, setDocuments] = createSignal<ImportedDocument[]>([]);
   const [held, setHeld] = createSignal<HeldDocument[]>([]);
   const [progress, setProgress] = createSignal<BuildProgress>();
   const [buildStates, setBuildStates] = createSignal<BuildStates>();
 
   // Progress (research/23): the running build, its features, and the last build's feature times.
-  let run: { started: number; done: Map<string, FeatureTrace>; running: (RunningFeature & { since: number }) | undefined; last: RunningFeature | undefined; fraction: number; changed: boolean } | undefined;
+  let run: { started: number; done: Map<string, FeatureTrace>; bodies: Map<string, FinalBody>; running: (RunningFeature & { since: number }) | undefined; last: RunningFeature | undefined; fraction: number; changed: boolean } | undefined;
   /** When progress started to show, until it is hidden again. */
   let shownAt: number | undefined;
   let times: FeatureTimes | undefined = loadTimes(handle.url);
@@ -156,26 +176,27 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
     const estimated = times && estimate(times, run.done, run.running, elapsed);
     if (estimated) run.fraction = Math.max(run.fraction, estimated.fraction);
     setProgress({ elapsed, fraction: estimated && run.fraction, remaining: estimated?.remaining, running: run.last, finished: false });
-    if (run.changed || !buildStates()) setBuildStates({ running: run.running && run.last, done: new Map(run.done) });
+    if (run.changed || !buildStates()) setBuildStates({ running: run.running && run.last, done: new Map(run.done), bodies: new Map(run.bodies) });
     run.changed = false;
   };
   const onProgress = (event: BuildEvent) => {
     const now = performance.now();
     if (event.kind === "build") {
-      run = { started: now, done: new Map(), running: undefined, last: undefined, fraction: 0, changed: true };
+      run = { started: now, done: new Map(), bodies: new Map(), running: undefined, last: undefined, fraction: 0, changed: true };
+      // A build that waited starts before the last one's result: the view shows that result until this one's progress shows.
+      setBuildStates(undefined);
       ticker ??= setInterval(tick, 100);
     } else if (!run) return;
     else if (event.kind === "ended") {
-      // Before the result: a waiting build may start right after.
+      // Before the result: a waiting build may start right after. The build states stay until the result shows.
       run = undefined;
-      setBuildStates(undefined);
       const shown = progress();
       if (shown) setProgress({ ...shown, fraction: shown.fraction === undefined ? undefined : 1, remaining: 0, finished: true });
       tick();
     } else if (event.kind === "started") {
       run.last = { name: event.name, type: event.type, line: event.line, variable: event.variable };
       run.running = { ...run.last, since: now - run.started };
-    }
+    } else if (event.kind === "body") run.bodies.set(event.output, { key: event.key, shape: event.shape });
     else {
       run.done.set(event.feature.name, event.feature);
       run.running = undefined;
@@ -184,7 +205,8 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   };
   /** A successful build's feature times predict the next build's progress. */
   const learn = (result: BuildResult) => {
-    if (!result.ok) return;
+    // A build that stopped at the marker didn't run the rest.
+    if (!result.ok || result.stoppedAt !== undefined) return;
     times = timesOf(result.trace, result.timings.total);
     if (result.timings.total >= SLOW_BUILD_MS) storeTimes(handle.url, times);
   };
@@ -193,30 +215,44 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
   let latest = handle.doc()?.content ?? "";
   let latestParams = paramsKey(params?.());
   let latestImports = "";
+  let latestStop: number | undefined;
   /** Counts rebuilds, so that only the newest one builds once its imports are read. */
   let requests = 0;
   /** The newest plan, and the plans of builds that may still answer, by the imports they were given. */
   let current: Plan | undefined;
   const plans = new WeakMap<Imports, Plan>();
 
-  const show = (result: BuildResult) => {
-    setLast(result);
-    setTrace(result.trace);
-    if (result.ok) {
-      setShapes(result.shapes);
-      setSketches(result.sketches);
-      setError(undefined);
-    } else setError(result.error);
-    const plan = plans.get(result.imports);
-    const read = plan && (plan.locked?.imports === result.imports ? plan.locked : plan.latest);
-    if (read) setDocuments(read.documents);
-    // For a scene in this page that builds the same model from the same (research/23).
-    shared.show(result.ok && read ? { source: result.source, params: paramsKey(result.params), imports: read.key, result, locate: (bodies, refs) => engine.locate(bodies, refs) } : undefined);
-  };
+  // In one batch with the build states, so that the view goes from the build's progress to its result at once.
+  const show = (result: BuildResult) =>
+    batch(() => {
+      setLast(result);
+      setTrace(result.trace);
+      setBuildStates(undefined);
+      if (result.ok) {
+        setShapes(result.shapes);
+        setSketches(result.sketches);
+        setError(undefined);
+      } else setError(result.error);
+      const plan = plans.get(result.imports);
+      const read = plan && (plan.locked?.imports === result.imports ? plan.locked : plan.latest);
+      if (read) setDocuments(read.documents);
+      // For a scene in this page that builds the same model from the same (research/23).
+      shared.show(result.ok && read ? { source: result.source, params: paramsKey(result.params), imports: read.key, result, locate: (bodies, refs) => engine.locate(bodies, refs) } : undefined);
+    });
+  const view = createMemo(
+    () => {
+      const states = buildStates();
+      return states ? whileBuilding(shapes(), states.bodies) : { shapes: shapes(), stale: undefined };
+    },
+    undefined,
+    { equals: (a, b) => !!a && !!b && sameShapes(a.shapes, b.shapes) && sameShapes(a.stale && [...a.stale], b.stale && [...b.stale]) },
+  );
   /** Shows what was decided for the current plan, and writes its locks. */
   const finish = (plan: Plan, result: BuildResult, decision: Decision, texts: Record<string, string> = {}) => {
     show(result);
     setBuilding(false);
+    // Only the build that is shown, with the model's own parameters: another configuration's points would replace them.
+    if (options.writePoints && plan.writable && !Object.keys(result.params ?? {}).length) writePoints(handle, result);
     setHeld(
       decision.held.map((h) => {
         const d = plan.followed.find((f) => f.doc === h.doc)!;
@@ -242,6 +278,12 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
     if (!result.ok && result.aborted) {
       show(result);
       setBuilding(false);
+      return;
+    }
+    // Stopped at the marker: main returned nothing, so there is nothing to compare for locks either.
+    if (result.ok && result.stoppedAt !== undefined) {
+      show(result);
+      setBuilding(result.source !== latest || paramsKey(result.params) !== latestParams);
       return;
     }
     const plan = plans.get(result.imports);
@@ -270,12 +312,13 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
     if ((decision.show === "latest") === isLatest) return finish(plan, result, decision, texts);
     plan.decision = decision;
     plan.texts = texts;
-    engine.build(plan.source, plan.params, other.imports);
+    engine.build(plan.source, plan.params, other.imports, plan.stopAt);
   };
 
   const shared = shareBuilds(handle.url, building);
   const engine = new Engine({
     onResult: (result) => void onResult(result),
+    points: () => handle.doc()?.cad?.points,
     onProgress,
     onReady: (timings) => setInit(timings),
     onInitFailed: setInitError,
@@ -299,6 +342,7 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
     const request = ++requests;
     const source = handle.doc()?.content ?? "";
     const values = params?.();
+    const stopAt = options.stopAt?.();
     const read = await imports.read(source);
     if (request !== requests) return;
     const followed = followedIn(read);
@@ -308,25 +352,65 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
     const locked = movedDocs.length ? await imports.read(source, lockedAt(movedDocs)) : undefined;
     if (request !== requests) return;
     const importsKey = `${read.key}\n--\n${locked?.key ?? ""}`;
-    if (source === latest && paramsKey(values) === latestParams && importsKey === latestImports && last()) return;
+    if (source === latest && paramsKey(values) === latestParams && importsKey === latestImports && stopAt === latestStop && last()) return;
     latest = source;
+    latestStop = stopAt;
     latestParams = paramsKey(values);
     latestImports = importsKey;
-    const plan: Plan = { source, params: values, latest: readOnly && locked ? locked : read, locked: readOnly ? undefined : locked, followed: readOnly ? [] : followed, writable: !!options.writeLocks && !readOnly };
+    const plan: Plan = { source, params: values, latest: readOnly && locked ? locked : read, locked: readOnly ? undefined : locked, followed: readOnly ? [] : followed, writable: !!options.writeLocks && !readOnly, stopAt };
     current = plan;
     plans.set(plan.latest.imports, plan);
     if (plan.locked) plans.set(plan.locked.imports, plan);
     setBuilding(true);
     // While held back, the locked build is the likely one to show: it goes first.
     const stillHeld = plan.locked && held().length > 0 && movedDocs.every((d) => held().some((h) => h.doc === d.doc && h.latest.join("|") === d.latest.join("|")));
-    engine.build(source, values, stillHeld ? plan.locked!.imports : plan.latest.imports);
+    engine.build(source, values, stillHeld ? plan.locked!.imports : plan.latest.imports, stopAt);
   };
-  const imports = createImports(() => void rebuild());
+  let pause: ReturnType<typeof setTimeout> | undefined;
+  const buildNow = () => {
+    clearTimeout(pause);
+    pause = undefined;
+    setPausing(false);
+    void rebuild();
+  };
+  /** Whether a build may take long: the last one did, or the model's features took that long when they last ran. */
+  const slow = () => (last()?.timings.total ?? 0) >= SLOW_BUILD_MS || (times !== undefined && fullTime(times) >= SLOW_BUILD_MS);
+  /**
+   * An edit of the code, also through a dialog's field, or of a document the model follows. A slow
+   * model builds once edits pause, so that typing `1.2` doesn't first build `1.`, which a waiting
+   * `1.2` would follow (research/23, "Typing pauses"); a fast one builds at once. A change of the
+   * document that leaves its code as built, e.g. a comment on a face, builds at once, as it costs nothing.
+   */
+  const edited = (code: boolean) => {
+    if (code && (handle.doc()?.content ?? "") === latest) return buildNow();
+    if (!slow() || PAUSE_MS <= 0) return buildNow();
+    clearTimeout(pause);
+    setPausing(true);
+    pause = setTimeout(buildNow, PAUSE_MS);
+  };
+  const imports = createImports(() => edited(false));
   void rebuild();
-  const onChange = () => void rebuild();
+  const onChange = () => edited(true);
   handle.on("change", onChange);
-  if (params) createEffect(on(params, onChange, { defer: true }));
+  // Showing another configuration is one action: it builds at once.
+  if (params) createEffect(on(params, buildNow, { defer: true }));
+  // Building up to the marker: it builds on once the marker moves past where the last build stopped; moved back, it shows what was built.
+  if (options.stopAt)
+    createEffect(
+      on(
+        options.stopAt,
+        (stop) => {
+          const result = last();
+          const reached = result?.ok ? result.stoppedAt : undefined;
+          // After an edit, e.g. one that moved the lines, the edit's build stops at the marker.
+          if (result?.source !== (handle.doc()?.content ?? "")) return;
+          if (reached !== undefined && (stop === undefined || stop > reached)) buildNow();
+        },
+        { defer: true },
+      ),
+    );
   onCleanup(() => {
+    clearTimeout(pause);
     handle.off("change", onChange);
     imports.dispose();
     engine.dispose();
@@ -343,8 +427,39 @@ export function createModel(handle: DocHandle<CadModelDoc>, params?: Accessor<Bu
     const at = Object.fromEntries(held().map((h) => [h.doc, h.locked]));
     return (await imports.read(source, at)).imports;
   };
-  const model: Model = { engine, shapes, sketches, error, trace, init, initError, last, building, progress, buildStates, abort: () => engine.abort(), status, params: () => params?.(), paramValues, imports: shownImports, documents, held };
+  const model: Model = { engine, shapes, shown: () => view().shapes, stale: () => view().stale, sketches, error, trace, init, initError, last, building, progress, buildStates, abort: () => engine.abort(), status, params: () => params?.(), paramValues, imports: shownImports, documents, held };
   return model;
+}
+
+/**
+ * Keeps where each reference to a piece resolved in `result` (`RefDiagnostic.point`) in the document,
+ * for the next build to check it by (research/24-piece-names.md). A reference that didn't resolve
+ * keeps its point. One that a feature which ran fine no longer has loses it; a feature that is gone
+ * or failed keeps its points, e.g. while it is cut and pasted again.
+ */
+export function writePoints(handle: DocHandle<CadModelDoc>, result: BuildResult): void {
+  const stored = handle.doc()?.cad?.points ?? {};
+  const round = (x: number) => Math.round(x * 1e6) / 1e6;
+  const found = new Map<string, number[]>();
+  const used = new Set<string>();
+  for (const t of result.trace)
+    for (const d of t.refs) {
+      if (!d.point) continue;
+      used.add(d.point.key);
+      if (d.point.at) found.set(d.point.key, d.point.at.map(round));
+    }
+  const changed = [...found].filter(([key, at]) => stored[key]?.join() !== at.join());
+  const ran = new Set(result.trace.flatMap((t) => (t.status === "ok" ? [t.name] : [])));
+  const gone = Object.keys(stored).filter((key) => !used.has(key) && ran.has(key.slice(0, key.indexOf(" "))));
+  if (!changed.length && !gone.length) return;
+  handle.change((d) => {
+    // Assigned, then read again: an assignment's value is the plain object, not the document's.
+    if (!d.cad) d.cad = {};
+    if (!d.cad.points) d.cad.points = {};
+    const points = d.cad.points;
+    for (const [key, at] of changed) points[key] = at;
+    for (const key of gone) delete points[key];
+  });
 }
 
 /** The data attributes the e2e specs read from a tool's root element, as getters so that a JSX spread tracks them. */
@@ -369,11 +484,11 @@ export function modelAttributes(model: Model) {
     get "data-build"() {
       return last() ? JSON.stringify(last()!.timings) : undefined;
     },
-    /** Summed feature times of the last build: all features, and the part spent naming. */
+    /** Summed feature times of the last build: all features, and the part spent naming; and the features that ran, not cached (research/25). */
     get "data-features"() {
       const trace = last()?.trace ?? [];
       const sum = (f: (t: (typeof trace)[number]) => number) => trace.reduce((a, t) => a + f(t), 0);
-      return last() ? JSON.stringify({ count: trace.length, ms: sum((t) => t.ms), namingMs: sum((t) => t.namingMs) }) : undefined;
+      return last() ? JSON.stringify({ count: trace.length, ms: sum((t) => t.ms), namingMs: sum((t) => t.namingMs), ran: trace.filter((t) => !t.cached).map((t) => t.name) }) : undefined;
     },
   };
 }

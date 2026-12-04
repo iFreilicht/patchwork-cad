@@ -105,7 +105,7 @@ export function writeLocks(doc: CadModelDoc, write: Record<string, string[]>, ke
 
 /**
  * The paths of a model document that the editor's undo doesn't undo (research/16-undo-redo.md):
- * Patchwork's metadata and comments (`@…`) and the locks; and the `cad` field's creation alone,
+ * Patchwork's metadata and comments (`@…`), the locks and where references resolved (`points`); and the `cad` field's creation alone,
  * which a lock may be the first to need.
  */
-export const UNDO_IGNORE = (path: readonly unknown[]): boolean => String(path[0]).startsWith("@") || (path[0] === "cad" && (path.length === 1 || path[1] === "locks"));
+export const UNDO_IGNORE = (path: readonly unknown[]): boolean => String(path[0]).startsWith("@") || (path[0] === "cad" && (path.length === 1 || path[1] === "locks" || path[1] === "points"));

@@ -1,5 +1,5 @@
 /**
- * Copies (`move`): their faces and edges are named by the copy, `move1.extrude1.end`, so that picks,
+ * Copies (`copy`): their faces and edges are named by the copy, `copy1.extrude1.end`, so that picks,
  * hovers and collaborators' highlights on a copy stay on the copy and don't reach the original.
  */
 import type { Page } from "@playwright/test";
@@ -11,12 +11,13 @@ test.use({ siteModules: CAD_MODULES });
 
 const shots = process.env["CAD_SHOTS"];
 
-const SOURCE = `import { sketch, plane, rect, extrude, move } from "@patchwork-cad/features";
+const SOURCE = `import { sketch, plane, rect, extrude, copy, move } from "@patchwork-cad/features";
 
 export default function main() {
   const sketch1 = sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [60, 40] }) });
   const extrude1 = extrude({ sketch: sketch1, distance: 8 });
-  const move1 = move({ body: extrude1, z: 30 });
+  const copy1 = copy({ body: extrude1 });
+  const move1 = move({ body: copy1, z: 30 });
   return { plate: extrude1, lid: move1 };
 }
 `;
@@ -54,16 +55,16 @@ test("a chamfer on a copy works on the copy, and leaves the original and the ret
   const { page } = a;
   await open(page);
 
-  // Hovering a face of the copy marks the move, which made it, not the extrusion.
+  // Hovering a face of the copy marks the copy, which made it, not the extrusion.
   await hoverFaceOf(page, "move1");
-  await expect(timelineEntry(page, "move1")).toHaveAttribute("data-cross-hover", "true");
+  await expect(timelineEntry(page, "copy1")).toHaveAttribute("data-cross-hover", "true");
   await expect(timelineEntry(page, "extrude1")).not.toHaveAttribute("data-cross-hover", "true");
   await page.mouse.move(0, 0);
 
   await toolbarButton(page, "Chamfer").click();
   await expect.poll(() => modelSource(page)).toContain("const chamfer1 = chamfer({ body: move1, edges: [], distance: 1 });");
   await pickNear(page, "edge", [60, 20, 38], "move1");
-  await expect.poll(() => modelSource(page)).toMatch(/chamfer\(\{ body: move1, edges: \[edge\(move1\.extrude1\.(end|side\.\w+), move1\.extrude1\.(end|side\.\w+)\)\], distance: 1 \}\)/);
+  await expect.poll(() => modelSource(page)).toMatch(/chamfer\(\{ body: move1, edges: \[edge\(copy1\.extrude1\.(end|side\.\w+), copy1\.extrude1\.(end|side\.\w+)\)\], distance: 1 \}\)/);
   await expect(timelineEntry(page, "chamfer1")).toHaveAttribute("data-status", "ok");
   expect(await returned(page)).toBe("{ plate: extrude1, lid: chamfer1 }");
   await expect(editorView(page)).toHaveAttribute("data-state", "ready");
@@ -92,7 +93,7 @@ test("renaming the copied feature to a property of bodies reaches it through of(
   if (!a) throw new Error("users(1) returned no user");
   const { page } = a;
   await open(page);
-  await setModelSource(page, (await modelSource(page)).replace("return { plate: extrude1, lid: move1 };", "const chamfer1 = chamfer({ body: move1, edges: [edge(move1.extrude1.end, move1.extrude1.side.right)], distance: 1 });\n  return { plate: extrude1, lid: chamfer1 };").replace("move }", "move, chamfer, edge }"));
+  await setModelSource(page, (await modelSource(page)).replace("return { plate: extrude1, lid: move1 };", "const chamfer1 = chamfer({ body: move1, edges: [edge(copy1.extrude1.end, copy1.extrude1.side.right)], distance: 1 });\n  return { plate: extrude1, lid: chamfer1 };").replace("move }", "move, chamfer, edge }"));
   await expect(timelineEntry(page, "chamfer1")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
   const rename = async (from: string, to: string) => {
     await timelineEntry(page, from).focus();
@@ -102,10 +103,10 @@ test("renaming the copied feature to a property of bodies reaches it through of(
     await expect(timelineEntry(page, to)).toBeVisible();
   };
   await rename("extrude1", "end");
-  await expect.poll(() => modelSource(page)).toContain('edges: [edge(move1.of("end").end, move1.of("end").side.right)]');
+  await expect.poll(() => modelSource(page)).toContain('edges: [edge(copy1.of("end").end, copy1.of("end").side.right)]');
   await expect(timelineEntry(page, "chamfer1")).toHaveAttribute("data-status", "ok");
   await rename("end", "plate");
-  await expect.poll(() => modelSource(page)).toContain("edges: [edge(move1.plate.end, move1.plate.side.right)]");
+  await expect.poll(() => modelSource(page)).toContain("edges: [edge(copy1.plate.end, copy1.plate.side.right)]");
   await expect(timelineEntry(page, "chamfer1")).toHaveAttribute("data-status", "ok");
 });
 
@@ -137,7 +138,7 @@ test("the edges decide a chamfer's body, one per feature, until they are removed
   await pickNear(page, "edge", [60, 20, 8], "extrude1");
   await expect.poll(faded).toBe("");
   await pickNear(page, "edge", [60, 20, 38], "move1");
-  await expect.poll(() => modelSource(page)).toMatch(/chamfer\(\{ body: move1, edges: \[edge\(move1\.extrude1\.\S+, move1\.extrude1\.\S+\)\]/);
+  await expect.poll(() => modelSource(page)).toMatch(/chamfer\(\{ body: move1, edges: \[edge\(copy1\.extrude1\.\S+, copy1\.extrude1\.\S+\)\]/);
   await expect(timelineEntry(page, "chamfer1")).toHaveAttribute("data-status", "ok");
   expect(await returned(page)).toBe("{ plate: extrude1, lid: chamfer1 }");
   await dialog(page).getByRole("button", { name: "Done selecting" }).click();
@@ -152,6 +153,6 @@ test("the edges decide a chamfer's body, one per feature, until they are removed
   await expect(on()).toHaveText("extrude1");
   await dialog(page).locator('.cad-editor__field[data-param="plane"]').getByRole("button", { name: "Select faces" }).click();
   await pickNear(page, "face", [30, 20, 38], "chamfer1");
-  await expect.poll(() => modelSource(page)).toMatch(/sketch\(\{ plane: move1\.extrude1\.end, .*body: chamfer1 \}\)/);
+  await expect.poll(() => modelSource(page)).toMatch(/sketch\(\{ plane: copy1\.extrude1\.end, .*body: chamfer1 \}\)/);
   await expect(on()).toHaveText("chamfer1");
 });

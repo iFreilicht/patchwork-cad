@@ -1,5 +1,6 @@
-import { parse, type Declaration, type Identifier, type ImportAttribute, type Literal, type Node, type Pattern, type Program } from "acorn";
+import { type Declaration, type Identifier, type ImportAttribute, type Literal, type Node, type Pattern, type Program } from "acorn";
 import { analyze, derivedStatements, FEATURES_MODULE } from "../model/analyze.ts";
+import { closureKeys } from "../model/closures.ts";
 import { importType, isDocumentSpecifier, type ImportType } from "./imports.ts";
 
 /** Modules a model may import, and the global the worker provides each as. */
@@ -11,6 +12,9 @@ export const PROVIDED: Record<string, string> = {
 
 /** The global a model's derived parameters report their values to, when the worker provides it. */
 export const DERIVED = "patchworkCadDerived";
+
+/** The global that marks a `body()` closure with what its result depends on (`keyed` of the feature library), when the worker provides it. */
+export const KEYED = "patchworkCadKeyed";
 
 export class PrepareError extends Error {
   constructor(
@@ -35,6 +39,8 @@ export class PrepareError extends Error {
  *   `const extrude1 = extrude({…}, { name: "extrude1", line: 7, variable: true })`. The stored file stays plain.
  * - Derived parameters report their values (research/17, "Derived parameters"): `const r = w / 4;`
  *   is followed by `; globalThis.patchworkCadDerived?.("r", r);` on the same line.
+ * - A `body()` closure that can be reused (`closureKeys`) is marked with its code and the variables
+ *   it reads, on the same line: `body((globalThis.patchworkCadKeyed ?? ((f) => f))(() => …, "<code>", () => [w, h]), …)`.
  */
 export function prepare(source: string, resolve: Resolve = noDocuments): string {
   let analysis;
@@ -45,16 +51,25 @@ export function prepare(source: string, resolve: Resolve = noDocuments): string 
     throw new PrepareError(String((error as Error).message), "syntax", loc?.line ?? 1);
   }
   const { edits, header } = rewriteModule(source, analysis.program, resolve);
+  const closures = new Map(closureKeys(analysis, source).keys.map((k) => [k.span.start, k]));
   for (const call of analysis.calls) {
     // A destructured body() names its bodies by the variables (research/11).
     const names = call.keys ? `, destructured: ${JSON.stringify(Object.fromEntries(call.keys.map((k, i) => [k, call.variables[i]])))}` : "";
     const meta = call.variable ? `{ name: ${JSON.stringify(call.variable)}, line: ${call.line}, variable: true${names} }` : `{ line: ${call.line} }`;
     const [first, second] = call.args;
+    // A body() closure that can be reused is marked with its code and the variables it reads (research/25, "Closures").
+    const closure = first && closures.get(first.start);
+    let after = "";
+    if (closure) {
+      edits.push({ start: first!.start, end: first!.start, text: `(globalThis.${KEYED} ?? ((f) => f))(` });
+      after = `, ${JSON.stringify(closure.text)}, () => [${closure.deps.join(", ")}])`;
+    }
     // An explicit second argument (e.g. a name in a loop) wins over the injected line.
     if (second) {
+      if (after) edits.push({ start: first!.end, end: first!.end, text: after });
       edits.push({ start: second.start, end: second.start, text: `{ line: ${call.line}, ...(` });
       edits.push({ start: second.end, end: second.end, text: ")}" });
-    } else if (first) edits.push({ start: first.end, end: first.end, text: `, ${meta}` });
+    } else if (first) edits.push({ start: first.end, end: first.end, text: `${after}, ${meta}` });
     else edits.push({ start: call.span.end - 1, end: call.span.end - 1, text: `undefined, ${meta}` });
   }
   for (const statement of derivedStatements(analysis)) {
@@ -190,15 +205,29 @@ function declaredNames(declaration: Declaration): string[] {
   return names;
 }
 
-/** An imported JS document, made loadable like the model, but without naming its feature calls (research/02, "Verdict: imports in code"). */
+/**
+ * An imported JS document, made loadable like the model (research/02, "Verdict: imports in code").
+ * The feature calls that `prepare` would name by their variables, e.g. in another model's `main`,
+ * are named so, but marked as imported: the names hold only where the model builds apart, as
+ * `model()` builds it (research/27, "Other models as parts"), so that they never mix with the
+ * running model's. They get no lines, which are the running model's.
+ */
 export function prepareImported(source: string, resolve: Resolve): string {
-  let program;
+  let analysis;
   try {
-    program = parse(source, { ecmaVersion: "latest", sourceType: "module", locations: true });
+    analysis = analyze(source);
   } catch (error) {
     const loc = (error as { loc?: { line: number } }).loc;
     throw new PrepareError(String((error as Error).message), "syntax", loc?.line ?? 1);
   }
-  const { edits, header } = rewriteModule(source, program, resolve);
+  const { edits, header } = rewriteModule(source, analysis.program, resolve);
+  for (const call of analysis.calls) {
+    const [first, second] = call.args;
+    if (!call.variable || second) continue;
+    const names = call.keys ? `, destructured: ${JSON.stringify(Object.fromEntries(call.keys.map((k, i) => [k, call.variables[i]])))}` : "";
+    const meta = `{ name: ${JSON.stringify(call.variable)}, variable: true, imported: true${names} }`;
+    if (first) edits.push({ start: first.end, end: first.end, text: `, ${meta}` });
+    else edits.push({ start: call.span.end - 1, end: call.span.end - 1, text: `undefined, ${meta}` });
+  }
   return header + applyEdits(source, edits);
 }

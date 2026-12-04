@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Rotate</title>
+  <path d="M11.53 19.57L33.06 32L33.06 56.86L11.53 44.43Z" fill="#b8c3cf"/>
+  <path d="M54.59 19.57L33.06 32L33.06 56.86L54.59 44.43Z" fill="#8e9faf"/>
+  <path d="M33.06 7.14L54.59 19.57L33.06 32L11.53 19.57Z" fill="#e2e8ef"/>
+  <path d="M33.06 7.14L54.59 19.57L54.59 44.43L33.06 56.86L11.53 44.43L11.53 19.57Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M11.53 19.57L33.06 32L54.59 19.57" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M33.06 32L33.06 56.86" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M7.32 32.87A26.64 15.38 0 0 0 52.86 39.19" fill="none" stroke="#ffffff" stroke-width="6.65" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M58.8 32.87L55.79 42.5L49.3 36.27Z" fill="#ffffff" stroke="#ffffff" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M7.32 32.87A26.64 15.38 0 0 0 52.86 39.19" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M58.8 32.87L55.79 42.5L49.3 36.27Z" fill="#236ead"/>
+</svg>

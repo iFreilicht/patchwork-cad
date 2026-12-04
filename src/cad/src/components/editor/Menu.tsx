@@ -1,4 +1,5 @@
 import { createSignal, For, onCleanup } from "solid-js";
+import { CadIcon } from "../icons.tsx";
 
 export interface MenuItem {
   label: string;
@@ -7,6 +8,10 @@ export interface MenuItem {
   danger?: boolean;
   /** Asks again before running, e.g. to delete. */
   confirm?: string;
+  /** Shown beside the label, muted, e.g. what kind of document an insert takes. */
+  detail?: string;
+  /** Shown before the label, by its name in the editor's icons, e.g. a feature's. */
+  icon?: string;
 }
 
 /**
@@ -73,7 +78,9 @@ export function Menu(props: { items: MenuItem[]; label: string; at: { x: number;
               void item.run();
             }}
           >
-            {item.confirm && confirming() === item.label ? item.confirm : item.label}
+            {item.icon ? <CadIcon name={item.icon} /> : null}
+            <span class="cad-editor__menu-label">{item.confirm && confirming() === item.label ? item.confirm : item.label}</span>
+            {item.detail ? <span class="cad-editor__menu-detail">{item.detail}</span> : null}
           </button>
         )}
       </For>

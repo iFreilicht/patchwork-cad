@@ -102,6 +102,18 @@ export function extentOf(paths: readonly Path[]): { min: Point; max: Point } | u
   return { min, max };
 }
 
+/** A path run the other way round: from its end, each curve reversed. */
+export function reversed(p: Path): Path {
+  const starts: Point[] = [];
+  let at = p.start;
+  for (const s of p.segments) {
+    starts.push(at);
+    at = endOf(s.curve);
+  }
+  const back = (c: Curve, to: Point): Curve => (c.kind === "line" ? { kind: "line", to } : c.kind === "bezier" ? { kind: "bezier", controls: [...c.controls].reverse(), to } : { ...c, from: c.to, to: c.from });
+  return { ...p, start: at, segments: p.segments.map((s, i) => ({ id: s.id, curve: back(s.curve, starts[i]!) })).reverse() };
+}
+
 /** Winding number of a closed polyline around `p`. */
 function winding(poly: readonly Point[], p: Point): number {
   let w = 0;
@@ -127,7 +139,7 @@ const dir = (v: Vec) => new (oc().gp_Dir)(v[0], v[1], v[2]);
 const CONFUSION = 1e-7;
 
 /** The curve as an edge on the frame, none if it has no length. */
-function curveEdge(fr: Frame, from: Point, c: Curve): Shape | undefined {
+export function curveEdge(fr: Frame, from: Point, c: Curve): Shape | undefined {
   const o = oc();
   if (c.kind === "line") {
     if (len2(sub2(c.to, from)) < CONFUSION) return undefined;
@@ -258,16 +270,19 @@ export function arrange(paths: readonly Path[], fills: readonly Fill[], fr: Fram
       const pieces = piecesOf(x.edge);
       return pieces.length === 1 && ids[edgeIndex.indexOf(pieces[0]!)]?.length === 1;
     });
-    // Made anew, as the splitter may have changed the edges it split with.
-    const path = paths.find((p) => p.id === l.id)!;
-    const fresh: Shape[] = [];
+    // Made anew, as the splitter may have changed the edges it split with. A loop drawn clockwise
+    // is made counterclockwise, so that the drawing direction doesn't change which piece of a face
+    // split by its sides OCCT reports first (research/24-piece-names.md).
+    const drawn = paths.find((p) => p.id === l.id)!;
+    const path = signed > 0 ? drawn : reversed(drawn);
+    const fresh: { edge: Shape; id: string }[] = [];
     let at = path.start;
     for (const g of path.segments) {
       const edge = curveEdge(fr, at, g.curve);
-      if (edge) fresh.push(edge);
+      if (edge) fresh.push({ edge, id: g.id });
       at = endOf(g.curve);
     }
-    if (own.length && signed > 0 && unsplit && fresh.length === own.length) whole.set(l.id, { edges: fresh, ids: own.map((x) => x.id) });
+    if (own.length && signed !== 0 && unsplit && fresh.length === own.length) whole.set(l.id, { edges: fresh.map((x) => x.edge), ids: fresh.map((x) => x.id) });
   }
   const pathOf = new Map(sources.flatMap((x) => piecesOf(x.edge).map((piece) => [edgeIndex.indexOf(piece), x.path] as const)));
   const yDir = yDirOf(fr);
@@ -411,6 +426,8 @@ export function joinRegions(chosen: readonly Region[], pieces: readonly Piece[])
     const args = new o.NCollection_List_TopoDS_Shape();
     for (const r of members) args.Append(r.face);
     join.SetArguments(args);
+    // The regions belong to the sketch, which every extrusion of it uses (see `boolean` in oc.ts).
+    join.SetNonDestructive(true);
     join.Build(progress());
     if (!join.IsDone()) throw new Error("the profiles could not be joined");
     join.SimplifyResult(true, true, 1e-3);

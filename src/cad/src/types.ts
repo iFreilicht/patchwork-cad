@@ -53,6 +53,10 @@ export interface DocUiState {
   marker?: TimelineMarker;
   /** Whether the browser pane is open; it is by default. */
   browserOpen?: boolean;
+  /** Whether timeline entries show their feature names; they do by default. */
+  featureNames?: boolean;
+  /** Whether the editor builds only up to the timeline marker (research/23, "Building up to the marker"). */
+  buildToMarker?: boolean;
   /** The configuration this user shows the model with (research/17, "Configurations"). */
   params?: { configuration?: string };
   /**
@@ -126,6 +130,12 @@ export interface CadData {
   annotations?: Annotation[];
   /** Images on planes, to trace or compare (research/21, "Canvas"). */
   canvases?: StoredCanvas[];
+  /**
+   * Where each reference to one of several pieces or edges resolved to in the last build, by the
+   * feature and the reference (`RefDiagnostic.point`): the next build checks a number in it by that
+   * point and suggests a replacement when it is gone (research/24-piece-names.md); written by the editor only.
+   */
+  points?: Record<string, number[]>;
 }
 
 /** A plane: its origin, its normal, and the direction of its x axis, as the feature library's `Frame`. */

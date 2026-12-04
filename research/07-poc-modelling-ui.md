@@ -27,14 +27,14 @@ export default function main({ w, d, h, a, r }) {
   const sketch2 = sketch({ plane: plane("XY"), profile: circle({ center: [a, 0], radius: r }) });
   const notch = extrude({ sketch: sketch2, operation: "cut", target: extrude1, extent: "through" });
   const fillet1 = fillet({ body: notch, edges: [edge(extrude1.end, notch.side.c)], radius: 1.5 });
-  const chamfer1 = chamfer({ body: fillet1, edges: [edge(extrude1.end, extrude1.side.front).piece(notch, 1, { near: [49.75, 0, 20] })], distance: 1 });
-  const sketch3 = sketch({ body: chamfer1, plane: extrude1.side.front.piece(notch, 2, { near: [49.501, 0, 9.499] }), profile: circle({ center: [w - 6, h / 2], radius: 2 }) });
+  const chamfer1 = chamfer({ body: fillet1, edges: [edge(extrude1.end, extrude1.side.front).beside(extrude1.side.right)], distance: 1 });
+  const sketch3 = sketch({ body: chamfer1, plane: extrude1.side.front.beside(extrude1.side.right), profile: circle({ center: [w - 6, h / 2], radius: 2 }) });
   const extrude2 = extrude({ sketch: sketch3, distance: 4, operation: "join", target: chamfer1 });
   return { block: extrude2 };
 }
 ```
 
-- **Features** are `sketch`, `extrude` (operation `new`, `join` or `cut`; extent `distance` or `through`), `fillet`, `chamfer`, `combine` ([15](15-bodies.md#combine)) and `move`. `move({ body, x, y, z })` makes a translated copy: it doesn't consume its body, which stays in the result next to the copy; the copy names its faces and edges through itself ([The reference syntax](#the-reference-syntax)); hovering it shows the copy. Their parameter schemas live in a kernel-free module ([`schema.ts`](../src/features/src/schema.ts)), so the editor renders forms without loading replicad. Profiles are `rect`, `circle` and `polygon`, whose segment ids (`front`, `c`, or the keys of a polygon) are the origin names of the swept faces, as 03 requires.
+- **Features** are `sketch`, `extrude` (operation `new`, `join` or `cut`; extent `distance` or `through`), `fillet`, `chamfer`, `combine` ([15](15-bodies.md#combine)), `move` and `copy`. `move({ body, x, y, z })` moves its body in place, as Fusion's Move does without "Create Copy": it consumes the body, whose faces keep their names. `copy({ body })` makes a copy: it doesn't consume its body, which stays in the result next to the copy; the copy names its faces and edges through itself ([The reference syntax](#the-reference-syntax)); hovering it shows the copy. `delay(seconds)` only waits, to try out build progress ([23](23-build-progress.md#implementation)); like `body()`, it has no form and isn't in the toolbar. Their parameter schemas live in a kernel-free module ([`schema.ts`](../src/features/src/schema.ts)), so the editor renders forms without loading replicad. Profiles are `rect`, `circle` and `polygon`, whose segment ids (`front`, `c`, or the keys of a polygon) are the origin names of the swept faces, as 03 requires. The features of [26](26-feature-completeness.md#implementation) followed: revolve, sweep, loft, Extrude's other options, shell, draft, offset face, split, hole, thread, rib, emboss, primitives, rotate, mirror, patterns and construction geometry.
 - **Naming** is ported from the benchmark prototype ([`topo.ts`](../src/features/src/topo.ts), [`refs.ts`](../src/features/src/refs.ts)). The operations call OCCT's builders directly, because replicad doesn't expose their history. A history name is a structured value whose canonical print is the reference expression, so picking an entity prints its names as code.
 - **A body is returned as is,** under its name: `return { block: extrude2 }` ([15](15-bodies.md#output)). replicad-evaluator treats any returned object with a `shape` as a `{ shape, name }` entry (`if (!inputShape.shape) return { shape: inputShape }`), so a body, or a list of them, shows without the tool, too; an object of them needs `Object.entries` there.
 - **Failures pass through:** in the tool's lenient builds, a feature with a broken reference or a kernel failure returns its input body, and the build goes on, as a failed feature does in a CAD timeline. Run directly, a failing feature throws.
@@ -48,7 +48,7 @@ The tool's [`prepare.ts`](../src/cad/src/kernel/prepare.ts) adds names in memory
 
 | Tool id | Name | What it is |
 |---|---|---|
-| `cad-model` | CAD Editor | The WYSIWYG editor: toolbar, 3D view with picking, timeline, feature dialogs, and the code editor on demand. It is the default because Patchwork opens a datatype's first listed tool by id (`@inkandswitch/patchwork-plugins`, `getFallbackTool`: `sortPlugins(plugins, "supportedDatatypes", type, "id")?.filter((tool) => !tool.unlisted)?.[0]`). |
+| `cad-model` | CAD Editor | The WYSIWYG editor: toolbar, its features in menus by group as Fusion's Solid tab has them (Create: Sketch, Extrude; Modify: Fillet, Chamfer, Combine, Move; Insert: a document, for a role; Assemble: the joints), 3D view with picking, timeline, feature dialogs, and the code editor on demand. It is the default because Patchwork opens a datatype's first listed tool by id (`@inkandswitch/patchwork-plugins`, `getFallbackTool`: `sortPlugins(plugins, "supportedDatatypes", type, "id")?.filter((tool) => !tool.unlisted)?.[0]`). |
 | `cad-model-viewer` | CAD Viewer | The 3D view alone, for embedding a model, and the tool of embeds (`cad-model-embed`, [18](18-named-views.md#embeds)). |
 
 ### The editor
@@ -121,20 +121,16 @@ What the GUI writes for M1 and M3:
 
 ```js
 edge(extrude1.end, notch.side.c)
-edge(extrude1.end, extrude1.side.front).piece(notch, 1, { near: [49.75, 0, 20] })
-edge(upright.side.back, upright.start).piece(ref.rib0, 1, { near: [46.5, 8, 8] })
+edge(extrude1.end, extrude1.side.front).beside(extrude1.side.right)
+edge(upright.side.back, upright.start).beside(ref.rib0.end)
 any(base.side.front, upright.side.front)
 edge(lid.plate.end, lid.plate.side.front)
 ```
 
 - **Feature variables, with `ref.<name>` as a fallback.** Variables keep the file portable and make renames carry over. `ref.rib0` names features that have no variable, e.g. those an explicit `{ name }` names in a loop.
-- **A copy names its faces through itself.** `move` copies a body; the copy's faces are named by the copy, then the names they have in the original: `lid.plate.end`, a copy of a copy `lid2.lid.plate.end`. A copy and its original, or two copies, have no names in common, so a pick, a hover or a collaborator's highlight on one doesn't reach the other, and a reference into a copy only mentions the copy's variable. A feature whose name is a property of bodies (`end`, `side`, `face`, `name`, …) or isn't an identifier is reached through `of`, `lid.of("end").side.front`. Renames switch between the two forms. Splits stay suffixes, `lid.plate.side.front.piece(notch, 2)`. A copy's faces are owned by the copy ([12](12-hover-highlighting.md)), so hovering the original's features doesn't highlight the copy.
+- **A copy names its faces through itself.** `copy` copies a body; the copy's faces are named by the copy, then the names they have in the original: `lid.plate.end`, a copy of a copy `lid2.lid.plate.end`. A copy and its original, or two copies, have no names in common, so a pick, a hover or a collaborator's highlight on one doesn't reach the other, and a reference into a copy only mentions the copy's variable. A feature whose name is a property of bodies (`end`, `side`, `face`, `name`, …) or isn't an identifier is reached through `of`, `lid.of("end").side.front`. Renames switch between the two forms. Pieces stay suffixes, `lid.plate.side.front.beside(lid.plate.side.right)`. A copy's faces are owned by the copy ([12](12-hover-highlighting.md)), so hovering the original's features doesn't highlight the copy.
 - **A deleted feature is a problem for references.** Deleting a feature in code makes every reference to it a `ReferenceError`, so the whole model fails, although a reference only names history. The editor's delete therefore rewrites them to `ref.notch`, which reports itself as broken with a suggestion, as the benchmark expects.
-- **The geometric hint is one centroid.** S5's cross-check compared all sibling pieces' centroids at pick time. The code keeps only the picked piece's (`near`), and the check takes the piece nearest to it. Rerun through the library's code path ([`bench.test.ts`](../src/features/test/bench.test.ts)), M1 and M3 give the benchmark's S5 results: no reference silently wrong, and the same 8 of 54 cells reported.
-- **Suggestions:**
-  - 7 of the 8 reported cells come with a suggestion, all of them right; the prototype offered 5.
-  - Merged faces carry no hint, so M3's ambiguous back face gets none.
-  - When an entity is really gone ("notch to right end"), the nearest piece is still offered, and it is wrong. A suggestion must stay the user's choice.
+- **Pieces are named by the faces they touch** (`beside`), with numbers only where nothing tells them apart, and the geometric check is one point per reference that the editor keeps beside the code, not in it ([24](24-piece-names.md#implementation)). S5's cross-check compared all sibling pieces' centroids at pick time; the point is the picked entity's, and the check takes the piece nearest to it. Rerun through the library's code path ([`bench.test.ts`](../src/features/test/bench.test.ts)), M1 and M3 have no reference silently wrong, and 7 of 54 cells reported, all with a right suggestion. A suggestion stays the user's choice: when an entity is really gone, the nearest one is still offered.
 - **Blends name more faces than they were asked for.** A chamfer or fillet propagates along tangent edges, and OCCT reports the faces this creates as `Generated` from the edges of the chain, not from the picked edge. M1's chamfer meets the notch's fillet that way. Naming now asks every input edge, and a test checks that every face and edge of M1 and M3 has a name ([`names.test.ts`](../src/features/test/names.test.ts)).
 
 ### Collapsed timelines
@@ -152,7 +148,7 @@ edge(lid.plate.end, lid.plate.side.front)
 | M3, library | 22.5 (5.9) | 79 (10) | 34 (9) |
 | M3, library, 3 ribs | 41.2 (14.5) | 145 (26) | 57 (22) |
 
-Naming grows fastest with the part's size, from 22 % (M1) to 40 % (M3 with 3 ribs) of the features' time in Chromium, because it matches entities pairwise with `IsSame`. That is the first thing to make faster, by matching through hash maps; per-feature caching isn't needed yet.
+Naming grows fastest with the part's size, from 22 % (M1) to 40 % (M3 with 3 ribs) of the features' time in Chromium, because it matches entities pairwise with `IsSame`. That is the first thing to make faster, by matching through hash maps; these parts don't need per-feature caching, which slower models do ([25](25-feature-caching.md)).
 
 ## Open
 

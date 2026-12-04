@@ -1,0 +1,114 @@
+{
+  "hinge": [
+    {
+      "angle": 0,
+      "axesApart": 0,
+      "lidAngle": 180,
+      "lidVolumeKept": 1,
+      "reference": "hinge.lid.faceAt([-20, 0, 0])",
+      "status": [
+        "ok",
+        "ok",
+        "ok"
+      ]
+    },
+    {
+      "angle": 45,
+      "axesApart": 0,
+      "lidAngle": 135,
+      "lidVolumeKept": 1,
+      "reference": "hinge.lid.faceAt([-20, 0, 0])",
+      "status": [
+        "ok",
+        "ok",
+        "ok"
+      ]
+    },
+    {
+      "angle": 110,
+      "axesApart": 0,
+      "lidAngle": 70,
+      "lidVolumeKept": 1,
+      "reference": "hinge.lid.faceAt([-20, 0, 0])",
+      "status": [
+        "ok",
+        "ok",
+        "ok"
+      ]
+    }
+  ],
+  "outOfRange": "angle: 130 is outside its range, 0 to 120",
+  "chain": [
+    {
+      "angles": [
+        0,
+        0
+      ],
+      "j2Reference": "j1.arm1.faceAt([40, 1.273, 2.5])",
+      "tip": [
+        80,
+        0,
+        0
+      ]
+    },
+    {
+      "angles": [
+        90,
+        0
+      ],
+      "j2Reference": "j1.arm1.faceAt([40, 1.273, 2.5])",
+      "tip": [
+        0,
+        -80,
+        0
+      ]
+    },
+    {
+      "angles": [
+        90,
+        90
+      ],
+      "j2Reference": "j1.arm1.faceAt([40, 1.273, 2.5])",
+      "tip": [
+        -40,
+        -40,
+        0
+      ]
+    }
+  ],
+  "clearance": {
+    "exact, gap 0.5": {
+      "error": "the exact sweep: face 10, a torus, folds and can't be split by a plane"
+    },
+    "copies, gap 0.5": {
+      "ms": 24909,
+      "removed": 1297.388,
+      "faces": 31,
+      "valid": true,
+      "clearanceMs": 24811
+    },
+    "exact, gap 0": {
+      "ms": 2409,
+      "removed": 1200.4,
+      "faces": 21,
+      "valid": true,
+      "clearanceMs": 2317
+    },
+    "copies, gap 0": {
+      "ms": 3124,
+      "removed": 1196.489,
+      "faces": 30,
+      "valid": true,
+      "clearanceMs": 3034
+    },
+    "rebuildAt60": {
+      "ms": 2397,
+      "ran": [
+        "base",
+        "lid",
+        "hinge",
+        "cleared"
+      ]
+    }
+  }
+}

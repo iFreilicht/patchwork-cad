@@ -116,7 +116,7 @@ A new worker until OCCT is ready, warm, median of 5: 111 ms in Chromium, 364 ms 
 
 ### Estimates
 
-- **Time, from the previous build, by feature name.** The estimate is the elapsed time over the elapsed time plus the previous build's times of the features that haven't run yet and its final meshing. It is what Myers calls "an actual number … of the actual time left": edits rarely change which features a model has, so the last build is a good predictor ([results](#prediction)).
+- **Time, from the previous build, by feature name.** The estimate is the elapsed time over the elapsed time plus the previous build's times of the features that haven't run yet and its final meshing; a feature the previous build reused counts with what it took when it last ran ([25](25-feature-caching.md#progress-and-estimates)). It is what Myers calls "an actual number … of the actual time left": edits rarely change which features a model has, so the last build is a good predictor ([results](#prediction)).
 - **Within a long feature, by its expected duration.** Between messages the bar moves on by the running feature's previous time, slowing towards a cap if it overruns instead of stopping; otherwise a 4 s `combine` is a 4 s pause.
 - **Biased towards an accelerating end.** An estimate that is too long makes the bar jump to the end when the build finishes early, the movement Harrison et al. found favoured; one that is too short makes it stall near the end, the one they found worst. So the remaining time is rounded up, the bar stays below 100 % until the result arrives, and never moves back.
 - **Not by count.** Features done over features is what OpenSCAD's stuck 999/1000 comes from; later features work on larger bodies and take longer, and one feature can take most of a build ([results](#prediction)).
@@ -137,44 +137,113 @@ A new worker until OCCT is ready, warm, median of 5: 111 ms in Chromium, 364 ms 
 
 ### The view
 
-Three layers, cheapest first:
+The view never shows what may still change as if it were built. No face can be told final before the build ends, as a later feature may still cut into it; but a body doesn't change once made ([25](25-feature-caching.md#bodies-dont-change)), so a body that `main` returns is final as soon as the feature that makes it is done. Three layers, cheapest first; the first two are built:
 
-1. **The last result, marked stale.** The view keeps the last shapes while building, as today, but greys out the faces whose owning features haven't run yet in this build, and restores each face once all its owners have ([12](12-hover-highlighting.md#design): every shown face already comes with the features that made it). Progress is painted onto the model at no cost in the worker. Geometry that the edit changes is shown as it was until the new result arrives, which the greying says.
-2. **Sketch outlines as soon as their sketch has run.** Outlines are computed per sketch anyway (`outline` in [`worker.ts`](../src/cad/src/kernel/worker.ts)); sent with the feature's message, a new profile shows within milliseconds of the edit, before the booleans that use it.
-3. **Intermediate bodies, within a budget.** Meshing every feature's result triples a build ([results](#reporting-cost)). Meshing the visible bodies only when that keeps meshing under 10 % of the time shows the model growing a few times per second in a slow build at a cost of about that much. It replaces the old result with an unfinished one, e.g. holes without their fillets, which may read as a regression; whether that helps more than layer 1 is a question for users, so it should be a setting at first.
+1. **Each returned body once it is final, the others see-through.** The worker reads from the code which features' variables `main` returns, and as which output (`return { plate: notched }`, `return [a, b]`; [`deps.ts`](../src/cad/src/model/deps.ts)), and once such a feature is done, it sends the body's mesh, or only its key when the view already shows that body (`bodyDone` in [`protocol.ts`](../src/cad/src/kernel/protocol.ts)). The view keeps the last result, replaces each body the build is done with, and draws the others see-through until the result arrives; a body the last result didn't have shows once it is final, so a model's first build, where progress matters most, shows its bodies one by one. The worker meshes the body with replicad-evaluator's options, so the meshing at the end reuses that mesh (`meshable` keeps a body's meshes by their options); sending it costs no measurable time: medians of the worker's build time in Chromium, two runs each alternately, at a host load of 13–40, with every feature rerun:
 
-With per-feature caching ([00](00-status.md#not-started)), only the features after the edited one run: the waiting entries and the stale faces are then exactly what the edit affects, and the estimate covers only them.
+   | | without | with |
+   |---|---|---|
+   | M4 (two returned bodies), 12 builds | 32.9, 30.7 ms | 31.8, 31.1 ms |
+   | Plate with cuts (244 features), 6 builds | 2,381, 2,397 ms | 2,309, 2,372 ms |
+
+   The page receives a changed body's mesh twice, with the result again, which these times don't include. A returned value that isn't a feature's variable, e.g. a shape that `main` computes in its `return`, and every body of a `main` that returns anywhere but at its end, waits for the result; rolled back to the marker, the view shows every body see-through until the result, as only what `main` returns is reported.
+   - **Features run in code order.** An unchanged body that the code makes after the edited, slow feature stays see-through until the build reaches it: the edit may still change it, e.g. through a parameter or a Custom Script, which only the build tells ([25](25-feature-caching.md#where-an-edit-lands)). With the cache, the build reaches it within milliseconds of the slow feature.
+2. **Changed sketches at once.** A sketch's done message carries its outline, and the view draws the outlines that are new or differ from the last build's, as sketches are drawn, until the result arrives: a new profile shows before the booleans that use it.
+3. **Intermediate bodies, within a budget: not built.** Meshing every feature's result triples a build ([results](#reporting-cost)); within 10 % of the time, the model would grow a few times per second. But it replaces the old result with an unfinished one, e.g. holes without their fillets, which may read as a regression, and it would help most in a model's first build, which no cache speeds up and which meshing slows down most.
+
+A model with two slow returned bodies (`cad-progress.spec.ts`), the base made before the peg:
+
+| | light | dark |
+|---|---|---|
+| an edit of the peg: the base is final at once, the peg see-through, its new sketch outlined | ![](23-build-progress/view/view-light-edit.png) | ![](23-build-progress/view/view-dark-edit.png) |
+| its first build after a reload: the base once it is final; the peg's sketch outlined | ![](23-build-progress/view/view-light-first.png) | ![](23-build-progress/view/view-dark-first.png) |
+
+#### The look of stale bodies
+
+What may still change has to look inactive next to what is built, in both themes, from every angle. Bodies are a grey between background and text ([14](14-edge-contrast.md)), which in dark mode is close to the background, so a darker or less saturated grey hardly shows, and shading changes lightness with the angle anyway. Five looks, compared on M3 paused after its upright, with every face stale but the base's bottom one:
+
+| | light | dark |
+|---|---|---|
+| built | ![](23-build-progress/stale/light-built.png) | ![](23-build-progress/stale/dark-built.png) |
+| see-through (chosen) | ![](23-build-progress/stale/light-ghost-1.png) | ![](23-build-progress/stale/dark-ghost-1.png) |
+| hatched | ![](23-build-progress/stale/light-hatch-1.png) | ![](23-build-progress/stale/dark-hatch-1.png) |
+| flat, unlit, half way to the background | ![](23-build-progress/stale/light-flat-1.png) | ![](23-build-progress/stale/dark-flat-1.png) |
+| edges only | ![](23-build-progress/stale/light-edges-1.png) | ![](23-build-progress/stale/dark-edges-1.png) |
+| see-through and hatched | ![](23-build-progress/stale/light-ghosthatch-1.png) | ![](23-build-progress/stale/dark-ghosthatch-1.png) |
+| see-through, paused after the hole's sketch, its new outline over the old hole | ![](23-build-progress/stale/light-ghost-2.png) | ![](23-build-progress/stale/dark-ghost-2.png) |
+
+- **Flat** is hardly visible in dark mode. **Hatched** is loud in light mode and faint in dark mode, and reads as a texture of the material rather than as inactive.
+- **Edges only** is the strongest, but the old faces vanish, which reads as removed rather than as waiting.
+- **See-through** is clear in both themes whatever the shading: stale bodies look as the bodies that can't be picked (25 % opacity), so inactive looks the same everywhere in the view, as rolled-back and suppressed features are drawn in CAD systems. Edges stay, so the shape stays legible. Hatching adds nothing to it.
+
+With per-feature caching ([25](25-feature-caching.md#where-an-edit-lands)), only the features an edit changes and those that use them run; the others are done at once, so the waiting timeline entries are what the edit affects, and a returned body that the code makes before them is final at once.
 
 ### Aborting and superseded builds
 
-- **Abort terminates the worker** and starts a new one, which takes 110–150 ms, 360 ms in Firefox ([Restart](#restart), as in [06](06-poc-replicad-in-patchwork.md#re-run-cost)). The edit stays; the view keeps the last result, the timeline marks the features that didn't run, and nothing builds until the next edit. In place of the error, the status bar offers "Build again", for an abort by mistake or a wait that turns out worth it; the new worker has no result to pick in until then.
+- **Abort terminates the worker** and starts a new one, which takes 110–150 ms, 360 ms in Firefox ([Restart](#restart), as in [06](06-poc-replicad-in-patchwork.md#re-run-cost)). The edit stays; the view keeps the last result, the timeline marks the features that didn't run, and nothing builds until the next edit. In place of the error, the status bar offers "Build again", for an abort by mistake or a wait that turns out worth it; the new worker has no result to pick in until then, and no feature cache, so that build runs every feature ([25](25-feature-caching.md#aborting-and-restarts)).
 - **No Rebuild button otherwise.** Every change of the code, the parameters or an imported document builds, so the result always matches them; building the same inputs again would only change a model that isn't a function of them, e.g. one that uses `Math.random()`, which should take a parameter instead. Kernel trouble needs none either: the engine replaces its worker by itself, and the next edit builds in the new one ([08](08-module-evaluation.md#conclusions)). If paused rebuilding (Onshape's "Pause regeneration") is ever added, its control builds too.
-- **Superseded builds can be aborted automatically.** The engine finishes a running build even when a newer source waits ([`engine.ts`](../src/cad/src/kernel/engine.ts)), which costs nothing for parts but whole seconds for a slow model edited while it builds. With an estimate, the engine terminates a superseded build whose remaining time exceeds a restart. The price is the worker's state of the shown build: picking and rollback wait for the new build; with per-feature caching, the cache too, which then calls for a cooperative stop between features (a `SharedArrayBuffer` flag, if Patchwork becomes cross-origin isolated).
-- **Building only up to the marker.** The hook can also stop a build after a given feature, decided before it starts. For a slow model with the marker before its slow features, they would then not run at all. The editor shows results past the marker (`result` in [`protocol.ts`](../src/cad/src/kernel/protocol.ts)), so this only pays for models where it matters, e.g. as an option of the marker.
+- **Superseded builds finish.** The engine finishes a running build even when a newer source waits ([`engine.ts`](../src/cad/src/kernel/engine.ts)), and only the newest waits. Aborting it would cost a restart and the worker's state of the shown build: picking and rollback would wait for the new build, and the feature cache would be lost, so the waiting build would run every feature ([25](25-feature-caching.md#aborting-and-restarts)). Stopping it between features instead needs a cross-origin-isolated page ([What the worker can report](#what-the-worker-can-report)). Typing makes most superseded builds, and a slow model waits for typing to pause instead ([Typing pauses](#typing-pauses)).
+
+
+### Building up to the marker
+
+A setting of the marker, per user and model, beside ⏭ in the timeline ("Build only up to the marker"), stored with the marker in the user's tool storage ([10](10-view-state.md)). For a slow model with the marker before its slow features, an edit before the marker then doesn't run them at all.
+
+![The setting on, after an edit: the slow step past the marker didn't run](23-build-progress/view/marker.png)
+
+- **Where it stops.** The editor passes the line of the first timeline entry past the marker, and the library stops before the first feature called on that line or after it (`stopAt` in [`feature.ts`](../src/features/src/feature.ts)), which throws `BuildStopped` through `main`; only calls that the editor's preparation gave a line count, so a feature in a `body()` closure or a helper stops with the call around it. Code past the marker that calls no feature still runs until the next feature.
+- **What it shows.** `main` returns nothing, so the build has no shapes: the view shows the bodies at the marker, as it does when rolled back, and the entries past the marker didn't run. The worker keeps the build's trace for rollback and picking. A stopped build doesn't teach the estimates, and decides no locks of followed documents ([21](21-embedding.md#following-and-pinning)).
+- **When it builds.** Every edit builds up to the marker. Moving the marker back builds nothing, as the last build ran what lies before it; moving it past where the last build stopped, or turning the setting off, builds on.
+- **The cache keeps what lies past it.** A build that stops counts the cached results of the calls it didn't reach as used (`FeatureCache.stopped`), so that edits before the marker don't age them out of the cache's two builds ([25](25-feature-caching.md)): moving the marker on reuses the slow features the edits didn't change.
+- **Not on opening.** A model's first build after opening runs everything: it starts before the marker and the setting arrive from the user's storage.
+
+### Typing pauses
+
+Typing `1.2` is three edits, `1`, `1.` and `1.2`. The engine builds the first at once, and the newest of the others waits for it, so a slow model builds twice, and the result of `1.2` comes a whole build later; the cache can't help when a slow feature depends on the number ([25](25-feature-caching.md#closures)). Waiting for a pause in typing avoids that build, at the price of the pause on every edit:
+
+- **Typists' intervals between keys** average 238.66 ms (SD 111.60) over 136 million keystrokes; "For fast typists, the average IKI is ∼120 ms", "while slow typists have an IKI of over 480 ms" ([Dhakal et al. 2018](https://userinterfaces.aalto.fi/136Mkeystrokes/resources/chi-18-analysis.pdf)).
+- **Editors wait about that long before work on the code:** IntelliJ reparses after `AUTOREPARSE_DELAY_DEFAULT = 300` ms ([DaemonCodeAnalyzerSettings.java](https://github.com/JetBrains/intellij-community/blob/master/platform/analysis-impl/src/com/intellij/codeInsight/daemon/DaemonCodeAnalyzerSettings.java)); CodeMirror's linter waits "after a change before running the linter. Defaults to 750ms" ([lint.ts](https://github.com/codemirror/lint/blob/main/src/lint.ts)). Compiler Explorer raised its delay before compiling from 750 to 1500 ms against server load, "as today every slight hesitation triggers re-compilation" ([#6669](https://github.com/compiler-explorer/compiler-explorer/pull/6669)).
+
+So a slow model, one whose last build or whose features as they last ran took at least 1 s, builds once there has been no edit for 300 ms, longer than a mean typist's interval; a fast model builds on every edit, which costs less than waiting. It applies to edits of the code, also through a dialog's field, which writes on every input, and to changes of a followed document, which a collaborator may be typing; showing another configuration, the second build of a held-back document and a change of the document that leaves its code as built, e.g. a comment on a face, build at once. The status bar says "Building…" during the pause, as during a build: the view isn't the code's result. The model decides, not the engine, which sees only sources, not why they changed ([`createModel.ts`](../src/cad/src/components/createModel.ts)).
+
+Typing `1.2` over a `9` in a model that builds in 1.0 s, Chromium, from the last key to the result, three times each (`cad-pause.spec.ts` with `CAD_MEASURE`):
+
+| interval between keys | without pause: builds, ms | with 300 ms: builds, ms |
+|---|---|---|
+| 120 ms | 2, 1,766–1,769 | 1, 1,320–1,323 |
+| 240 ms | 2, 1,533–1,534 | 1, 1,320–1,323 |
+| 480 ms | 2, 1,032–1,050 | 2, 1,348–1,364 |
+
+Typists faster than the pause get the result 0.2–0.45 s sooner and one build instead of two; slow typists get it 0.3 s later and still two builds, as each key is a pause.
 
 ## Suggested order
 
 1. The hook and the progress message, forwarded by the engine. This alone removes the 10 s limit on builds ([Reporting](#reporting)).
 2. The status bar: "Building…" at once; after a delay the running feature, elapsed time, Abort; the estimate from the previous build, stored per user.
 3. Build states in the timeline and the code pane, with statuses as features finish.
-4. The stale view and early sketch outlines.
-5. Aborting superseded builds; "Build again" after an abort.
-6. Settings to try with users: intermediate bodies within a budget, building up to the marker.
+4. The view: each returned body once it is final, the others see-through; changed sketches at once.
+5. Typing pauses for slow models; "Build again" after an abort.
+6. A setting to try with users: building up to the marker.
 
 ## Implementation
 
-Steps 1–3 of the [suggested order](#suggested-order):
+Steps 1–6 of the [suggested order](#suggested-order):
 
 - **Library:** `beginBuild({ lenient, onFeature })` ([`feature.ts`](../src/features/src/feature.ts)); `progress.test.ts` checks the calls, also of a feature that fails in a strict build.
 - **Kernel:** the worker's `featureStarted` and `featureDone` messages ([`protocol.ts`](../src/cad/src/kernel/protocol.ts)); the engine forwards them with a `build` and an `ended` event around each build, keeps the features that were done for a build it replaces, and has `abort()` ([`engine.ts`](../src/cad/src/kernel/engine.ts)). An aborted build fails as aborted with the features that were done: the shapes stay, the timeline greys out what didn't run, and nothing builds until the next edit, also not a newer source that waited.
 - **Progress:** the model turns the events into a progress state ten times a second, once a build has run for 0.5 s, and keeps it at least 0.5 s, full at the end ([`createModel.ts`](../src/cad/src/components/createModel.ts)); estimates, times and texts are in [`progress.ts`](../src/cad/src/components/progress.ts).
 - **Status bar:** "Building…" at once in place of the last build time; from 0.5 s the running feature, the ribbed bar, the elapsed time, from 10 s the remaining time, and Abort; after a slow build its slowest feature, e.g. "build 6.1 s, slowest a 2.0 s" ([`StatusBar.tsx`](../src/cad/src/components/StatusBar.tsx)). Without motion where the user asks for reduced motion.
 - **Timeline and code:** entries and lane nodes get `data-build` (done, running, waiting), statuses as features finish, and their last time in the tooltip ([`Timeline.tsx`](../src/cad/src/components/editor/Timeline.tsx)); the code pane ribs the running feature's line ([`CodeEditor.tsx`](../src/cad/src/components/CodeEditor.tsx)).
-- **Tests:** `cad-progress.spec.ts` builds three features of 2 s each under a 5 s watchdog in every browser, with the states of the status bar, the timeline and the code pane on the way and an estimate in the second build, and aborts a 60 s feature.
+- **View:** the worker's `outputsOf` (the returned variables of features, from `analyze`, `timeline` and `graph`), its `bodyDone` messages with `resultMesh`, and the meshes' `key` ([`worker.ts`](../src/cad/src/kernel/worker.ts)); the engine's `body` event; the model's `shown` and `stale` from `whileBuilding`; the viewer's `stale` shapes, which take the see-through material, and the outlines of changed sketches from `changedSketches` ([`Viewer.tsx`](../src/cad/src/components/Viewer.tsx), [`progress.ts`](../src/cad/src/components/progress.ts)), in the editor and the viewer.
+- **Typing pauses:** `edited` in [`createModel.ts`](../src/cad/src/components/createModel.ts), `PAUSE_MS` and `fullTime` in [`progress.ts`](../src/cad/src/components/progress.ts); `cad-pause.spec.ts` checks that two quick edits of a slow model build once, with "Building…" meanwhile, and that a fast model builds on each, in every browser.
+- **Building up to the marker:** `stopAt`, `BuildStopped` and `stoppedAt` in the library and `FeatureCache.stopped`; the build request's `stopAt` and the result's `stoppedAt` ([`protocol.ts`](../src/cad/src/kernel/protocol.ts)); the model's `stopAt` option, which the editor sets from the marker and `buildToMarker` in the UI state ([`uiState.ts`](../src/cad/src/components/uiState.ts)), and the toggle in [`Timeline.tsx`](../src/cad/src/components/editor/Timeline.tsx). `cache.test.ts` stops three builds before a slow feature and reuses it in the fourth; `cad-progress.spec.ts` edits a model with the marker before its slow step, moves the marker back, which builds nothing, and to the end, which runs the step.
+- **Trying it out:** the library's `delay(seconds)` waits as a slow feature would ([`features.ts`](../src/features/src/features.ts)). Like any feature it is reused while its seconds are the same ([25](25-feature-caching.md)), unlike a closure that reads the clock; `delay({ seconds, body })` also waits whenever its body changes and passes the body on, so that it sits in the chain like a slow fillet.
+- **Tests:** `cad-progress.spec.ts` builds three features of 2 s each under a 5 s watchdog in every browser, with the states of the status bar, the timeline and the code pane on the way and an estimate in the second build, aborts a 60 s feature, builds a model with two slow returned bodies in light and dark mode, where an edit of the second leaves the first final at once and the second see-through with its new sketch, and after a reload the first shows alone with the mesh the result has (screenshots with `CAD_SHOTS`), and checks that `delay()` waits again only when its arguments change; `progress.test.ts` checks `whileBuilding`, and the library's `progress.test.ts` the calls of `onFeature`.
 
 ## Open
 
-- Whether intermediate bodies or the stale last result communicate progress better; only users can tell.
+- Whether intermediate bodies would communicate progress better than the last result with its final bodies; only users can tell, and the first build of a model, where they would help most, is where they cost most.
 - Progress inside one OCCT operation, and stopping one, which need a `Message_ProgressIndicator` that JS can implement in a custom OCCT build.
-- A cooperative stop between features, which needs a cross-origin-isolated Patchwork; it matters once per-feature caching makes a restart costlier.
+- A cooperative stop between features, which needs a cross-origin-isolated Patchwork; it would keep the feature cache, which an abort loses ([25](25-feature-caching.md#aborting-and-restarts)).
+- Slow typists still build at every key of a slow model; a pause longer than 300 ms would cost every edit more.
 - Matching features of two builds by name fails for unnamed features after their line moved (`extrude@L12#3`, [07](07-poc-modelling-ui.md#open)); position and type can stand in.

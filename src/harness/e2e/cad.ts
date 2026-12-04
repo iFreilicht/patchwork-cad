@@ -78,7 +78,11 @@ export async function openCode(page: Page): Promise<void> {
 export async function hideSidebars(page: Page): Promise<void> {
   for (const name of ["Hide sidebar", "Hide context sidebar"]) {
     const button = page.getByRole("button", { name, exact: true });
-    if (await button.isVisible()) await button.click();
+    if (!(await button.isVisible())) continue;
+    // Patchwork may close a sidebar itself while it boots, between the check and the click: then it is hidden already.
+    await button.click({ timeout: 3_000 }).catch(async (error: unknown) => {
+      if (await button.isVisible()) throw error;
+    });
   }
 }
 
@@ -191,7 +195,60 @@ export async function chooseField(page: Page, label: string, value: string): Pro
   await dialog(page).getByLabel(label, { exact: true }).selectOption(value);
 }
 
-export const toolbarButton = (page: Page, label: string) => page.locator(".cad-editor__toolbar").getByRole("button", { name: label, exact: true });
+/** The toolbar's group of each feature it adds. */
+const TOOL_GROUPS: Record<string, string> = {
+  Sketch: "Create",
+  Extrude: "Create",
+  Revolve: "Create",
+  Sweep: "Create",
+  Loft: "Create",
+  Hole: "Create",
+  Thread: "Create",
+  Rib: "Create",
+  Emboss: "Create",
+  Box: "Create",
+  Cylinder: "Create",
+  Sphere: "Create",
+  Torus: "Create",
+  "Offset face": "Modify",
+  Mirror: "Create",
+  "Linear pattern": "Create",
+  "Circular pattern": "Create",
+  "Instance pattern": "Create",
+  Fillet: "Modify",
+  Chamfer: "Modify",
+  Shell: "Modify",
+  Draft: "Modify",
+  Split: "Modify",
+  Combine: "Modify",
+  Move: "Modify",
+  Rotate: "Modify",
+  Scale: "Modify",
+  Copy: "Modify",
+  "Offset plane": "Construct",
+  "Plane at angle": "Construct",
+  "Plane through points": "Construct",
+  "Axis through points": "Construct",
+  "Axis of two planes": "Construct",
+  Rigid: "Assemble",
+  Revolute: "Assemble",
+  Slider: "Assemble",
+  Cylindrical: "Assemble",
+  "Pin-slot": "Assemble",
+  Planar: "Assemble",
+  Ball: "Assemble",
+};
+
+/** A feature the toolbar adds, whose click opens its group's menu and clicks its item there; or another of its buttons, e.g. Code. */
+export const toolbarButton = (page: Page, label: string) => ({
+  async click(): Promise<void> {
+    const group = TOOL_GROUPS[label];
+    const toolbar = page.locator(".cad-editor__toolbar");
+    if (!group) return toolbar.getByRole("button", { name: label, exact: true }).click();
+    await toolbar.getByRole("button", { name: group, exact: true }).click();
+    await toolbar.getByRole("menu", { name: group }).getByRole("menuitem", { name: label, exact: true }).click();
+  },
+});
 
 /** An example model of the feature library (src/features/examples), with `replace` applied to it. */
 export function exampleSource(name: "m1" | "m3" | "m4", replace: [string, string][] = []): string {

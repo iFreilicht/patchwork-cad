@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./motion": "./src/motion.ts",
     "./names": "./src/names.ts",
     "./params": "./src/params.ts",
     "./runtime": "./src/runtime.ts",

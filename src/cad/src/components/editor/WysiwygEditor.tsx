@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch, untrack, type Component } from "solid-js";
+import { makesDatum, sweepsProfile } from "@patchwork-cad/features/schema";
 import type { DocHandle } from "@automerge/automerge-repo";
 import { bindUndo } from "@patchwork-cad/undo";
 import type { MeshedShape, ShownSketch } from "../../kernel/protocol.ts";
@@ -10,7 +11,8 @@ import { createModel, faceRefs, modelAttributes } from "../createModel.ts";
 import { StatusBar } from "../StatusBar.tsx";
 import { Viewer, type Entity, type Highlight, type ShownCanvas, type ViewerApi, type ViewerProps } from "../Viewer.tsx";
 import { createEntityName } from "../entityName.ts";
-import { CodeDialog, FeatureDialog } from "./FeatureDialog.tsx";
+import { CodeDialog, FeatureDialog, type ModelParam } from "./FeatureDialog.tsx";
+import { paramsOfModel } from "../../model/params.ts";
 import { createEditor, type Selectable } from "./state.ts";
 import { Timeline } from "./Timeline.tsx";
 import { Toolbar } from "./Toolbar.tsx";
@@ -27,6 +29,7 @@ import { createBodies } from "./bodies.ts";
 import { Browser, ResultDialog, ViewDialog, viewItems, type BrowserPeer, type ViewsSection } from "./Browser.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
 import { createConfigurations } from "../configurations.ts";
+import { createJointDrag } from "./jointDrag.ts";
 import { createParams } from "./parameters.ts";
 import { ParamsDialog } from "./ParamsDialog.tsx";
 import { createDocumentInfo } from "../documentInfo.ts";
@@ -34,6 +37,7 @@ import { annotationRowId, canvasRowId, createDocuments, type DocumentRow } from 
 import { ANCHOR_PICK, DocumentDialog, InsertDialog } from "./DocumentDialog.tsx";
 import { createInserts, type PendingInsert } from "./inserts.ts";
 import { UNDO_IGNORE } from "../../model/locks.ts";
+import { migratePieces } from "./migration.ts";
 import { getRegistry, type ToolDescription } from "@inkandswitch/patchwork-plugins";
 import { createAnnotationStore, placeAnnotations } from "../annotations.tsx";
 import { HOME } from "../../model/views.ts";
@@ -45,6 +49,7 @@ import { onPlane } from "../../model/canvases.ts";
 import type { DocumentCamera, StoredCanvas } from "../../types.ts";
 import { CANVAS_PICK, createCalibration } from "./CanvasFields.tsx";
 import { chosenRegions, sketchVariable, toggleRegion } from "./regions.ts";
+import { changedSketches } from "../progress.ts";
 
 const EDITOR_TOOL_ID = "cad-model";
 /** Experiment: a view of tldraw documents without UI or background, for canvases (research/22-document-canvases/tldraw-view). */
@@ -88,8 +93,15 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
   onCleanup(() => props.handle.off("change", onCode));
   const params = createParams(props.handle, code, createConfigurations(props.handle), ui);
   // The editor alone writes locks of the documents the model follows (research/21, "Following and pinning").
-  const model = createModel(props.handle, params.shown, { writeLocks: true });
+  // Building up to the marker (research/23): the line of the first timeline entry past it.
+  const [stopAt, setStopAt] = createSignal<number>();
+  const model = createModel(props.handle, params.shown, { writeLocks: true, writePoints: true, stopAt });
   const editor = createEditor(props.handle, model, ui);
+  const joints = createJointDrag(editor, params, model);
+  createEffect(() => {
+    const entry = ui.buildToMarker() ? editor.timeline().entries[editor.marker()] : undefined;
+    setStopAt(entry ? editor.source().slice(0, entry.span.start).split("\n").length : undefined);
+  });
   const documentInfo = createDocumentInfo();
   // Documents shown at places on the model (research/21, "Annotation"); where they show is placed with the view, below.
   const annotationStore = createAnnotationStore(props.handle);
@@ -129,6 +141,7 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
   const bodies = createBodies(editor, ui);
   const resultHovered = editor.resultHovered;
   const presence = joinPresence(props.element, props.handle, "editor");
+  migratePieces(props.handle, model, presence.alone);
   const comments = createComments(props.element, props.handle);
   // Comments, Patchwork's metadata (`@…`) and the locks aren't undone (research/16-undo-redo.md).
   // A host with its own view keeps the undo too: its writes reach the host through the handle it gives (EditorControls).
@@ -217,12 +230,29 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
     const row = documents.rows().find((r) => r.id === id);
     return row ? [{ id, title: documents.title(row) }] : [];
   });
+  // Picking a document for a field happens in the browser's documents, which open for it.
+  createEffect(() => {
+    if (editor.pickTarget()?.kind === "document" && !untrack(ui.browserOpen)) ui.setBrowserOpen(true);
+  });
+  const documentPickStatus = () => (editor.pickTarget()?.kind === "document" ? "Select a model in Models & Code, or drop one on Model" : undefined);
+  /** The parameters of the model the code imports as `local`, from its code, for model()'s dialog (research/27, "Other models as parts"). */
+  const modelParams = (local: string): ModelParam[] | undefined => {
+    const module = documents.rows().find((r) => r.statements.some((s) => s.name === local))?.module;
+    return module?.kind === "js" ? paramsOfModel(module.code) : undefined;
+  };
   /** Which table of the Parameters dialog was used last: the code pane scrolls to its code. */
   const [paramsSection, setParamsSection] = createSignal<"params" | "derived">("params");
   const [codeFocus, setCodeFocus] = createSignal<Span>();
   const [pickError, setPickError] = createSignal<string>();
   const pick = (entity: Parameters<typeof editor.pick>[0]) => {
     setPickError(undefined);
+    // While features are picked, a face picks the feature that made it (research/26, "Patterns of features").
+    if (editor.pickingFeature()) {
+      const name = entity.kind === "face" ? creatorOf(entity) : undefined;
+      if (name) editor.setNotice(editor.pickVersion(name));
+      else setPickError("no feature before this one made that face");
+      return;
+    }
     // A face picked for a canvas puts it on the face, centred on it (research/21, "Canvas").
     const canvas = selectedDocument()?.canvas;
     if (editor.pickTarget()?.param === CANVAS_PICK && canvas) {
@@ -303,7 +333,7 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
    */
   const built = () => {
     const shapes = rolledBack();
-    if (!shapes) return model.shapes() ?? [];
+    if (!shapes) return model.shown() ?? [];
     const consumed = consumedHere().flatMap((name) => meshes().get(name) ?? []);
     return consumed.length ? [...shapes, ...consumed] : shapes;
   };
@@ -345,7 +375,17 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
   const shown = createMemo(() => built().filter((s) => !s.body || bodies.shows(s.body)), [], { equals: sameShapes });
   /** Bodies the view would show but this user hid: collaborators' highlights on them show as ghosts. */
   const hidden = createMemo(() => built().filter((s) => s.body && !bodies.shows(s.body)), [], { equals: sameShapes });
-  const shownSketches = () => (rolledBackTo()?.sketches ?? model.sketches()).filter((s) => bodies.shows(s.name));
+  /**
+   * While a slow build's progress shows, the shown shapes that may still change (research/23, "The
+   * view"); rolled back, all of them, as the build tells only when what main returns is final.
+   */
+  const stale = createMemo(() => (!model.buildStates() ? undefined : rolledBack() ? new Set(shown()) : model.stale()));
+  /** While a slow build runs, the outlines of the sketches it changed, shown before the features that use them have run (research/23). */
+  const builtSketches = createMemo(() => {
+    const states = model.buildStates();
+    return states ? changedSketches(states.done, model.trace()) : [];
+  });
+  const shownSketches = () => [...(rolledBackTo()?.sketches ?? model.sketches()).filter((s) => bodies.shows(s.name)), ...builtSketches()];
   /** All faces of a shown body, or of a mesh of it as a ghost. */
   const wholeBody = (name: string, style: Highlight["style"]): Highlight[] => {
     const visible = shown().find((s) => s.body === name);
@@ -386,7 +426,10 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
 
   /** What the features hovered in the timeline or code made, by their schema's `hover`. */
   const featureHighlights = createFeatureHighlights(model, shown);
-  const featureHighlight = (): Highlight[] => featureHighlights(editor.hoveredFeatures(), "hover");
+  const featureHighlight = (): Highlight[] => {
+    const under = featureUnderPointer();
+    return featureHighlights(under && !editor.hoveredFeatures().includes(under) ? [...editor.hoveredFeatures(), under] : editor.hoveredFeatures(), "hover");
+  };
 
   // Hovering a face or edge marks the features that made it in the timeline and code; the status bar names it, or the selected one.
   const hoverName = createEntityName(model, 100);
@@ -397,14 +440,24 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
     selectedName.set(entity);
   };
   const [viewFeatures, setViewFeatures] = createSignal<string[]>([]);
+  /** The feature that made a face, of those a pick of features may take: the latest, e.g. a pattern rather than what it repeats. */
+  const creatorOf = (entity: Entity): string | undefined => {
+    const shape = shown().find((s) => s.body === entity.body);
+    return [...(shape?.creators?.[entity.index] ?? [])].reverse().find((name) => editor.pickable(name));
+  };
+  /** While features are picked, the one a click on the face under the pointer picks, whose faces show as a hover does. */
+  const [featureUnderPointer, setFeatureUnderPointer] = createSignal<string>();
   /** While a body is picked, the body under the pointer, which a click picks as a whole. */
   const [bodyUnderPointer, setBodyUnderPointer] = createSignal<string>();
   const onHover = (entity: Entity | undefined) => {
     hoverName.set(entity);
     setBodyUnderPointer(editor.pickingVersion() ? entity?.body : undefined);
+    const creator = editor.pickingFeature() && entity?.kind === "face" ? creatorOf(entity) : undefined;
+    setFeatureUnderPointer(creator);
     const shape = entity && shown().find((s) => s.body === entity.body);
     const names = Object.entries(shape?.features ?? {}).flatMap(([name, owned]) => ((entity!.kind === "face" ? owned.faces : owned.edges).includes(entity!.index) ? [name] : []));
-    setViewFeatures(names);
+    // While features are picked, only the one a click would pick, in the timeline and the code too.
+    setViewFeatures(editor.pickingFeature() ? (creator ? [creator] : []) : names);
   };
   /** The code of the features hovered in the 3D view: their statements, or in a Custom Script the lines that ran them. */
   const viewHoveredCode = (): Span[] => {
@@ -453,7 +506,7 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
    */
   const pickedRegions = createMemo(() => {
     const entry = editor.open();
-    if (editor.pickTarget()?.kind !== "region" || entry?.type !== "extrude") return undefined;
+    if (editor.pickTarget()?.kind !== "region" || !entry || !sweepsProfile(entry.type)) return undefined;
     const sketch = sketchVariable(entry.call);
     const regions = model.trace().find((t) => t.name === sketch)?.regions;
     if (!regions) return undefined;
@@ -475,11 +528,12 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
     return region && `${picked!.shown[Number(key)]!.chosen ? "Remove" : "Add"} ${region.code}`;
   };
 
-  /** The open sketch's profile, or the sketch of the open extrude, and the profiles of hovered sketches. */
+  /** The open sketch's profile, or the sketch of the open extrude, the open construction plane or axis, and the profiles of hovered sketches and construction geometry. */
   const overlays = () => {
     const entry = editor.open();
     // While its profiles are picked, an extrusion's sketch is drawn as thin as a shown one, so that its regions' states stand out.
-    const sketchName = entry?.type === "sketch" ? entry.name : entry?.type === "extrude" && !pickedRegions() ? editor.source().slice(...spanOf(entry, "sketch")) : undefined;
+    // A construction plane or axis shows as its outline, as a sketch does.
+    const sketchName = entry?.type === "sketch" || (entry && makesDatum(entry.type)) ? entry.name : entry && sweepsProfile(entry.type) && !pickedRegions() ? editor.source().slice(...spanOf(entry, "sketch")) : undefined;
     const names = new Set([...(sketchName ? [sketchName] : []), ...editor.hoveredFeatures()]);
     const sketch = hoveredSketch();
     // While the return entry is hovered, the sketches main returns, as its bodies are highlighted.
@@ -848,8 +902,8 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
 
   const View = props.viewer ?? Viewer;
   return (
-    <div class="cad-model cad-model--editor" classList={{ "cad-model--with-code": codeOpen(), "cad-model--with-browser": ui.browserOpen(), "cad-model--over-host": !!props.viewer }} {...modelAttributes(model)} data-open={editor.open()?.name ?? ""} data-selection={selectionKey()} data-rolled-back={rolledBack() ? "true" : "false"} data-marker={editor.marker()}>
-      <Toolbar editor={editor} codeOpen={codeOpen()} onToggleCode={() => setCodeOpen(!codeOpen())} browserOpen={ui.browserOpen()} onToggleBrowser={() => ui.setBrowserOpen(!ui.browserOpen())} onInsert={() => inserts.begin(undefined, undefined, "toolbar")} />
+    <div class="cad-model cad-model--editor" classList={{ "cad-model--with-code": codeOpen(), "cad-model--with-browser": ui.browserOpen(), "cad-model--hide-names": !ui.featureNames(), "cad-model--over-host": !!props.viewer }} {...modelAttributes(model)} data-open={editor.open()?.name ?? ""} data-selection={selectionKey()} data-rolled-back={rolledBack() ? "true" : "false"} data-marker={editor.marker()}>
+      <Toolbar editor={editor} codeOpen={codeOpen()} onToggleCode={() => setCodeOpen(!codeOpen())} browserOpen={ui.browserOpen()} onToggleBrowser={() => ui.setBrowserOpen(!ui.browserOpen())} featureNames={ui.featureNames()} onToggleFeatureNames={() => ui.setFeatureNames(!ui.featureNames())} onInsert={(role) => (role ? inserts.beginAs(role) : inserts.begin(undefined, undefined, "toolbar"))} />
       <Show when={ui.browserOpen()}>
         <Browser
           editor={editor}
@@ -862,14 +916,21 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
           embedConfiguration={(configuration) => createEmbed(props.handle, { configuration })}
           dragging={inserts.dragging()}
           canvases={{ placed: placedCanvases, visible: canvasVisible, setVisible: setCanvasVisible }}
+          onPickDocument={(row) => {
+            editor.setPickTarget(undefined);
+            void inserts.useAsModel(row.specifier, documents.title(row));
+          }}
         />
       </Show>
       <div class="cad-editor__stage" ref={stage} tabindex="-1" data-drop="insert">
         <View
-          shapes={rolledBack() || model.shapes() ? shown() : undefined}
-          pick={editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" ? undefined : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
+          shapes={rolledBack() || model.shown() ? shown() : undefined}
+          stale={stale()}
+          pick={editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" || editor.pickTarget()?.kind === "feature" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" || editor.pickTarget()?.kind === "document" ? undefined : editor.pickTarget()?.kind === "connector" ? "any" : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
+          drag={rolledBack() ? undefined : joints.drag}
+          pose={joints.pose()}
           onPick={pick}
-          hoverHighlight={!editor.pickingVersion()}
+          hoverHighlight={!editor.pickingVersion() && !editor.pickingFeature()}
           pickable={editor.boundBody() === undefined ? undefined : (body) => body === editor.boundBody()}
           onHover={onHover}
           onSelect={onSelect}
@@ -905,7 +966,7 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
         {/* The selected item's dialog (research/19-selection.md): every selected item has one. */}
         <Switch>
           <Match when={editor.open()}>
-            <FeatureDialog editor={editor} entry={dialogEntry()!} onEditCode={editCode} promote={params.promote} documents={documentsOf(editor.timeline().entries.indexOf(dialogEntry()!))} />
+            <FeatureDialog editor={editor} entry={dialogEntry()!} onEditCode={editCode} promote={params.promote} modelParams={modelParams} documents={documentsOf(editor.timeline().entries.indexOf(dialogEntry()!))} />
           </Match>
           <Match when={codeEntry()}>
             <CodeDialog editor={editor} entry={dialogCode()!.entry} index={dialogCode()!.index} onEditCode={() => openCode(dialogCode()!.entry.span)} documents={documentsOf(dialogCode()!.index)} />
@@ -982,6 +1043,13 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
       <Timeline
         editor={editor}
         onOpenCode={openCode}
+        featureNames={ui.featureNames()}
+        buildToMarker={{
+          get on() {
+            return ui.buildToMarker();
+          },
+          set: (on) => ui.setBuildToMarker(on),
+        }}
         peers={timelinePeers()}
         documentsOf={documentsOf}
         comments={comments}
@@ -1013,7 +1081,7 @@ export function WysiwygEditor(props: WysiwygEditorProps) {
           onOpen: () => toggle({ kind: "params" }),
         }}
       />
-      <StatusBar model={model} notice={editor.notice()} action={inserts.status() ?? calibration.status() ?? regionStatus()} problems={[...undialogued(), ...heldBack(), ...params.problems()]} context={shownWith()} reference={selectedName.name() ? { code: selectedName.name()!, selected: true } : hoverName.name() ? { code: hoverName.name()!, selected: false } : undefined} />
+      <StatusBar model={model} notice={editor.notice()} action={inserts.status() ?? calibration.status() ?? regionStatus() ?? documentPickStatus() ?? joints.status()} problems={[...undialogued(), ...heldBack(), ...params.problems()]} context={shownWith()} reference={selectedName.name() ? { code: selectedName.name()!, selected: true } : hoverName.name() ? { code: hoverName.name()!, selected: false } : undefined} />
     </div>
   );
 }
