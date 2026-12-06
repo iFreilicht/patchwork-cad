@@ -32,7 +32,8 @@ type Stage = {
   project(point: number[]): { x: number; y: number; visible: boolean } | null;
   camera: HostCamera;
   invalidate(): void;
-  frame(fn: () => void): () => void;
+  /** Calls `fn(dt, now)` every frame the scene draws (the scene's one time); → cancel. */
+  loop(fn: () => void): () => void;
 };
 type SceneViewTHREE = typeof import("three");
 /** The scene's undo for a package's own writes (scene EDITOR.md, "Undo"). */
@@ -44,6 +45,10 @@ type ViewApi = {
   hand(spec: { kind: string; name: string; input: object; pointer?: boolean; escape?: () => boolean; put?: () => void }): () => void;
   /** Calls `fn` after every frame the scene draws; → off. */
   afterRender(fn: () => void): () => void;
+  /** The canvas's element. */
+  port: HTMLElement;
+  /** A listener that goes with this plugin; → off. */
+  listen(target: EventTarget, type: string, fn: (e: Event) => void, o?: AddEventListenerOptions): () => void;
 };
 
 /**
@@ -116,7 +121,18 @@ export function create(api: ViewApi) {
         return { x: r.left + p.x, y: r.top + p.y, visible: p.visible };
       },
       invalidate: () => stage.invalidate(),
-      nextFrame: (fn) => void stage.frame(fn),
+      // the scene has no one-shot frame callback: a loop that cancels itself the first time it runs
+      nextFrame(fn) {
+        let cancel = () => {};
+        let fired = false;
+        cancel = stage.loop(() => {
+          if (fired) return;
+          fired = true;
+          cancel();
+          fn();
+        });
+        if (fired) cancel();
+      },
     });
     const element = document.createElement("div");
     element.className = "cad-scene-editor";
@@ -129,11 +145,16 @@ export function create(api: ViewApi) {
     // What lies over the scene's view (the ViewCube, pins, collaborators' names) follows its camera in
     // every frame drawn: an orbit changes nothing that update() is told of (scene STAGE.md, "`instance`").
     const offRender = api.afterRender(() => view.update());
+    // The scene tells a hand of moves only: the pointer leaving the canvas clears the hover and the pointer marker (a finger leaves as it lifts, and keeps them).
+    const offLeave = api.listen(api.port, "pointerleave", (e) => {
+      if ((e as PointerEvent).pointerType !== "touch") view.input.leave();
+    });
     const stop = () => {
       if (stopped) return;
       stopped = true;
       if (session?.id === id) session = undefined;
       offRender();
+      offLeave();
       putDown();
       unmount();
       element.remove();

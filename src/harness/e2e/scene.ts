@@ -53,7 +53,7 @@ export async function built(page: Page, scene: string): Promise<boolean> {
   return page.evaluate(async (url) => {
     const repo = (window as unknown as { repo: { find(u: string): Promise<{ doc(): Record<string, unknown> }> } }).repo;
     const objects = Object.values(((await repo.find(url)).doc()["objects"] ?? {}) as Record<string, SceneObject>);
-    const renders = await Promise.all(objects.map(async (o) => (o.renderUrl ? (await repo.find(o.renderUrl)).doc()["glbUrl"] : undefined)));
+    const renders = await Promise.all(objects.map(async (o) => (o.renderUrl ? ((await repo.find(o.renderUrl)).doc()["result"] as { glbUrl?: string } | null)?.glbUrl : undefined)));
     return renders.length > 0 && renders.every(Boolean);
   }, scene);
 }
@@ -110,7 +110,8 @@ export async function builtBounds(page: Page, scene: string): Promise<{ min: num
     const repo = (window as unknown as { repo: { find(u: string): Promise<{ doc(): Record<string, unknown> }> } }).repo;
     const o = Object.values(((await repo.find(url)).doc()["objects"] ?? {}) as Record<string, { renderUrl?: string }>)[0];
     const render = o?.renderUrl ? (await repo.find(o.renderUrl)).doc() : undefined;
-    return render?.["bounds"] ? JSON.parse(JSON.stringify(render["bounds"])) : undefined;
+    const bounds = (render?.["result"] as { bounds?: unknown } | null)?.bounds;
+    return bounds ? JSON.parse(JSON.stringify(bounds)) : undefined;
   }, scene);
 }
 
@@ -120,7 +121,7 @@ export async function builtGlb(page: Page, scene: string): Promise<{ layers: { i
     const repo = (window as unknown as { repo: { find(u: string): Promise<{ doc(): Record<string, unknown> }> } }).repo;
     const o = Object.values(((await repo.find(url)).doc()["objects"] ?? {}) as Record<string, { renderUrl?: string }>)[0];
     const render = o?.renderUrl ? (await repo.find(o.renderUrl)).doc() : undefined;
-    const glbUrl = render?.["glbUrl"] as string | undefined;
+    const glbUrl = (render?.["result"] as { glbUrl?: string } | null)?.glbUrl;
     if (!glbUrl) return undefined;
     const bytes = (await repo.find(glbUrl)).doc()["content"] as Uint8Array;
     // GLB: a 12-byte header, then the JSON chunk's length, its type, and the JSON.
