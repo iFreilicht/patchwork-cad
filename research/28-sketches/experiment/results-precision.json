@@ -1,0 +1,32 @@
+[
+  {
+    "threshold": 1e-10,
+    "status": "ok",
+    "error": 0.000025,
+    "ms": 7.36
+  },
+  {
+    "threshold": 1e-14,
+    "status": "ok",
+    "error": 0.000025,
+    "ms": 0.69
+  },
+  {
+    "threshold": 1e-18,
+    "status": "ok",
+    "error": 0.000025,
+    "ms": 0.58
+  },
+  {
+    "threshold": 1e-22,
+    "status": "ok",
+    "error": 0.000025,
+    "ms": 0.63
+  },
+  {
+    "threshold": 1e-26,
+    "status": "ok",
+    "error": 0.000028,
+    "ms": 0.96
+  }
+]

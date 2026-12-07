@@ -2,6 +2,7 @@ import type { Owned, PieceRewrite, RefDiagnostic } from "@patchwork-cad/features
 import type { ReplicadMeshedEdges, ReplicadMeshedFaces } from "replicad-threejs-helper";
 import type { Imports } from "./imports.ts";
 import type { JointKind } from "@patchwork-cad/features/motion";
+import type { Drawing, Solution } from "@patchwork-cad/features/drawing";
 
 /** Milliseconds per phase, measured inside the worker with performance.now(). */
 export interface InitTimings {
@@ -101,6 +102,20 @@ export interface SketchRegion {
   triangles: number[];
 }
 
+/**
+ * A sketch's drawing (research/28): its points, curves and constraints as its code evaluated, how
+ * they solved, the points and curves not yet fully constrained, and its plane.
+ */
+export interface ShownDrawing {
+  frame: { origin: [number, number, number]; normal: [number, number, number]; xDir: [number, number, number] };
+  drawing: Drawing;
+  /** Undefined if it isn't a drawing the solver takes, e.g. a curve on a point that isn't there: `failed` says. */
+  solution: Solution | undefined;
+  free: { points: string[]; curves: string[] };
+  /** Why the sketch failed, e.g. its conflicting constraints. */
+  failed: string | undefined;
+}
+
 /** One executed feature call, from the feature library's trace. */
 export interface FeatureTrace {
   name: string;
@@ -133,6 +148,8 @@ export interface FeatureTrace {
   paths?: string[] | undefined;
   /** The ids of a sketch's points (`points()`), which an instance pattern places its instances at. */
   pointIds?: string[] | undefined;
+  /** A sketch's drawing, if its profile is one, for the sketch mode. */
+  drawing?: ShownDrawing | undefined;
   /** The feature's body or sketch is used by no later feature and not returned by main, so it doesn't show. */
   unused: boolean;
   /** Milliseconds the feature took, and the part spent naming faces and edges. */

@@ -5,7 +5,9 @@ import type { RefDiagnostic } from "@patchwork-cad/features/runtime";
 import { propertyKey, type Analysis, type FeatureCall } from "../../model/analyze.ts";
 import { paramRole } from "../../model/deps.ts";
 import { at, calleeName, keys, span, stringValue, type Step } from "../../model/nodes.ts";
-import { addToReturn, elements, ensureImports, removeElement, removeProp, removeProps, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions, type Edit } from "../../model/splice.ts";
+import { sampleDrawing } from "../../model/drawing.ts";
+import { DrawingFields } from "./DrawingFields.tsx";
+import { addToReturn, elements, ensureImports, indentOf, removeElement, removeProp, removeProps, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions, type Edit } from "../../model/splice.ts";
 import { sketchVariable } from "./regions.ts";
 import { operationEdits } from "./operation.ts";
 import type { FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
@@ -868,6 +870,8 @@ const PROFILES: Record<string, string> = {
   polygon: "polygon({ a: [0, 0], b: [20, 0], c: [0, 10] })",
   text: 'text("Text", { size: 10 })',
   points: "points({ o: [0, 0], a: [20, 0] })",
+  // Written on lines of its own (`sampleDrawing`).
+  drawing: "drawing()",
 };
 
 /** The sketch's profile: rectangle, circle or polygon, each value an expression. */
@@ -881,7 +885,11 @@ function ProfileField(props: FieldProps) {
       <ExpressionInput label={label} value={value(path)} disabled={props.disabled} onCommit={(t) => editAt(props.editor, props.name, path, t)} />
     </label>
   );
-  const replaceProfile = (code: string) => props.editor.editOpen((call, analysis) => [...setProp(call, props.name, code), ...ensureImports(analysis, usedFunctions(code))]);
+  const replaceProfile = (code: string) =>
+    props.editor.editOpen((call, analysis, source) => {
+      const text = code === PROFILES["drawing"] ? sampleDrawing(indentOf(source, call.span.start)) : code;
+      return [...setProp(call, props.name, text), ...ensureImports(analysis, usedFunctions(text))];
+    });
   const segments = () => keys(node());
   return (
     <div class="cad-editor__profile">
@@ -917,6 +925,9 @@ function ProfileField(props: FieldProps) {
           {textOf(props.source, (node() as { arguments?: Expression[] } | undefined)?.arguments?.[0])}
         </code>
         <SvgFields {...props} size={props.entry.trace?.size} />
+      </Show>
+      <Show when={kind() === "drawing"}>
+        <DrawingFields editor={props.editor} entry={props.entry} disabled={props.disabled} />
       </Show>
       <Show when={kind() === "polygon" || kind() === "points"}>
         <div class="cad-editor__grid cad-editor__grid--segments">

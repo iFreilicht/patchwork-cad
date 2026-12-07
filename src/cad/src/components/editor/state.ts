@@ -130,6 +130,12 @@ export interface Editor {
    * after which the code wouldn't parse, e.g. a field's `01`, isn't made: whether it was is returned.
    */
   editOpen(edit: (call: FeatureCall, analysis: Analysis, source: string) => Edit[]): boolean;
+  /** Edits feature `name`'s call, by its variable, as `editOpen` edits the open one, in one change; says whether it did. */
+  editFeature(name: string, edit: (call: FeatureCall, analysis: Analysis, source: string) => Edit[]): boolean;
+  /** The sketch edited in the sketch mode (research/28, "The sketch mode"), by its variable. */
+  sketching: Accessor<string | undefined>;
+  /** Enters the sketch mode on sketch `name`, which it selects, or leaves it. */
+  setSketching(name: string | undefined): void;
   /** Adds a feature with default parameters and opens it. */
   insert(type: InsertableType): void;
   /**
@@ -523,6 +529,33 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     apply(handle, edits);
     return true;
   };
+
+  const editFeature = (name: string, edit: (call: FeatureCall, analysis: Analysis, source: string) => Edit[]) => {
+    const text = doc().content;
+    const { analysis: a } = tryAnalyze(text);
+    if (!a) return false;
+    const entry = timeline(text, a, []).entries.find((e) => e.kind === "feature" && e.name === name);
+    if (entry?.kind !== "feature") return false;
+    const edits = edit(entry.call, a, text);
+    if (!edits.length || tryAnalyze(applyToText(text, edits)).error !== undefined) return false;
+    apply(handle, edits);
+    return true;
+  };
+
+  const [sketching, setSketchingName] = createSignal<string>();
+  const setSketching = (name: string | undefined) => {
+    if (name !== undefined) {
+      const index = tl().entries.findIndex((e) => e.kind === "feature" && e.name === name);
+      if (index < 0) return;
+      if (!isSelected({ kind: "entry", index })) select({ kind: "entry", index }, "view");
+    }
+    setSketchingName(name);
+  };
+  // The sketch mode ends with its sketch, or when another item is selected.
+  createEffect(() => {
+    const name = sketching();
+    if (name !== undefined && open()?.name !== name) setSketchingName(undefined);
+  });
 
   const insert = (type: InsertableType, custom?: Parameters<Editor["insertCall"]>[1]) => {
     const text = doc().content;
@@ -1098,6 +1131,9 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     pickTarget,
     setPickTarget,
     editOpen,
+    editFeature,
+    sketching,
+    setSketching,
     insert: (type: InsertableType) => insert(type),
     insertCall: insert,
     setArguments,

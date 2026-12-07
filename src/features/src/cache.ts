@@ -222,4 +222,15 @@ export function argsKey(value: unknown, uses: Set<Body | Sketch>): string | unde
 }
 
 /** A sketch's value, for comparing two sketches; undefined if it can't be written. */
-const sketchKey = (s: Sketch): string | undefined => argsKey([s.name, s.frame, s.profile, s.broken], new Set());
+/**
+ * What of a sketch its users depend on: for a drawing that solved, not its guesses, which its solution
+ * replaces, nor its labels' places, which an editor reads from the code; other guesses and a moved
+ * label make the same sketch (research/28, "Solving in the library").
+ */
+function keyProfile(p: Sketch["profile"]): unknown {
+  if (p.kind !== "drawing" || !p.solution || p.solution.failed) return p;
+  const { points, curves, constraints, solution } = p;
+  return { kind: p.kind, points: Object.keys(points), curves: Object.fromEntries(Object.entries(curves).map(([id, c]) => [id, c.kind === "circle" ? { ...c, radius: 0 } : c])), constraints: constraints.map(({ at: _, ...c }) => c), solution };
+}
+
+const sketchKey = (s: Sketch): string | undefined => argsKey([s.name, s.frame, keyProfile(s.profile), s.broken], new Set());

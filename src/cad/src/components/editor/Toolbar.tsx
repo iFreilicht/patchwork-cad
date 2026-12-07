@@ -60,7 +60,7 @@ const GROUPS: readonly Group[] = ["Create", "Modify", "Construct", "Insert", "As
  * or for a role, which a document is then used as (research/21, "Dropping, pasting, inserting"):
  * decals, STEP bodies and parts are a document's roles.
  */
-export function Toolbar(props: { editor: Editor; codeOpen: boolean; onToggleCode: () => void; browserOpen: boolean; onToggleBrowser: () => void; featureNames: boolean; onToggleFeatureNames: () => void; onInsert: (role: Role["id"] | undefined) => void }) {
+export function Toolbar(props: { editor: Editor; sketching: string | undefined; onFinishSketch: () => void; codeOpen: boolean; onToggleCode: () => void; browserOpen: boolean; onToggleBrowser: () => void; featureNames: boolean; onToggleFeatureNames: () => void; onInsert: (role: Role["id"] | undefined) => void }) {
   let bar!: HTMLDivElement;
   const [open, setOpen] = createSignal<{ group: Group; at: { x: number; y: number }; button: HTMLButtonElement }>();
   const items = (group: Group): MenuItem[] =>
@@ -76,8 +76,15 @@ export function Toolbar(props: { editor: Editor; codeOpen: boolean; onToggleCode
     setOpen({ group, at: { x: box.left, y: box.bottom + 2 }, button });
   };
   return (
-    <div class="cad-editor__toolbar" role="toolbar" ref={bar}>
-      <For each={GROUPS}>
+    <div class="cad-editor__toolbar" role="toolbar" ref={bar} data-tab={props.sketching !== undefined ? "sketch" : "solid"}>
+      {/* The sketch mode's tab (research/28, "The sketch mode"): its tools come with drawing and constraining; Finish Sketch leaves it. */}
+      <Show when={props.sketching !== undefined}>
+        <span class="cad-editor__tab">{props.sketching}</span>
+        <button class="cad-editor__button cad-editor__button--primary" onClick={() => props.onFinishSketch()}>
+          Finish Sketch
+        </button>
+      </Show>
+      <For each={props.sketching !== undefined ? [] : GROUPS}>
         {(group) => (
           <button
             class="cad-editor__button"

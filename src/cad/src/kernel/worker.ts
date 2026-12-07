@@ -6,6 +6,9 @@ import { createBuilder } from "replicad-evaluator/builder";
 import { createBrowserCodeEvaluator } from "replicad-evaluator/evaluate/browser";
 import * as features from "@patchwork-cad/features";
 import { beginBuild, decalsOf, placementOf, stoppedAt, changedVolume, pieceRewrites, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, creators, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, sketchLines, sketchPoints, threadsOf, datumOutline, type CosmeticThread, type Decal, type Joint, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { init_planegcs_module as initPlaneGCS } from "@salusoft89/planegcs";
+import planegcsWasmUrl from "@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm?url";
+import { freedom, planeGCSOptions, setPlaneGCS, solverBroken, type Drawing } from "@patchwork-cad/features/drawing";
 import { loadFonts, mayDrawText } from "./fonts.ts";
 import { moduleKey, type Imports } from "./imports.ts";
 import { dataNamespace, evaluate, fileNamespace, lineFromStack, type Namespace } from "./modules.ts";
@@ -13,7 +16,7 @@ import { DERIVED, KEYED, prepare, prepareImported, PrepareError, PROVIDED, type 
 import { analyze } from "../model/analyze.ts";
 import { graph } from "../model/deps.ts";
 import { timeline } from "../model/timeline.ts";
-import type { BuildParams, BuildTimings, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, RefPoints, ShownDecal, ShownJoint, ShownSketch, SketchRegion, WorkerRequest, WorkerResponse } from "./protocol.ts";
+import type { BuildParams, BuildTimings, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, RefPoints, ShownDecal, ShownDrawing, ShownJoint, ShownSketch, SketchRegion, WorkerRequest, WorkerResponse } from "./protocol.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -209,6 +212,21 @@ function resolver(imports: Imports): (keys: string[]) => Resolve {
 /** The running build's or check's documents. */
 let resolveInto = resolver({});
 const kernel = loadKernel();
+
+/**
+ * The constraint solver the library solves drawings with (research/28): PlaneGCS, set before a build as
+ * OCCT is. Its memory is fixed, and a drawing too large for it aborts it; it is loaded again before the next build.
+ */
+const loadSolver = () => {
+  // With its memory, each solve starts from the same, and comes out the same in every tab.
+  const options = planeGCSOptions(planegcsWasmUrl);
+  return (initPlaneGCS as (options: object) => Promise<unknown>)(options).then((m) => setPlaneGCS(m, options.memory()));
+};
+let solver = loadSolver();
+const solverReady = async () => {
+  if (solverBroken()) solver = loadSolver();
+  await solver.catch((error: unknown) => console.warn("patchwork-cad: loading the constraint solver failed", error));
+};
 /**
  * The globals that replicad-evaluator's builder gives a model (`evaluateModule` in its builder), and
  * that its imports of `replicad` and `replicad/shape-functions` read (`PROVIDED`), there once the kernel is.
@@ -308,8 +326,48 @@ const serialize = (trace: readonly TraceEntry[], unused: Set<features.Body | fea
     pointIds: t.sketch && !t.sketch.broken ? Object.keys(sketchPoints(t.sketch.profile)) : undefined,
     paths: t.sketch && !t.sketch.broken ? [...pathsOf(t.sketch.profile).paths].sort((a, b) => Number(a.closed) - Number(b.closed)).map((p) => p.id) : undefined,
     size: t.sketch && !t.sketch.broken ? sizeOf(t.sketch) : undefined,
+    drawing: t.sketch ? shownDrawing(t.sketch) : undefined,
     unused: t.sketch ? unused.has(t.sketch) : t.results.length > 0 && t.results.every((b) => unused.has(b)),
   }));
+
+const drawings = new WeakMap<features.Sketch, ShownDrawing>();
+
+/**
+ * A drawing as the editor can take it, whatever its code made: a constraint that isn't one, e.g. a hole in the list
+ * left by a stray comma, is one of no kind on nothing, so that the others keep their indices; a curve that isn't one
+ * is left out. A value passed as undefined, e.g. a misspelt parameter, is NaN: not a driven dimension, which has none.
+ */
+function shownCopy(drawing: Drawing): ShownDrawing["drawing"] {
+  const object = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;
+  const points = object(drawing.points) ? drawing.points : {};
+  const curves = object(drawing.curves) ? Object.fromEntries(Object.entries(drawing.curves).filter(([, c]) => object(c) && typeof c.kind === "string" && Array.isArray(c.points) && c.points.every((p) => typeof p === "string"))) : {};
+  const constraints = Array.isArray(drawing.constraints) ? Array.from(drawing.constraints, (c) => (object(c) && typeof c.kind === "string" && Array.isArray(c.refs) && c.refs.every((r) => typeof r === "string") ? c : { kind: "invalid", refs: [] })) : [];
+  const copy = JSON.parse(JSON.stringify({ points, curves, constraints })) as ShownDrawing["drawing"];
+  constraints.forEach((c, i) => {
+    if ("value" in c && c.value === undefined) copy.constraints[i]!.value = NaN;
+  });
+  return copy;
+}
+
+/** A sketch's drawing for the editor's sketch mode: as written, as solved, and what is still free (research/28, "The sketch mode"); kept with the sketch, which a build may reuse. */
+function shownDrawing(sketch: features.Sketch): ShownDrawing | undefined {
+  const p = sketch.profile;
+  if (p.kind !== "drawing") return undefined;
+  let shown = drawings.get(sketch);
+  if (!shown) {
+    const { solution, ...drawing } = p;
+    let free: ShownDrawing["free"] = { points: [], curves: [] };
+    try {
+      if (solution) free = freedom(drawing, solution);
+    } catch {
+      // A solver that stopped tells nothing more.
+    }
+    const copy = shownCopy(drawing);
+    shown = { frame: { origin: [...sketch.frame.origin], normal: [...sketch.frame.normal], xDir: [...sketch.frame.xDir] }, drawing: copy, solution: solution && (JSON.parse(JSON.stringify(solution)) as ShownDrawing["solution"]), free, failed: sketch.broken };
+    drawings.set(sketch, shown);
+  }
+  return shown;
+}
 
 /** A sketch's width and height on its plane, as far as its curves reach. */
 function sizeOf(sketch: features.Sketch): [number, number] | undefined {
@@ -484,6 +542,7 @@ async function build(id: number, source: string, buildParams: BuildParams | unde
     throw error;
   }
   await kernel;
+  await solverReady();
   if (mayDrawText(source, imports)) await loadFonts();
   const t1 = performance.now();
   buildModule = undefined;

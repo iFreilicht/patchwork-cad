@@ -149,7 +149,8 @@ export function ensureImports(analysis: Analysis, names: readonly string[]): Edi
 export const usedFunctions = (code: string): string[] => [
   ...["sketch", "extrude", "revolve", "sweep", "loft", "fillet", "chamfer", "shell", "draft", "offsetFace", "combine", "move", "rotate", "mirror", "split", "hole", "thread", "rib", "emboss", "linearPattern", "circularPattern", "instancePattern", "offsetPlane", "anglePlane", "pointsPlane", "pointsAxis", "planesAxis", "decal", "plane", "rect", "circle", "polygon", "polyline", "svg", "edge", "any", "ref"].filter((f) => new RegExp(`(^|[^.\\w$])${f}\\b`).test(code)),
   // Only as calls: `text` is also a word in strings, e.g. an import's `type: "text"`, `axis` a parameter, `scale` an option of svg(), `copy` a usual variable, and `step`, `body`, the primitives and the joints usual variables.
-  ...(["text", "points", "axis", "scale", "copy", "box", "cylinder", "sphere", "torus", "step", "model", "body", "rigid", "revolute", "slider", "cylindrical", "pinSlot", "planar", "ball"] as const).filter((f) => new RegExp(`(^|[^.\\w$])${f}\\s*\\(`).test(code)),
+  // And a drawing's curves and constraints (research/28), whose names are usual words: `line` and `on` in prose, `distance`, `radius` and `angle` parameters.
+  ...(["text", "points", "axis", "scale", "copy", "box", "cylinder", "sphere", "torus", "step", "model", "body", "rigid", "revolute", "slider", "cylindrical", "pinSlot", "planar", "ball", "drawing", "line", "arc", "fix", "horizontal", "vertical", "parallel", "perpendicular", "collinear", "equal", "tangent", "on", "midpoint", "symmetric", "distance", "horizontalDistance", "verticalDistance", "radius", "diameter", "angle"] as const).filter((f) => new RegExp(`(^|[^.\\w$])${f}\\s*\\(`).test(code)),
 ];
 
 export function indentOf(source: string, offset: number): string {

@@ -50,6 +50,22 @@ function ranges(patches: A.Patch[], before: boolean): Map<string, [number, numbe
   return out;
 }
 
+/** Ranges of sequences moved through a change's patches, as text around them is inserted and deleted. */
+function mapped(touched: Map<string, [number, number][]>, patches: A.Patch[]): Map<string, [number, number][]> {
+  const out = new Map([...touched].map(([key, rs]) => [key, rs.map(([f, t]) => [f, t] as [number, number])]));
+  for (const p of patches) {
+    const at = p.path.at(-1);
+    if (typeof at !== "number") continue;
+    const rs = out.get(JSON.stringify(p.path.slice(0, -1)));
+    if (!rs) continue;
+    const inserted = p.action === "splice" ? p.value.length : p.action === "insert" ? p.values.length : 0;
+    const deleted = p.action === "del" ? (p.length ?? 1) : 0;
+    const move = (x: number) => (x >= at ? x + inserted : x) - (x > at ? Math.min(deleted, x - at) : 0);
+    for (const r of rs) [r[0], r[1]] = [move(r[0]), move(r[1])];
+  }
+  return out;
+}
+
 const touching = (a: Map<string, [number, number][]>, b: Map<string, [number, number][]>) =>
   [...b].some(([key, rs]) => a.get(key)?.some(([f, t]) => rs.some(([f2, t2]) => f <= t2 && f2 <= t)));
 
@@ -76,6 +92,7 @@ export class UndoManager<T> {
   #heads: A.Heads;
   #actor: string;
   #closed = true;
+  #amend = false;
   #applying: string[] | undefined;
   readonly #redirect = new Map<string, string>();
   readonly #listeners = new Set<() => void>();
@@ -112,6 +129,11 @@ export class UndoManager<T> {
   /** Ends the current step: the next local change starts a new one. */
   checkpoint() {
     this.#closed = true;
+  }
+
+  /** The next local change joins the last step, however late it comes and wherever it edits, e.g. what an edit causes once it is processed. */
+  amend() {
+    this.#amend = true;
   }
 
   canUndo(): boolean {
@@ -231,17 +253,22 @@ export class UndoManager<T> {
       return;
     }
     const now = this.#opts.now();
+    const amend = this.#amend;
+    this.#amend = false;
     for (const { hash } of local) {
       if (this.#ignoredOnly(hash)) continue;
+      // An amendment after an undo run joins nothing: the run becomes a step of its own.
+      const amends = amend && !this.#run;
       this.#endRun();
       const last = this.#stack.at(-1);
       const patches = this.#opts.adjacentOnly ? this.#patchesOf(hash) : [];
       const before = ranges(patches, true);
-      const joins = last && !this.#closed && now - last.at < this.#opts.groupDelayMs && (!before.size || !last.touched?.size || touching(last.touched, before));
+      const joins = last && (amends || (!this.#closed && now - last.at < this.#opts.groupDelayMs && (!before.size || !last.touched?.size || touching(last.touched, before))));
       if (joins) {
         last.changes.push(hash);
         last.at = now;
-        last.touched = ranges(patches, false);
+        // An amendment isn't where the user edits: the next edit joins the step next to the step's own edits, which it moves.
+        last.touched = amends && last.touched ? mapped(last.touched, patches) : ranges(patches, false);
       } else {
         this.#stack.push({ changes: [hash], at: now, touched: ranges(patches, false) });
       }

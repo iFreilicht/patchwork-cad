@@ -237,6 +237,12 @@ export interface ViewerApi {
   pointAt(clientX: number, clientY: number): [number, number, number] | undefined;
   /** The face of a feature-library body at a point on the screen, unless it is off the model, e.g. where a document is dropped (research/21). */
   faceAt(clientX: number, clientY: number): Entity | undefined;
+  /** Where a world point is on the view, in CSS pixels from its top left, as last drawn; undefined behind the eye. */
+  project(point: readonly [number, number, number]): { x: number; y: number } | undefined;
+  /** The point of the plane through `origin` with normal `normal` under a position on the screen, if the ray meets it. */
+  planePoint(clientX: number, clientY: number, origin: readonly [number, number, number], normal: readonly [number, number, number]): [number, number, number] | undefined;
+  /** Calls `callback` after each frame in which the camera or the view's size changed, e.g. to place what is drawn over the view; returns what stops it. */
+  onCamera(callback: () => void): () => void;
 }
 
 /**
@@ -1069,10 +1075,21 @@ export function Viewer(props: ViewerProps) {
     });
 
     let frameId = 0;
+    /** What is drawn over the view and follows the camera (`ViewerApi.onCamera`), and the camera it was last placed for. */
+    const cameraWatchers = new Set<() => void>();
+    let lastCamera = "";
     const tick = (now: number) => {
       step(now);
       controls.update();
       clip();
+      if (cameraWatchers.size) {
+        camera.updateMatrixWorld();
+        const key = `${width}x${height}:${camera.matrixWorld.elements.join(",")}:${camera.projectionMatrix.elements.join(",")}`;
+        if (key !== lastCamera) {
+          lastCamera = key;
+          for (const w of cameraWatchers) w();
+        }
+      }
       placeLight();
       placeMarkers();
       placeFloating();
@@ -2158,7 +2175,25 @@ export function Viewer(props: ViewerProps) {
     };
     (container as HTMLDivElement & { cadViewer?: ViewerTestHook }).cadViewer = hook;
     const homeCamera = (): CameraState | undefined => (props.home ? cameraOf(props.home) : modelPoints().length ? defaultHome() : undefined);
-    props.onApi?.({ camera: () => intent?.camera, home: () => home(), homeCamera, pointAt, faceAt: (x, y) => entityAt(x, y, "face") });
+    const project = (p: readonly [number, number, number]) => {
+      const v = new THREE.Vector3(...p).project(camera);
+      if (v.z > 1) return undefined;
+      return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height };
+    };
+    const planePoint = (clientX: number, clientY: number, origin: readonly [number, number, number], normal: readonly [number, number, number]): [number, number, number] | undefined => {
+      const rect = canvas.getBoundingClientRect();
+      pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+      aim(pointer);
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(...normal).normalize(), new THREE.Vector3(...origin));
+      const hit = raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+      return hit ? (hit.toArray() as [number, number, number]) : undefined;
+    };
+    const onCamera = (callback: () => void) => {
+      cameraWatchers.add(callback);
+      lastCamera = "";
+      return () => void cameraWatchers.delete(callback);
+    };
+    props.onApi?.({ camera: () => intent?.camera, home: () => home(), homeCamera, pointAt, faceAt: (x, y) => entityAt(x, y, "face"), project, planePoint, onCamera });
 
     onCleanup(() => {
       cancelAnimationFrame(frameId);

@@ -192,6 +192,8 @@ export interface Region {
   loops: string[];
   /** Whether a fill of the profile covers it. */
   filled: boolean;
+  /** The ids of the segments its outer boundary lies on, in its order: what names it in a drawing (`bounded`). */
+  boundary: string[];
   /** A point inside it, away from its boundary, in sketch coordinates. */
   point: Point;
   area: number;
@@ -284,6 +286,8 @@ export function arrange(paths: readonly Path[], fills: readonly Fill[], fr: Fram
     }
     if (own.length && signed !== 0 && unsplit && fresh.length === own.length) whole.set(l.id, { edges: fresh.map((x) => x.edge), ids: fresh.map((x) => x.id) });
   }
+  const written = new Map<string, number>();
+  sources.forEach((s, i) => written.has(s.id) || written.set(s.id, i));
   const pathOf = new Map(sources.flatMap((x) => piecesOf(x.edge).map((piece) => [edgeIndex.indexOf(piece), x.path] as const)));
   const yDir = yDirOf(fr);
   const toSketch = (x: number, y: number, z: number): Point => {
@@ -309,7 +313,9 @@ export function arrange(paths: readonly Path[], fills: readonly Fill[], fr: Fram
     const paths = new Set(own.map((e) => pathOf.get(edgeIndex.indexOf(e))));
     const [only] = paths;
     const loop = paths.size === 1 && only !== undefined ? whole.get(only) : undefined;
-    regions.push({ loops: names, filled, point, area: area(face), face, triangles, ...(loop && loop.edges.length === own.length ? { loop } : {}) });
+    // In the order the segments are written, e.g. a drawing's curves, which reads better than the wire's and doesn't change with it.
+    const boundary = [...new Set(subShapes(o.BRepTools.OuterWire(o.TopoDS.Face(face)), "edge").flatMap((e) => ids[edgeIndex.indexOf(e)] ?? []))].sort((a, b) => written.get(a)! - written.get(b)!);
+    regions.push({ loops: names, filled, point, boundary, area: area(face), face, triangles, ...(loop && loop.edges.length === own.length ? { loop } : {}) });
   }
   splitter.delete();
   return { regions, pieces: edges.map((edge, i) => ({ edge, ids: ids[i]! })).filter((p) => p.ids.length) };
@@ -451,42 +457,51 @@ const printPoint = (p: Point) => `[${p.map((x) => +x.toFixed(3)).join(", ")}]`;
 /**
  * A reference to regions of a sketch, as written in code: `sketch2.region("a", "b")` is the region
  * inside loops a and b and no other, `sketch2.region("a", { near: [3, 4] })` the one of several such
- * regions at or nearest to that point, and `sketch2.filled` every region a fill covers.
+ * regions at or nearest to that point, `sketch2.filled` every region a fill covers, and
+ * `sketch1.bounded("front", "right", "back", "left")` the region whose outer boundary lies on these
+ * segments, in any order (research/28, "Regions and names").
  */
 export class RegionRef {
   constructor(
     readonly sketch: string,
     readonly loops: readonly string[] | "filled",
     readonly near?: Point,
+    /** The segments its outer boundary lies on, for `bounded`; then `loops` is empty. */
+    readonly bounded?: readonly string[],
   ) {}
 
   toString(): string {
     const s = printFeatureName(this.sketch);
     if (this.loops === "filled") return `${s}.filled`;
-    const args = [...this.loops.map((l) => JSON.stringify(l)), ...(this.near ? [`{ near: ${printPoint(this.near)} }`] : [])];
-    return `${s}.region(${args.join(", ")})`;
+    const args = [...(this.bounded ?? this.loops).map((l) => JSON.stringify(l)), ...(this.near ? [`{ near: ${printPoint(this.near)} }`] : [])];
+    return `${s}.${this.bounded ? "bounded" : "region"}(${args.join(", ")})`;
   }
 }
 
-/** The arguments of `region(…)`: loop ids, and optionally `{ near }` last. */
-export function regionRef(sketch: string, args: unknown[]): RegionRef {
+/** The arguments of `region(…)` or `bounded(…)`: ids, and optionally `{ near }` last. */
+export function regionRef(sketch: string, args: unknown[], bounded = false): RegionRef {
+  const call = bounded ? "bounded" : "region";
   const last = args.at(-1);
   const hint = typeof last === "object" && last !== null && !Array.isArray(last) ? (last as { near?: unknown }) : undefined;
   const loops = hint ? args.slice(0, -1) : args;
   const bad = loops.find((l) => typeof l !== "string");
-  if (bad !== undefined) throw new Error(`region(): expected the ids of loops, got ${JSON.stringify(bad)}`);
+  if (bad !== undefined) throw new Error(`${call}(): expected the ids of ${bounded ? "curves" : "loops"}, got ${JSON.stringify(bad)}`);
+  if (bounded && !loops.length) throw new Error("bounded(): expected the ids of the curves the region's boundary lies on");
   const near = hint?.near;
-  if (near !== undefined && !(Array.isArray(near) && near.length === 2 && near.every((x) => typeof x === "number"))) throw new Error(`region(): near must be a point [x, y], got ${JSON.stringify(near)}`);
-  return new RegionRef(sketch, [...new Set(loops as string[])].sort(), near as Point | undefined);
+  if (near !== undefined && !(Array.isArray(near) && near.length === 2 && near.every((x) => typeof x === "number"))) throw new Error(`${call}(): near must be a point [x, y], got ${JSON.stringify(near)}`);
+  const ids = [...new Set(loops as string[])];
+  return bounded ? new RegionRef(sketch, [], near as Point | undefined, ids) : new RegionRef(sketch, ids.sort(), near as Point | undefined);
 }
 
 const sameLoops = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
-/** The code that names region `index` of `regions`, with a point only where its loops name several. */
-export function regionCode(sketch: string, regions: readonly Region[], index: number): RegionRef {
+/** The code that names region `index` of `regions`, with a point only where its loops name several; by its boundary, `bounded`, for a drawing. */
+export function regionCode(sketch: string, regions: readonly Region[], index: number, byBoundary = false): RegionRef {
   const r = regions[index]!;
-  const twins = regions.filter((x) => sameLoops(x.loops, r.loops)).length;
-  return new RegionRef(sketch, r.loops, twins > 1 ? [+r.point[0].toFixed(3), +r.point[1].toFixed(3)] : undefined);
+  const twins = regions.filter((x) => (byBoundary ? sameSet(x.boundary, r.boundary) : sameLoops(x.loops, r.loops))).length;
+  const near: Point | undefined = twins > 1 ? [+r.point[0].toFixed(3), +r.point[1].toFixed(3)] : undefined;
+  return byBoundary ? new RegionRef(sketch, [], near, r.boundary) : new RegionRef(sketch, r.loops, near);
 }
 
 export type RegionResolution = { ok: number[] } | { missing: string; suggestion?: number[] } | { ambiguous: number[]; why: string; suggestion: number[] };
@@ -501,12 +516,16 @@ export function resolveRegion(regions: readonly Region[], ref: RegionRef): Regio
     return filled.length ? { ok: filled } : { missing: `${ref}: nothing in the sketch is filled` };
   }
   const loops = ref.loops;
-  const candidates = all.filter((i) => sameLoops(regions[i]!.loops, loops));
+  const bounded = ref.bounded;
+  const candidates = all.filter((i) => (bounded ? sameSet(regions[i]!.boundary, bounded) : sameLoops(regions[i]!.loops, loops)));
   const nearest = (pool: number[], p: Point) => pool.find((i) => contains(regions[i]!, p)) ?? [...pool].sort((a, b) => distance2(regions[a]!.point, p) - distance2(regions[b]!.point, p))[0];
   if (!candidates.length) {
-    const what = loops.length ? `inside ${loops.map((l) => JSON.stringify(l)).join(" and ")} alone` : "outside every loop";
-    const suggestion = ref.near ? nearest(all, ref.near) : undefined;
-    return { missing: `${ref}: no profile lies ${what}`, ...(suggestion !== undefined ? { suggestion: [suggestion] } : {}) };
+    const what = bounded ? `bounded by ${bounded.map((l) => JSON.stringify(l)).join(", ")} alone` : loops.length ? `inside ${loops.map((l) => JSON.stringify(l)).join(" and ")} alone` : "outside every loop";
+    // A boundary that changed, e.g. a curve was added to it, suggests the regions it shares the most with.
+    const overlap = (i: number) => regions[i]!.boundary.filter((x) => bounded?.includes(x)).length / new Set([...regions[i]!.boundary, ...(bounded ?? [])]).size;
+    const best = bounded ? Math.max(0, ...all.map(overlap)) : 0;
+    const suggestion = ref.near ? nearest(all, ref.near) : best > 0 ? all.find((i) => overlap(i) === best) : undefined;
+    return { missing: `${ref}: no profile ${bounded ? "is" : "lies"} ${what}`, ...(suggestion !== undefined ? { suggestion: [suggestion] } : {}) };
   }
   if (candidates.length === 1) return { ok: candidates };
   if (ref.near) return { ok: [nearest(candidates, ref.near)!] };
