@@ -5,7 +5,7 @@
 import type { Page } from "@playwright/test";
 import { CAD_MODULES, chooseField, createModel, dialog, editorView, entities, modelSource, pickNear, setModelSource, timelineEntry, toolbarButton, type Entity } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
-import { bootToFrame } from "../ui.ts";
+import { bootToFrame, hideContextSidebar } from "../ui.ts";
 
 test.use({ siteModules: CAD_MODULES });
 
@@ -16,7 +16,7 @@ async function open(page: Page, source: string, last: string) {
   await bootToFrame(page);
   await createModel(page);
   await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
-  await page.getByRole("button", { name: "Hide context sidebar", exact: true }).click();
+  await hideContextSidebar(page);
   await setModelSource(page, source, "replace");
   await expect(timelineEntry(page, last)).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
   await expect.poll(() => entities(page, "face").then((f) => f.length), { timeout: 60_000 }).toBeGreaterThan(0);
@@ -447,6 +447,7 @@ export default function main() {
   await dialog(page).locator('.cad-editor__field[data-param="features"]').getByRole("button", { name: "Select features" }).click();
   const viewer = page.locator(".cad-model__viewer").first();
   const hovered = () => viewer.evaluate((el) => (el as unknown as { cadViewer: { highlighted(style: "hover"): Entity[] } }).cadViewer.highlighted("hover"));
+  await expect(editorView(page)).toHaveAttribute("data-rolled-back", "true");
   const side = (await entities(page, "face")).filter((e) => e.body === "rounded");
   let onPin: Entity | undefined;
   for (const e of side) {

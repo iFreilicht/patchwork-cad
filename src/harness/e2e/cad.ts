@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { HARNESS_DIR } from "./stack.ts";
-import { createViaMenu, editor, pressMod } from "./ui.ts";
+import { createViaMenu, editor, pressMod, sidebarsSettled } from "./ui.ts";
 
 /** The CAD tool package (src/cad), served as a static module. Build it first (`pnpm --filter patchwork-cad build`). */
 export const CAD_DIR = join(HARNESS_DIR, "..", "cad");
@@ -76,14 +76,17 @@ export async function openCode(page: Page): Promise<void> {
 
 /** Hides Patchwork's document and context sidebars, which leaves the tool the whole width, e.g. for a long timeline. */
 export async function hideSidebars(page: Page): Promise<void> {
-  for (const name of ["Hide sidebar", "Hide context sidebar"]) {
-    const button = page.getByRole("button", { name, exact: true });
+  for (const [hide, show] of [["Hide sidebar", "Show sidebar"], ["Hide context sidebar", "Show context sidebar"]] as const) {
+    const button = page.getByRole("button", { name: hide, exact: true });
+    // The context sidebar comes a moment after the rest of the frame.
+    await expect(button.or(page.getByRole("button", { name: show, exact: true })).first()).toBeVisible();
     if (!(await button.isVisible())) continue;
     // Patchwork may close a sidebar itself while it boots, between the check and the click: then it is hidden already.
     await button.click({ timeout: 3_000 }).catch(async (error: unknown) => {
       if (await button.isVisible()) throw error;
     });
   }
+  await sidebarsSettled(page);
 }
 
 /** Creates a CAD model through the create-new menu; it opens in the default tool, or then in `tool`. */
@@ -163,6 +166,16 @@ export const palette = (page: Page) => page.locator(".cad-editor__palette");
 
 /** Picks the visible entity of `kind` whose centroid is nearest to `near`, by clicking it. */
 export async function pickNear(page: Page, kind: EntityKind, near: [number, number, number], body?: string): Promise<Entity> {
+  let picked: Entity | undefined;
+  // The view may still be building, e.g. rolled back for the field that picks.
+  await expect(async () => {
+    await expect(page.locator(".cad-model").first()).not.toHaveAttribute("data-state", "building", { timeout: 1_000 });
+    picked = await pickNow(page, kind, near, body);
+  }).toPass({ timeout: 30_000 });
+  return picked!;
+}
+
+async function pickNow(page: Page, kind: EntityKind, near: [number, number, number], body?: string): Promise<Entity> {
   const candidates = (await entities(page, kind)).filter((e) => !body || e.body === body);
   const scored: { e: Entity; d: number }[] = [];
   for (const e of candidates) {

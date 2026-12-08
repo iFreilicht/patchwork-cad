@@ -8,7 +8,7 @@ import type { Locator, Page } from "@playwright/test";
 import { CAD_MODULES, cameraDirection, clickEntity, clickHome, clickViewCube, createModel, dialog, docUrl, editorView, entities, openWithTool, setModelSource, timelineEntry, type Entity } from "../cad.ts";
 import { drag, sidebarDocuments, type Repo } from "../documents.ts";
 import { expect, test } from "../fixtures.ts";
-import { bootToFrame, pressMod } from "../ui.ts";
+import { bootToFrame, hideContextSidebar, pressMod } from "../ui.ts";
 
 test.use({ siteModules: CAD_MODULES });
 
@@ -27,7 +27,7 @@ async function open(page: Page) {
   await createModel(page);
   await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
   // The document sidebar stays, where documents are dragged from.
-  await page.getByRole("button", { name: "Hide context sidebar", exact: true }).click();
+  await hideContextSidebar(page);
   await setModelSource(page, PLATE, "replace");
   await expect(timelineEntry(page, "extrude1")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
   await expect.poll(() => entities(page, "face").then((f) => f.length), { timeout: 60_000 }).toBeGreaterThan(0);

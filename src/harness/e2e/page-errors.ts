@@ -19,6 +19,8 @@ const UNCAUGHT_NOISE: ((e: PageError) => boolean)[] = [
 
 /** Console errors that aren't the page's: browser, harness and library noise. */
 const CONSOLE_NOISE: ((e: PageError) => boolean)[] = [
+  // Firefox's Playwright logs its own failures, e.g. NS_BINDING_ABORTED for a worker torn down by a reload.
+  (e) => e.stack?.includes("chrome://juggler/") ?? false,
   // The harness rewrites remote URLs in the base modules to 404s (site/vite.config.ts); Firefox reports them as service worker errors.
   (e) => text(e).includes("/harness-blocked/"),
   // Firefox logs this when Patchwork's service worker answers an automerge: URL with a 307 to its heads, though the fetch follows the redirect.

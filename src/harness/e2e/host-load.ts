@@ -1,6 +1,8 @@
+import { chromium } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { cpus, loadavg, totalmem } from "node:os";
+import { chromiumLaunchOptions } from "./chromium.ts";
 
 /** A host this busy starved Firefox's content processes until reloads and boots timed out (research/05, Pitfalls). */
 const MAX_LOAD_PER_CORE = 4;
@@ -23,8 +25,30 @@ function swapUsed(): number | undefined {
   return undefined;
 }
 
-/** Warns before the run if the host is loaded enough to make browser timeouts meaningless. */
-export default function checkHostLoad(): void {
+/** The WebGL renderer Chromium gets as the tests launch it, or undefined if it can't be asked. */
+async function chromiumRenderer(): Promise<string | undefined> {
+  try {
+    const browser = await chromium.launch(chromiumLaunchOptions());
+    try {
+      const page = await browser.newPage();
+      return await page.evaluate(() => {
+        const gl = document.createElement("canvas").getContext("webgl2");
+        const info = gl?.getExtension("WEBGL_debug_renderer_info");
+        return info ? String(gl?.getParameter(info.UNMASKED_RENDERER_WEBGL)) : undefined;
+      });
+    } finally {
+      await browser.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+/** Warns before the run if the host would make browser timeouts meaningless: too loaded, or without a GPU for Chromium. */
+export default async function checkHost(): Promise<void> {
+  const renderer = await chromiumRenderer();
+  // Mesa's llvmpipe is software too, e.g. on Linux without a GPU.
+  if (renderer && /SwiftShader|llvmpipe/i.test(renderer)) console.warn(`\n[harness] Chromium draws WebGL in software (${renderer}). Clicks in CAD specs may time out without a bug in the code; see research/05-sandboxing.md, Pitfalls.\n`);
   const problems: string[] = [];
   const cores = cpus().length;
   const [load] = loadavg();

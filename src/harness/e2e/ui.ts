@@ -20,6 +20,17 @@ export async function createViaMenu(page: Page, datatype: string): Promise<void>
   await expect(page).toHaveURL(/doc=automerge:/, { timeout: 30_000 });
 }
 
+/** Waits until Patchwork's sidebars have slid: until then a view is resizing, and what a test aims at in it moves. */
+export async function sidebarsSettled(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === "running").length)).toBe(0);
+}
+
+/** Closes Patchwork's context sidebar, on the right, and waits until it has slid shut. */
+export async function hideContextSidebar(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Hide context sidebar", exact: true }).click();
+  await sidebarsSettled(page);
+}
+
 export const editor = (page: Page) => page.locator(".cm-content").first();
 
 /**

@@ -167,6 +167,8 @@ test("a dimension set in the palette solves, and the positions solved are writte
   await dialog(page).getByRole("button", { name: "Edit Sketch" }).click();
   await expect(editorView(page)).toHaveAttribute("data-sketching", "sketch1");
   await item(page, "constraint:5").locator(".cad-sketch__label").click();
+  // Changes less than 500 ms apart are one undo step (research/16): the value set below isn't to be one with the loading of the source.
+  await page.waitForTimeout(500);
   // The width, written as the parameter w, set to 60: a and b move out, and m with them, as the midpoint of the diagonal.
   const width = palette(page).getByRole("textbox", { name: 'distance("o", "a")' });
   await width.fill("60");

@@ -6,7 +6,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { CAD_MODULES, cadView, clickEntity, createModel, docPathWith, entities, exampleSource, hideSidebars, openCode, setModelSource, timelineEntry, type Entity } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
-import { bootToFrame } from "../ui.ts";
+import { bootToFrame, sidebarsSettled } from "../ui.ts";
 
 test.use({ siteModules: CAD_MODULES });
 
@@ -22,8 +22,10 @@ async function twoUsers(users: (n: number) => Promise<{ page: Page }[]>, tool?: 
   await setModelSource(a.page, exampleSource("m1"));
   await expect(timelineEntry(a.page, "extrude2")).toHaveAttribute("data-status", "ok", { timeout: 120_000 });
   await bootToFrame(b.page, docPathWith(a.page, tool));
-  if (panel) await b.page.getByRole("button", { name: "Hide sidebar", exact: true }).click();
-  else await hideSidebars(b.page);
+  if (panel) {
+    await b.page.getByRole("button", { name: "Hide sidebar", exact: true }).click();
+    await sidebarsSettled(b.page);
+  } else await hideSidebars(b.page);
   await expect(cadView(b.page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
   return { a: a.page, b: b.page };
 }

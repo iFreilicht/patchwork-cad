@@ -5,7 +5,7 @@
  * features that made it.
  */
 import type { Page } from "@playwright/test";
-import { CAD_MODULES, createModel, docUrl, editorView, entities, exampleSource, hideSidebars, openCode, openWithTool, setModelSource, timelineEntry, type Entity, type EntityKind } from "../cad.ts";
+import { CAD_MODULES, clickHome, createModel, docUrl, editorView, entities, exampleSource, hideSidebars, openCode, openWithTool, setModelSource, timelineEntry, type Entity, type EntityKind } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
 import { bootToFrame } from "../ui.ts";
 
@@ -275,6 +275,7 @@ export default function main() {
   );
   await expect(timelineEntry(page, "chamfer1")).toHaveAttribute("data-status", "ok", { timeout: 120_000 });
   await expect(editorView(page)).toHaveAttribute("data-state", "ready");
+  await clickHome(page);
   await hoverNamed(page, "face", "chamfer1.face(edge(block.end, block.side.front))");
 });
 
