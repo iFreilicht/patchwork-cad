@@ -3,9 +3,16 @@ import { schemas } from "@patchwork-cad/features/schema";
 import { ROLES, type Role } from "./inserts.ts";
 import { Menu, type MenuItem } from "./Menu.tsx";
 import type { Editor, ToolbarType } from "./state.ts";
+import { CONSTRAIN_TOOLS, DRAW_TOOLS, TOOL_LABELS, type SketchTools, type Tool } from "./sketchTools.ts";
 
-/** The toolbar's groups, as Fusion's Solid tab has them: what makes bodies, what changes them, planes and axes to place them by, what comes from documents, what places parts. */
-type Group = "Create" | "Modify" | "Construct" | "Insert" | "Assemble";
+/**
+ * The toolbar's groups, as Fusion's Solid tab has them: what makes bodies, what changes them, planes and axes to place them by, what comes from documents, what places parts;
+ * and as its Sketch tab has them (research/28, "The sketch mode"): what draws, here as "Sketch", and what constrains.
+ */
+type Group = "Create" | "Modify" | "Construct" | "Insert" | "Assemble" | "Sketch" | "Constraints";
+
+/** The keys that pick sketch tools, as Fusion's. */
+export const TOOL_KEYS: Partial<Record<Tool, string>> = { line: "L", rectangle: "R", circle: "C", dimension: "D" };
 
 /** The group of each feature the toolbar adds; every one has one. Copy is in Modify, where Fusion has Move/Copy. */
 const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
@@ -53,6 +60,8 @@ const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
 };
 
 const GROUPS: readonly Group[] = ["Create", "Modify", "Construct", "Insert", "Assemble"];
+const SKETCH_GROUPS: readonly Group[] = ["Sketch", "Constraints"];
+const groupLabel = (g: Group) => (g === "Sketch" ? "Create" : g);
 
 /**
  * Adds features at the timeline marker, from a menu per group, those with a form; body() adopts
@@ -60,11 +69,16 @@ const GROUPS: readonly Group[] = ["Create", "Modify", "Construct", "Insert", "As
  * or for a role, which a document is then used as (research/21, "Dropping, pasting, inserting"):
  * decals, STEP bodies and parts are a document's roles.
  */
-export function Toolbar(props: { editor: Editor; sketching: string | undefined; onFinishSketch: () => void; codeOpen: boolean; onToggleCode: () => void; browserOpen: boolean; onToggleBrowser: () => void; featureNames: boolean; onToggleFeatureNames: () => void; onInsert: (role: Role["id"] | undefined) => void }) {
+export function Toolbar(props: { editor: Editor; sketching: string | undefined; onFinishSketch: () => void; tools?: SketchTools; codeOpen: boolean; onToggleCode: () => void; browserOpen: boolean; onToggleBrowser: () => void; featureNames: boolean; onToggleFeatureNames: () => void; onInsert: (role: Role["id"] | undefined) => void }) {
   let bar!: HTMLDivElement;
   const [open, setOpen] = createSignal<{ group: Group; at: { x: number; y: number }; button: HTMLButtonElement }>();
+  const toolItem = (t: Tool): MenuItem => ({ label: TOOL_LABELS[t], ...(TOOL_KEYS[t] ? { detail: TOOL_KEYS[t] } : {}), run: () => props.tools?.setTool(t) });
   const items = (group: Group): MenuItem[] =>
-    group === "Insert"
+    group === "Sketch"
+      ? [...DRAW_TOOLS, "dimension" as const].map(toolItem)
+      : group === "Constraints"
+        ? CONSTRAIN_TOOLS.map(toolItem)
+        : group === "Insert"
       ? [{ label: "Any document…", icon: "open", run: () => props.onInsert(undefined) }, ...ROLES.map((r): MenuItem => ({ label: `${r.label}…`, detail: r.takes, icon: r.icon, run: () => props.onInsert(r.id) }))]
       : (Object.keys(GROUP_OF) as ToolbarType[]).filter((t) => GROUP_OF[t] === group).map((type) => ({ label: schemas[type].label, icon: schemas[type].icon, run: () => props.editor.insert(type) }));
   /** The group whose menu a press elsewhere just closed: a press on its own button closes it, and the click that follows doesn't open it again. */
@@ -80,11 +94,8 @@ export function Toolbar(props: { editor: Editor; sketching: string | undefined; 
       {/* The sketch mode's tab (research/28, "The sketch mode"): its tools come with drawing and constraining; Finish Sketch leaves it. */}
       <Show when={props.sketching !== undefined}>
         <span class="cad-editor__tab">{props.sketching}</span>
-        <button class="cad-editor__button cad-editor__button--primary" onClick={() => props.onFinishSketch()}>
-          Finish Sketch
-        </button>
       </Show>
-      <For each={props.sketching !== undefined ? [] : GROUPS}>
+      <For each={props.sketching !== undefined ? SKETCH_GROUPS : GROUPS}>
         {(group) => (
           <button
             class="cad-editor__button"
@@ -93,10 +104,15 @@ export function Toolbar(props: { editor: Editor; sketching: string | undefined; 
             disabled={props.editor.syntaxError() !== undefined}
             onClick={(event) => toggle(group, event.currentTarget)}
           >
-            {group}
+            {groupLabel(group)}
           </button>
         )}
       </For>
+      <Show when={props.sketching !== undefined}>
+        <button class="cad-editor__button cad-editor__button--primary" onClick={() => props.onFinishSketch()}>
+          Finish Sketch
+        </button>
+      </Show>
       <span class="cad-editor__spacer" />
       <button class="cad-editor__button" aria-pressed={props.featureNames} onClick={() => props.onToggleFeatureNames()}>
         Names
@@ -111,7 +127,7 @@ export function Toolbar(props: { editor: Editor; sketching: string | undefined; 
         {(o) => (
           <Menu
             items={items(o.group)}
-            label={o.group}
+            label={groupLabel(o.group)}
             at={o.at}
             wrap={bar}
             down

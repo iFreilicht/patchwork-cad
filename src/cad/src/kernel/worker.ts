@@ -326,7 +326,7 @@ const serialize = (trace: readonly TraceEntry[], unused: Set<features.Body | fea
     pointIds: t.sketch && !t.sketch.broken ? Object.keys(sketchPoints(t.sketch.profile)) : undefined,
     paths: t.sketch && !t.sketch.broken ? [...pathsOf(t.sketch.profile).paths].sort((a, b) => Number(a.closed) - Number(b.closed)).map((p) => p.id) : undefined,
     size: t.sketch && !t.sketch.broken ? sizeOf(t.sketch) : undefined,
-    drawing: t.sketch ? shownDrawing(t.sketch) : undefined,
+    drawing: t.sketch ? shownDrawing(t.sketch, t) : undefined,
     unused: t.sketch ? unused.has(t.sketch) : t.results.length > 0 && t.results.every((b) => unused.has(b)),
   }));
 
@@ -350,11 +350,12 @@ function shownCopy(drawing: Drawing): ShownDrawing["drawing"] {
 }
 
 /** A sketch's drawing for the editor's sketch mode: as written, as solved, and what is still free (research/28, "The sketch mode"); kept with the sketch, which a build may reuse. */
-function shownDrawing(sketch: features.Sketch): ShownDrawing | undefined {
+function shownDrawing(sketch: features.Sketch, t: TraceEntry): ShownDrawing | undefined {
   const p = sketch.profile;
   if (p.kind !== "drawing") return undefined;
   let shown = drawings.get(sketch);
   if (!shown) {
+    const face = faceExtent(sketch.frame, t);
     const { solution, ...drawing } = p;
     let free: ShownDrawing["free"] = { points: [], curves: [] };
     try {
@@ -363,10 +364,39 @@ function shownDrawing(sketch: features.Sketch): ShownDrawing | undefined {
       // A solver that stopped tells nothing more.
     }
     const copy = shownCopy(drawing);
-    shown = { frame: { origin: [...sketch.frame.origin], normal: [...sketch.frame.normal], xDir: [...sketch.frame.xDir] }, drawing: copy, solution: solution && (JSON.parse(JSON.stringify(solution)) as ShownDrawing["solution"]), free, failed: sketch.broken };
+    shown = { frame: { origin: [...sketch.frame.origin], normal: [...sketch.frame.normal], xDir: [...sketch.frame.xDir] }, drawing: copy, solution: solution && (JSON.parse(JSON.stringify(solution)) as ShownDrawing["solution"]), free, failed: sketch.broken, ...(face ? { face } : {}) };
     drawings.set(sketch, shown);
   }
   return shown;
+}
+
+/** The extent on a sketch's plane of the face it is on, if its plane is one: of each piece its reference resolved to. */
+function faceExtent(frame: features.Frame, t: TraceEntry): ShownDrawing["face"] {
+  const ref = t.refs.find((r) => r.param === "plane" && r.kind === "face" && r.status === "ok" && r.matches.length);
+  const body = ref && t.before.find((b) => b.name === ref.body);
+  const faces = body ? ref.matches.flatMap((i) => body.topo.faces[i] ?? []) : [];
+  if (!faces.length) return undefined;
+  const o = replicad.getOC();
+  // The faces in the plane's coordinates, whose x and y are the plane's.
+  const system = new o.gp_Ax3(new o.gp_Pnt(...frame.origin), new o.gp_Dir(...frame.normal), new o.gp_Dir(...frame.xDir));
+  const trsf = new o.gp_Trsf();
+  trsf.SetTransformation(system);
+  const location = new o.TopLoc_Location(trsf);
+  const box = new o.Bnd_Box();
+  try {
+    for (const f of faces) o.BRepBndLib.AddOptimal(f.Moved(location, false), box, false, false);
+    if (box.IsVoid()) return undefined;
+    const [min, max] = [box.CornerMin(), box.CornerMax()];
+    const extent = { min: [min.X(), min.Y()] as [number, number], max: [max.X(), max.Y()] as [number, number] };
+    return [...extent.min, ...extent.max].every(Number.isFinite) ? extent : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    box.delete();
+    location.delete();
+    trsf.delete();
+    system.delete();
+  }
 }
 
 /** A sketch's width and height on its plane, as far as its curves reach. */

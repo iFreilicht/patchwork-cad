@@ -5,7 +5,7 @@
  */
 import type { ArrayExpression, CallExpression, Expression, ObjectExpression, Property, SpreadElement } from "acorn";
 import { propertyKey, type Analysis, type FeatureCall, type Span } from "./analyze.ts";
-import type { Edit } from "./splice.ts";
+import { indentOf, type Edit } from "./splice.ts";
 
 /** An item of a drawing: a point or curve by id, or a constraint by its index in the list. */
 export type DrawingItem = { kind: "point" | "curve"; id: string } | { kind: "constraint"; index: number };
@@ -28,7 +28,16 @@ export interface DrawingCode {
   /** The braces of the points' object and the constraints' list, to insert into. */
   pointsObject: Span | undefined;
   constraintsArray: Span | undefined;
+  /** The `drawing(…)` call's node. */
+  node: CallExpression;
+  /** The drawing's argument, `{ points, curves, constraints }`, if it is an object literal, and its sections as written. */
+  argument: ObjectExpression | undefined;
+  sections: Partial<Record<Section, ObjectExpression | ArrayExpression>>;
 }
+
+/** A drawing's sections, in the order the editor writes them. */
+type Section = "points" | "curves" | "constraints";
+const SECTIONS: readonly Section[] = ["points", "curves", "constraints"];
 
 const span = (n: { start: number; end: number }): Span => ({ start: n.start, end: n.end });
 
@@ -60,6 +69,13 @@ export function drawingCode(call: FeatureCall, analysis: Analysis): DrawingCode 
     }),
     pointsObject: pointsNode?.type === "ObjectExpression" ? span(pointsNode) : undefined,
     constraintsArray: list ? span(list) : undefined,
+    node: profile,
+    argument: object,
+    sections: {
+      ...(pointsNode?.type === "ObjectExpression" ? { points: pointsNode } : {}),
+      ...(curvesNode?.type === "ObjectExpression" ? { curves: curvesNode } : {}),
+      ...(list ? { constraints: list } : {}),
+    },
   };
 }
 
@@ -195,4 +211,176 @@ export function labelOf(code: DrawingCode, index: number): [number, number] | un
   if (at?.type !== "ArrayExpression") return undefined;
   const xy = at.elements.map((e) => (e?.type === "Literal" && typeof e.value === "number" ? e.value : e?.type === "UnaryExpression" && e.operator === "-" && e.argument.type === "Literal" && typeof e.argument.value === "number" ? -e.argument.value : undefined));
   return xy.length === 2 && xy.every((v) => v !== undefined) ? (xy as [number, number]) : undefined;
+}
+
+// ---------- what the sketch mode's tools write (research/28, "Drawing and constraining") ----------
+
+/** The ids a drawing's points and curves are written with. */
+export const idsOf = (code: DrawingCode): Set<string> => new Set([...code.points.keys(), ...code.curves.keys()]);
+
+/** A fresh id, `base1`, `base2`, …, not among `taken`, which it joins. */
+export function freshId(taken: Set<string>, base: string): string {
+  for (let i = 1; ; i++) {
+    const id = `${base}${i}`;
+    if (!taken.has(id)) {
+      taken.add(id);
+      return id;
+    }
+  }
+}
+
+/** A place as the editor writes it, `[x, y]`, to 1e-4. */
+export const printPoint = (p: readonly number[]): string => `[${printNumber(p[0]!)}, ${printNumber(p[1]!)}]`;
+
+const printKey = (id: string) => (/^[A-Za-z_$][\w$]*$/.test(id) ? id : JSON.stringify(id));
+
+/** What a tool adds to a drawing: points at places, curves and constraints as code, e.g. `line("p1", "p2")`. */
+export interface Additions {
+  points?: Readonly<Record<string, readonly number[]>>;
+  curves?: Readonly<Record<string, string>>;
+  constraints?: readonly string[];
+}
+
+const itemsOf = (node: ObjectExpression | ArrayExpression): { start: number; end: number }[] => (node.type === "ObjectExpression" ? node.properties : node.elements.filter((e): e is NonNullable<typeof e> => !!e));
+
+/**
+ * The edits that add points, curves and constraints to a drawing, each on its own line after the
+ * last of its section, so that concurrent additions merge (research/28, "A drawing in code"). A
+ * section the drawing lacks is added, and so is the argument of a bare `drawing()`. A drawing whose
+ * argument isn't an object literal, e.g. a variable, gets none.
+ */
+export function addEdits(code: DrawingCode, source: string, add: Additions): Edit[] {
+  const lines: Record<Section, string[]> = {
+    points: Object.entries(add.points ?? {}).map(([id, p]) => `${printKey(id)}: ${printPoint(p)}`),
+    curves: Object.entries(add.curves ?? {}).map(([id, c]) => `${printKey(id)}: ${c}`),
+    constraints: [...(add.constraints ?? [])],
+  };
+  const wanted = SECTIONS.filter((s) => lines[s].length);
+  if (!wanted.length) return [];
+  const brackets = (s: Section) => (s === "constraints" ? ["[", "]"] : ["{", "}"]);
+  /** Sections written whole, on lines of their own, indented by `indent`. */
+  const whole = (sections: readonly Section[], indent: string) => sections.map((s) => `${indent}${s}: ${brackets(s)[0]}\n${lines[s].map((l) => `${indent}  ${l},`).join("\n")}\n${indent}${brackets(s)[1]},`).join("\n");
+  const base = indentOf(source, code.call.start);
+  const arg = code.argument;
+  if (!arg) {
+    if (code.node.arguments.length) return [];
+    return [{ start: code.call.end - 1, end: code.call.end - 1, text: `{\n${whole(wanted, `${base}  `)}\n${base}}` }];
+  }
+  if (!arg.properties.length) return [{ start: arg.start, end: arg.end, text: `{\n${whole(wanted, `${base}  `)}\n${base}}` }];
+  const edits: Edit[] = [];
+  const multiline = (node: { start: number }, first: { start: number }) => source.slice(node.start, first.start).includes("\n");
+  const propIndent = multiline(arg, arg.properties[0]!) ? indentOf(source, arg.properties[0]!.start) : undefined;
+  /** Missing sections, inserted after the last property of the argument, together. */
+  const missing: Section[] = [];
+  for (const s of wanted) {
+    const node = code.sections[s];
+    if (!node) {
+      missing.push(s);
+      continue;
+    }
+    const items = itemsOf(node);
+    const last = items.at(-1);
+    if (!last) {
+      const indent = indentOf(source, node.start);
+      edits.push({ start: node.start + 1, end: node.end - 1, text: `\n${lines[s].map((l) => `${indent}  ${l},`).join("\n")}\n${indent}` });
+      continue;
+    }
+    const indent = multiline(node, items[0]!) ? indentOf(source, items[0]!.start) : undefined;
+    edits.push({ start: last.end, end: last.end, text: lines[s].map((l) => (indent === undefined ? `, ${l}` : `,\n${indent}${l}`)).join("") });
+  }
+  if (missing.length) {
+    const end = arg.properties.at(-1)!.end;
+    const text = propIndent === undefined ? missing.map((s) => `, ${s}: ${brackets(s)[0]} ${lines[s].join(", ")} ${brackets(s)[1]}`).join("") : `,\n${whole(missing, propIndent).replace(/,$/, "")}`;
+    edits.push({ start: end, end, text });
+  }
+  return edits;
+}
+
+/** The leading string arguments of a call: a curve's points, a constraint's ids. */
+const stringArgs = (call: CallExpression | undefined): { value: string; node: Expression }[] => {
+  const out: { value: string; node: Expression }[] = [];
+  for (const a of call?.arguments ?? []) {
+    if (a.type !== "Literal" || typeof a.value !== "string") break;
+    out.push({ value: a.value, node: a });
+  }
+  return out;
+};
+
+/** Edits that remove items of a list, its elements or properties, with their separators; runs of removed items go as one. */
+function removeItems(items: readonly { start: number; end: number }[], remove: (i: number) => boolean, container: Span): Edit[] {
+  const edits: Edit[] = [];
+  for (let i = 0; i < items.length; i++) {
+    if (!remove(i)) continue;
+    let j = i;
+    while (j + 1 < items.length && remove(j + 1)) j++;
+    if (j + 1 < items.length) edits.push({ start: items[i]!.start, end: items[j + 1]!.start, text: "" });
+    else if (i > 0) edits.push({ start: items[i - 1]!.end, end: items[j]!.end, text: "" });
+    else edits.push({ start: container.start + 1, end: container.end - 1, text: "" });
+    i = j;
+  }
+  return edits;
+}
+
+/** What deleting an item takes with it: a point its curves, a curve the points nothing else uses, and either the constraints on what goes. */
+export function deletion(code: DrawingCode, item: DrawingItem): { points: Set<string>; curves: Set<string>; constraints: Set<number> } {
+  const curvePoints = new Map([...code.curves].map(([id, c]) => [id, stringArgs(c.call).map((a) => a.value)]));
+  const points = new Set<string>(item.kind === "point" ? [item.id] : []);
+  const curves = new Set<string>(item.kind === "curve" ? [item.id] : []);
+  const constraints = new Set<number>(item.kind === "constraint" ? [item.index] : []);
+  for (const [id, ps] of curvePoints) if (ps.some((p) => points.has(p))) curves.add(id);
+  for (const id of curves) for (const p of curvePoints.get(id) ?? []) if (code.points.has(p) && ![...curvePoints].some(([other, ps]) => !curves.has(other) && ps.includes(p))) points.add(p);
+  (code.constraints ?? []).forEach((c, i) => {
+    if (stringArgs(c.call).some((a) => points.has(a.value) || curves.has(a.value))) constraints.add(i);
+  });
+  return { points, curves, constraints };
+}
+
+/** The edits that delete an item with what goes with it (`deletion`). */
+export function deleteEdits(code: DrawingCode, item: DrawingItem): Edit[] {
+  const gone = deletion(code, item);
+  const edits: Edit[] = [];
+  const { points, curves, constraints } = code.sections;
+  if (points?.type === "ObjectExpression") edits.push(...removeItems(points.properties, (i) => gone.points.has(propertyKey(points.properties[i]!) ?? ""), points));
+  if (curves?.type === "ObjectExpression") edits.push(...removeItems(curves.properties, (i) => gone.curves.has(propertyKey(curves.properties[i]!) ?? ""), curves));
+  if (constraints && code.constraints) edits.push(...removeItems(code.constraints.map((c) => c.span), (i) => gone.constraints.has(i), constraints));
+  return edits;
+}
+
+/** Relations of points alone, which a merge of their points leaves saying nothing, e.g. `horizontal("a", "a")`. */
+const POINT_RELATIONS = new Set(["horizontal", "vertical", "distance", "horizontalDistance", "verticalDistance", "symmetric"]);
+
+/**
+ * The edits that merge point `drop` into point `keep` (research/28, "Coincident"): `drop` is no more,
+ * its uses in curves and constraints are `keep`'s, and relations of the two points alone go.
+ */
+export function mergeEdits(code: DrawingCode, analysis: Analysis, keep: string, drop: string): Edit[] {
+  const section = code.sections.points;
+  if (keep === drop || section?.type !== "ObjectExpression" || !code.points.has(drop) || !code.points.has(keep)) return [];
+  const edits = removeItems(section.properties, (i) => propertyKey(section.properties[i]!) === drop, section);
+  const rename = (call: CallExpression | undefined) => stringArgs(call).flatMap((a) => (a.value === drop ? [{ start: a.node.start, end: a.node.end, text: JSON.stringify(keep) }] : []));
+  for (const c of code.curves.values()) edits.push(...rename(c.call));
+  const pointless = (code.constraints ?? []).map((c) => {
+    const kind = c.call?.callee.type === "Identifier" ? (analysis.imports.get(c.call.callee.name) ?? c.call.callee.name) : "";
+    const refs = stringArgs(c.call).map((a) => (a.value === drop ? keep : a.value));
+    return POINT_RELATIONS.has(kind) && refs.length >= 2 && refs.slice(0, 2).every((r) => r === keep);
+  });
+  if (code.constraints && code.sections.constraints) edits.push(...removeItems(code.constraints.map((c) => c.span), (i) => pointless[i]!, code.sections.constraints));
+  (code.constraints ?? []).forEach((c, i) => pointless[i] || edits.push(...rename(c.call)));
+  return edits;
+}
+
+/** The edits that make curve `id` a construction curve, or one no more. */
+export function constructionEdits(code: DrawingCode, id: string): Edit[] {
+  const call = code.curves.get(id)?.call;
+  const last = call?.arguments.at(-1);
+  if (!call || !last) return [];
+  if (last.type === "ObjectExpression") {
+    const props = last.properties;
+    const index = props.findIndex((p) => p.type === "Property" && propertyKey(p) === "construction");
+    if (index < 0) return props.length ? [{ start: props.at(-1)!.end, end: props.at(-1)!.end, text: ", construction: true" }] : [{ start: last.start, end: last.end, text: "{ construction: true }" }];
+    if (props.length > 1) return removeItems(props, (i) => i === index, last);
+    const before = call.arguments.at(-2);
+    return before ? [{ start: before.end, end: last.end, text: "" }] : [];
+  }
+  return [{ start: last.end, end: last.end, text: ", { construction: true }" }];
 }

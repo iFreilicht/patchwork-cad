@@ -82,6 +82,15 @@ export function extentOf(d: Drawing, at: Positions, also: P2[] = []): { min: P2;
   return { min: [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1]))], max: [Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))] };
 }
 
+/**
+ * What a sketch shows on its plane, which the sketch mode looks at: its drawing with its labels, which may be placed
+ * away from what they measure; an empty one shows the face it is on, else the plane around its origin.
+ */
+export function shownExtent(d: Drawing, at: Positions, face?: { min: P2; max: P2 }): { min: P2; max: P2 } {
+  const labels = d.constraints.flatMap((c) => (isPlace(c?.at) ? [c.at] : []));
+  return extentOf(d, at, labels) ?? face ?? { min: [-10, -10], max: [10, 10] };
+}
+
 /** A glyph of a relation (`fix`, `horizontal`, …): what it shows and where, beside a curve or a point, the `out` way from it. */
 export interface Glyph {
   index: number;
@@ -133,7 +142,7 @@ export function glyphsOf(d: Drawing, at: Positions): Glyph[] {
   return out;
 }
 
-/** A dimension as drawn: its lines, arrowheads at the ends of its line, and its label's place, on the plane. */
+/** A dimension as drawn: its lines (its extension lines to what it measures among them), arrowheads at the ends of its line, and its label's place, on the plane. */
 export interface DimensionShape {
   index: number;
   lines: [P2, P2][];
@@ -242,6 +251,16 @@ function shapeOf(d: Drawing, index: number, at: Positions, value: number | undef
       };
       const arc = arcOf(a1, a1 + sweep);
       const lines = arc.slice(1).map((p, i) => [arc[i]!, p] as [P2, P2]);
+      // A leg whose arc's end lies off its line has a line on from the line's nearer end to a little past the arc, as a linear dimension's.
+      for (const l of [l1, l2]) {
+        if (len(sub(l.to, l.from)) < 1e-12) continue;
+        const u = unit(sub(l.to, l.from));
+        const [s1, s2] = [dot(sub(l.from, center), u), dot(sub(l.to, center), u)];
+        const [near, far] = [Math.min(s1, s2), Math.max(s1, s2)];
+        const tol = 1e-9 * Math.max(1, r);
+        if (r > far + tol) lines.push([add(center, mul(u, far)), add(center, mul(u, r + ext))]);
+        else if (r < near - tol) lines.push([add(center, mul(u, near)), add(center, mul(u, Math.max(0, r - ext)))]);
+      }
       if (given) {
         // A label beyond the arc's ends is reached by the arc, on from the nearer end.
         const s = Math.sign(sweep) || 1;

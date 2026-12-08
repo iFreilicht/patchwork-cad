@@ -158,6 +158,9 @@ export const editorView = (page: Page) => page.locator(".cad-model--editor");
 export const timelineEntry = (page: Page, name: string) => page.locator(`.cad-editor__entry[data-name="${name}"]`);
 export const dialog = (page: Page) => page.locator(".cad-editor__dialog");
 
+/** The sketch mode's palette (research/28, "The sketch mode"), in place of the sketch's dialog. */
+export const palette = (page: Page) => page.locator(".cad-editor__palette");
+
 /** Picks the visible entity of `kind` whose centroid is nearest to `near`, by clicking it. */
 export async function pickNear(page: Page, kind: EntityKind, near: [number, number, number], body?: string): Promise<Entity> {
   const candidates = (await entities(page, kind)).filter((e) => !body || e.body === body);
@@ -250,6 +253,12 @@ export const toolbarButton = (page: Page, label: string) => ({
   },
 });
 
+/** Leaves the sketch mode, which a new sketch enters once its plane is picked (research/28, "The sketch mode"), for the sketch's dialog. */
+export async function finishSketch(page: Page): Promise<void> {
+  await page.locator(".cad-editor__toolbar").getByRole("button", { name: "Finish Sketch" }).click();
+  await expect(page.locator(".cad-model--editor")).toHaveAttribute("data-sketching", "");
+}
+
 /** An example model of the feature library (src/features/examples), with `replace` applied to it. */
 export function exampleSource(name: "m1" | "m3" | "m4", replace: [string, string][] = []): string {
   let source = readFileSync(join(CAD_DIR, "..", "features", "examples", `${name}.js`), "utf8");
@@ -287,6 +296,19 @@ export async function clickHome(page: Page): Promise<void> {
   await expandViewCube(viewer(page));
   await viewer(page).getByRole("button", { name: "Home view" }).click();
   await expect(viewer(page)).toHaveAttribute("data-turning", "false");
+}
+
+interface OnScreenHook {
+  cadViewer: { onScreen(points: [number, number, number][]): { inView: boolean; fill: number; center: [number, number]; clipped: boolean } };
+}
+
+/**
+ * Where world points are on the screen: whether all are in the view, the middle of their box in
+ * normalized device coordinates (the view's middle is [0, 0]), and how much of the view's width or
+ * height they span, whichever is more.
+ */
+export async function onScreen(page: Page, points: [number, number, number][]): Promise<{ inView: boolean; fill: number; center: [number, number] }> {
+  return viewer(page).evaluate((el, p) => (el as unknown as OnScreenHook).cadViewer.onScreen(p), points);
 }
 
 /** The direction from the orbit target to the camera. */

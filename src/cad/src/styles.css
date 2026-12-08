@@ -526,7 +526,8 @@
   font-size: 12px;
 }
 
-.cad-editor__dialog {
+.cad-editor__dialog,
+.cad-editor__palette {
   position: absolute;
   /* Over the pins in the view. */
   z-index: 2;
@@ -2202,12 +2203,6 @@
   color: var(--cad-model-accent-text);
 }
 
-.cad-editor__drawing-fields {
-  display: grid;
-  gap: 6px;
-  justify-items: start;
-}
-
 .cad-editor__dimensions {
   display: grid;
   gap: 4px;
@@ -2403,4 +2398,59 @@
 .cad-sketch__label text {
   fill: var(--dimension);
   font-variant-numeric: tabular-nums;
+}
+
+/* A tool in use (research/28, "Drawing and constraining"): a crosshair, and what it would make drawn dashed in the accent. */
+.cad-editor__stage:has(> .cad-sketch--tool) .cad-model__viewer > canvas,
+.cad-sketch--tool .cad-sketch__point,
+.cad-sketch--tool .cad-sketch__hit,
+.cad-sketch--tool .cad-sketch__label {
+  cursor: crosshair;
+}
+
+.cad-sketch__preview {
+  pointer-events: none;
+}
+
+/* With Shift, Ctrl or ⌘ held, presses go through what is drawn to the view, which pans with them. */
+.cad-sketch--pan .cad-sketch__point,
+.cad-sketch--pan .cad-sketch__hit,
+.cad-sketch--pan .cad-sketch__label,
+.cad-sketch--pan .cad-sketch__glyph {
+  pointer-events: none;
+}
+
+.cad-sketch__preview-curve {
+  fill: none;
+  stroke: var(--cad-sketch-free);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+
+.cad-sketch__preview-curve--construction {
+  stroke: var(--cad-sketch-construction);
+}
+
+.cad-sketch__preview-point {
+  fill: var(--cad-model-panel);
+  stroke: var(--cad-sketch-free);
+  stroke-width: 1.5;
+}
+
+.cad-sketch__cursor > circle {
+  fill: var(--cad-sketch-free);
+}
+
+.cad-sketch__cursor rect {
+  fill: var(--cad-model-panel);
+  stroke: var(--cad-sketch-free);
+}
+
+.cad-sketch__cursor text {
+  fill: var(--cad-sketch-free);
+  font-size: 10px;
+}
+
+.cad-sketch__dimension--preview {
+  opacity: 0.8;
 }

@@ -44,7 +44,7 @@ test("a sketch's profile can be text, in the editor's fonts; its dialog types it
   await expect(dialog(page)).toHaveAttribute("data-feature", "sketch2");
   await dialog(page).getByLabel("Profile kind", { exact: true }).selectOption("text");
   await expect.poll(() => modelSource(page)).toContain('const sketch2 = sketch({ plane: plane("XY"), profile: text("Text", { size: 10 }) });');
-  expect(await modelSource(page)).toMatch(/import \{ sketch, plane, rect, extrude, text \} from "@patchwork-cad\/features";/);
+  expect(await modelSource(page)).toMatch(/import \{ sketch, plane, rect, extrude, drawing, text \} from "@patchwork-cad\/features";/);
   await expect(timelineEntry(page, "sketch2")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
   await expect(dialog(page).locator(".cad-editor__problem")).toHaveCount(0);
   // About as tall as Liberation Sans's capitals, 0.688 em; the e dips a little below the baseline.

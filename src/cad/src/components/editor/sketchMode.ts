@@ -14,7 +14,7 @@ import type { Span } from "../../model/analyze.ts";
 import type { CameraState } from "../../types.ts";
 import type { Model } from "../createModel.ts";
 import type { ViewerApi } from "../Viewer.tsx";
-import { extentOf, isPlace, onPlane, type P2 } from "./sketchGeometry.ts";
+import { isPlace, onPlane, shownExtent, type P2 } from "./sketchGeometry.ts";
 import { loadSolver, solverReady } from "./solver.ts";
 import type { Editor } from "./state.ts";
 
@@ -46,6 +46,11 @@ export interface SketchMode {
   solveMs: Accessor<number[]>;
   /** What the status bar says: the freedom left, or why the sketch fails. */
   status: Accessor<string | undefined>;
+  /** Asks the palette to focus the selected dimension's value once it can be typed, e.g. for a new one (research/28, "Dimensions are expression fields"). */
+  focusValue(): void;
+  /** The dimension whose value the palette is to focus, until it did. */
+  focusing: Accessor<number | undefined>;
+  focused(): void;
   enter(name: string): void;
   finish(): void;
 }
@@ -53,7 +58,7 @@ export interface SketchMode {
 /** How much more than a drawing the camera shows around it. */
 const MARGIN = 1.4;
 
-export function createSketchMode(o: { editor: Editor; model: Model; viewer: () => ViewerApi | undefined; goTo(camera: CameraState): void }): SketchMode {
+export function createSketchMode(o: { editor: Editor; model: Model; viewer: () => ViewerApi | undefined; goTo(camera: CameraState): void; checkpoint(): void }): SketchMode {
   const { editor, model } = o;
   const name = editor.sketching;
   const trace = createMemo(() => (name() === undefined ? undefined : model.trace().find((t) => t.name === name())));
@@ -72,8 +77,10 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
     const key = all?.[index]?.key;
     return key === undefined ? undefined : { key, nth: all!.slice(0, index).filter((c) => c.key === key).length };
   };
+  const [focusing, setFocusing] = createSignal<number>();
   const setSelected = (item: DrawingItem | undefined) => {
     selectedKey = item?.kind === "constraint" ? keyAt(item.index) : undefined;
+    if (item?.kind !== "constraint" || item.index !== focusing()) setFocusing(undefined);
     setSelectedItem(item);
   };
   const [hovered, setHovered] = createSignal<DrawingItem>();
@@ -143,12 +150,9 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
 
   let before: CameraState | undefined;
   let looked = false;
-  /** Looks at the plane, square to it, at the drawing's extent. */
+  /** Looks at the plane, square to it, at what the sketch shows (`shownExtent`). */
   const lookAt = (s: ShownDrawing) => {
-    const at = solvedOf(s);
-    // The labels too, which may be placed away from what they measure.
-    const labels = s.drawing.constraints.flatMap((c) => (isPlace(c?.at) ? [c.at] : []));
-    const e = extentOf(s.drawing, at, labels) ?? { min: [-10, -10] as P2, max: [10, 10] as P2 };
+    const e = shownExtent(s.drawing, solvedOf(s), s.face);
     const size = Math.max(20, (e.max[0] - e.min[0]) * MARGIN, (e.max[1] - e.min[1]) * MARGIN);
     const center = onPlane(s.frame, [(e.min[0] + e.max[0]) / 2, (e.min[1] + e.max[1]) / 2]);
     // The view keeps the world's z up: tilted a hair towards the plane's -y, a plane square to z shows its x to the right and its y up, as a vertical plane whose y is z does anyway.
@@ -167,6 +171,18 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
       untrack(() => lookAt(s));
     }
   });
+  // Another plane, e.g. a new sketch's picked as the mode starts or one written in the code, is looked at in turn.
+  const frameKey = createMemo(() => JSON.stringify(shown()?.frame ?? null));
+  createEffect(
+    on(
+      frameKey,
+      () => {
+        const s = untrack(shown);
+        if (s && looked && untrack(name) !== undefined) untrack(() => lookAt(s));
+      },
+      { defer: true },
+    ),
+  );
   createEffect(
     on(name, (n, previous) => {
       if (n !== undefined && previous === undefined) {
@@ -215,6 +231,7 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
       setLabel({ index: item.index, at: to });
       if (!done) return;
       dragging = undefined;
+      o.checkpoint();
       const changed = editor.editFeature(n, (call, analysis) => {
         const c = drawingCode(call, analysis);
         return c ? labelEdit(c, item.index, to) : [];
@@ -241,6 +258,7 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
     const moved = (a: readonly number[] | undefined, b: readonly number[] | undefined) => !a || !b || Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!) > 1e-6;
     const points = Object.fromEntries(Object.entries(next.points).filter(([id, p]) => moved(p, start.points[id])));
     const radii = Object.fromEntries(Object.entries(next.radii).filter(([id, r]) => Math.abs(r - (start.radii[id] ?? r)) > 1e-6));
+    o.checkpoint();
     const changed = editor.editFeature(n, (call, analysis, source) => {
       const c = drawingCode(call, analysis);
       return c ? positionEdits(c, source, points, radii) : [];
@@ -320,6 +338,12 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
     },
     solveMs,
     status,
+    focusValue() {
+      const s = selected();
+      setFocusing(s?.kind === "constraint" ? s.index : undefined);
+    },
+    focusing,
+    focused: () => setFocusing(undefined),
     enter: (n) => editor.setSketching(n),
     finish: () => editor.setSketching(undefined),
   };

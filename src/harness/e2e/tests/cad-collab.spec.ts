@@ -6,6 +6,7 @@
 import {
   CAD_MODULES,
   chooseField,
+  finishSketch,
   versionChips,
   dialog,
   editorView,
@@ -123,10 +124,11 @@ test("M1: forms and picks in the editor, code in its code pane, references survi
   await setField(a, "Distance", "1");
 
   // A sketches a circle on the front face right of the notch and joins a boss.
+  // A new sketch asks for its plane, and its face picked, enters the sketch mode; finished, its dialog has the profile kinds.
   await toolbarButton(a, "Sketch").click();
   await expect(dialog(a)).toHaveAttribute("data-feature", "sketch3");
-  await dialog(a).getByRole("button", { name: "Select faces" }).click();
   await pickNear(a, "face", [54, 0, 10], "chamfer1");
+  await finishSketch(a);
   await expect(dialog(a).locator(".cad-editor__chip")).toHaveCount(1);
   await chooseField(a, "Profile kind", "circle");
   await setField(a, "center x", "w - 6");
@@ -189,8 +191,8 @@ test("M3: ribs in a loop are a Custom Script; picks into it survive moving and a
   await pickNear(a, "edge", [30, 0, 50], "fillet1");
   await setField(a, "Distance", "1");
   await toolbarButton(a, "Sketch").click();
-  await dialog(a).getByRole("button", { name: "Select faces" }).click();
   await pickNear(a, "face", [30, 0, 29], "chamfer1");
+  await finishSketch(a);
   await chooseField(a, "Profile kind", "circle");
   await setField(a, "center x", "w / 2");
   await setField(a, "center y", "(t + H) / 2");

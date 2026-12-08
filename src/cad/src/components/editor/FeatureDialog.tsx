@@ -33,7 +33,11 @@ function isExpression(text: string): boolean {
  * and so does closing its dialog. Escape restores the value from before the edit. An empty field,
  * only allowed with `allowEmpty`, commits on Enter or blur.
  */
-export function ExpressionInput(props: { value: string; placeholder?: string; label: string; onCommit: (text: string) => boolean; disabled?: boolean; allowEmpty?: boolean }) {
+/**
+ * An expression field. With `onLeave`, Enter also leaves it, once what it holds is committed, and
+ * calls `onLeave`; Escape restoring the value leaves it too.
+ */
+export function ExpressionInput(props: { value: string; placeholder?: string; label: string; onCommit: (text: string) => boolean; disabled?: boolean; allowEmpty?: boolean; focus?: boolean; onFocused?: () => void; onLeave?: (() => void) | undefined }) {
   let input!: HTMLInputElement;
   const [invalid, setInvalid] = createSignal(false);
   /** The value when the field got the focus. */
@@ -44,6 +48,13 @@ export function ExpressionInput(props: { value: string; placeholder?: string; la
   createEffect(() => {
     const value = props.value;
     if (document.activeElement !== input) input.value = value;
+  });
+  // Focused when asked, after it has its value, once it can be typed in, with its text selected to type over.
+  createEffect(() => {
+    if (!props.focus || props.disabled) return;
+    input.focus();
+    input.select();
+    props.onFocused?.();
   });
   const commit = (text: string, live: boolean) => {
     const empty = text === "";
@@ -64,12 +75,20 @@ export function ExpressionInput(props: { value: string; placeholder?: string; la
       onFocus={() => (before = props.value)}
       onInput={() => commit(input.value.trim(), true)}
       onKeyDown={(e) => {
-        if (e.key === "Enter") commit(input.value.trim(), false);
+        if (e.key === "Enter") {
+          commit(input.value.trim(), false);
+          // Text that isn't a value stays, marked, to be mended.
+          if (props.onLeave && !invalid()) {
+            input.blur();
+            props.onLeave();
+          }
+        }
         // Restoring the value is what Escape does here; with nothing to restore, it closes the dialog.
         if (e.key === "Escape" && input.value !== before) {
           e.preventDefault();
           input.value = before;
           commit(before, false);
+          if (props.onLeave) input.blur();
         }
       }}
       onBlur={() => {
@@ -1405,6 +1424,11 @@ export function FeatureDialog(props: { editor: Editor; entry: FeatureEntry; onEd
         <button class="cad-editor__button" onClick={() => props.onEditCode()}>
           Edit code
         </button>
+        <Show when={props.entry.type === "sketch" && calleeName(propNode(props.entry.call, "profile")) === "drawing"}>
+          <button class="cad-editor__button" disabled={disabled() || !props.entry.trace} onClick={() => props.editor.setSketching(props.entry.name)}>
+            Edit Sketch
+          </button>
+        </Show>
         <EditDocuments editor={props.editor} documents={props.documents} />
         <Show
           when={confirmDelete()}

@@ -5,7 +5,7 @@
  *   CAD_MEASURE=1 pnpm test:e2e --workers=1 cad-measure-sketch
  */
 import type { Page } from "@playwright/test";
-import { CAD_MODULES, cameraDirection, createModel, dialog, editorView, setModelSource, timelineEntry } from "../cad.ts";
+import { CAD_MODULES, cameraDirection, createModel, dialog, editorView, palette, setModelSource, timelineEntry } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
 import { bootToFrame } from "../ui.ts";
 
@@ -65,7 +65,7 @@ for (const n of [25, 80])
     await timelineEntry(page, "sketch1").click();
     await dialog(page).getByRole("button", { name: "Edit Sketch" }).click();
     await expect(editorView(page)).toHaveAttribute("data-sketching", "sketch1");
-    await expect(dialog(page)).toHaveAttribute("aria-label", "Sketch sketch1");
+    await expect(palette(page)).toHaveAttribute("data-sketch", "sketch1");
     await expect(overlay(page).locator('[data-item="point:b0"]')).toBeVisible();
     // The camera has turned to look at the plane.
     await expect.poll(() => cameraDirection(page).then((d) => d[2]), { timeout: 10_000 }).toBeGreaterThan(0.999);

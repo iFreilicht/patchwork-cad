@@ -114,6 +114,8 @@ export interface ShownDrawing {
   free: { points: string[]; curves: string[] };
   /** Why the sketch failed, e.g. its conflicting constraints. */
   failed: string | undefined;
+  /** The extent on its plane of the face it is on, if its plane is one, which the sketch mode looks at while the drawing is empty. */
+  face?: { min: [number, number]; max: [number, number] };
 }
 
 /** One executed feature call, from the feature library's trace. */

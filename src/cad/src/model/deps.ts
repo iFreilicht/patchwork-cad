@@ -102,7 +102,7 @@ export function bound(pattern: Pattern | null | undefined, out: AnyNode[] = []):
 }
 
 /** Identifiers in binding positions anywhere inside `node`. */
-function bindings(node: AnyNode): Set<AnyNode> {
+export function bindings(node: AnyNode): Set<AnyNode> {
   const out = new Set<AnyNode>();
   const visit = (n: AnyNode) => {
     if (n.type === "VariableDeclarator") for (const id of bound(n.id)) out.add(id);

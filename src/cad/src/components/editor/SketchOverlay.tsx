@@ -5,12 +5,13 @@
  * construction dashed, conflicting red; free points hollow. Hovering, clicking and dragging what is
  * drawn is reported in the plane's coordinates.
  */
-import { createMemo, createSignal, Index, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show } from "solid-js";
 import type { Positions } from "@patchwork-cad/features/drawing";
 import type { ShownDrawing } from "../../kernel/protocol.ts";
 import { itemKey, type DrawingItem } from "../../model/drawing.ts";
 import type { ViewerApi } from "../Viewer.tsx";
-import { curvePoints, dimensionOf, glyphsOf, inPlane, isPlace, onPlane, standoffOf, type P2 } from "./sketchGeometry.ts";
+import { curvePoints, dimensionOf, glyphsOf, inPlane, isPlace, onPlane, standoffOf, type DimensionShape, type P2 } from "./sketchGeometry.ts";
+import type { Preview, ToolPointer } from "./sketchTools.ts";
 
 export interface SketchOverlayProps {
   api: ViewerApi;
@@ -23,13 +24,23 @@ export interface SketchOverlayProps {
   hovered: DrawingItem | undefined;
   onHover(item: DrawingItem | undefined): void;
   onSelect(item: DrawingItem): void;
+  /** A double click on a dimension's label, which edits its value. */
+  onEdit?(item: DrawingItem): void;
   /** A drag of a point, a curve or a dimension's label, where it started and where it is, on the plane; `done` when released. */
   onDrag(item: DrawingItem, from: P2, to: P2, done: boolean): void;
   /** A drag that ends without its release: Escape, a cancelled pointer, or the drawing gone from the view. */
   onCancel(): void;
   /** How long drags' solves took, for tests and measurements. */
   solveMs?: number[];
+  /**
+   * A tool in use (research/28, "Drawing and constraining"): presses on the view are its, not the
+   * view's or the drawing's, and what it would make is drawn over the drawing.
+   */
+  tool?: { preview: Preview | undefined; onMove(p: ToolPointer): void; onDown(p: ToolPointer): void; onUp(p: ToolPointer, dragged: boolean): void } | undefined;
 }
+
+/** How far from the pointer counts as at it, for snapping and picking, in CSS pixels. */
+const REACH = 8;
 
 /** How far the pointer moves before a press is a drag, in CSS pixels. */
 const SLOP = 3;
@@ -72,16 +83,120 @@ export function SketchOverlay(props: SketchOverlayProps) {
   });
   const state = (id: string) => (conflicting().has(id) ? "conflicting" : !solved() || free().has(id) ? "free" : "fixed");
   const is = (item: DrawingItem, which: DrawingItem | undefined) => !!which && itemKey(which) === itemKey(item);
+  /** Selected, or picked by a tool. */
+  const chosen = (item: DrawingItem) => is(item, props.selected) || !!props.tool?.preview?.picked.some((p) => is(item, p));
 
   // ---------- pointer ----------
 
   let press: { item: DrawingItem; x: number; y: number; from: P2; draggable: boolean; dragging: boolean; target: Element; pointer: number } | undefined;
-  const planeAt = (e: PointerEvent): P2 | undefined => {
-    const p = props.api.planePoint(e.clientX, e.clientY, frame().origin, frame().normal);
+  const planeAtXY = (x: number, y: number): P2 | undefined => {
+    const p = props.api.planePoint(x, y, frame().origin, frame().normal);
     return p ? inPlane(frame(), p) : undefined;
   };
+  const planeAt = (e: PointerEvent): P2 | undefined => planeAtXY(e.clientX, e.clientY);
+
+  // ---------- a tool's pointer ----------
+
+  let svg!: SVGSVGElement;
+  /** The pointer on the plane, for a tool: where, how far REACH pixels go there, and whether Ctrl or ⌘ suppresses inference. */
+  const toolPointer = (e: PointerEvent | MouseEvent): ToolPointer | undefined => {
+    const at = planeAtXY(e.clientX, e.clientY);
+    const beside = planeAtXY(e.clientX + REACH, e.clientY);
+    return at && beside ? { at, tol: Math.hypot(beside[0] - at[0], beside[1] - at[1]), suppress: e.ctrlKey || e.metaKey } : undefined;
+  };
+  /** The dimension whose label `target` is in. */
+  const dimensionAt = (target: EventTarget | null): number | undefined => {
+    const key = target instanceof Element ? target.closest(".cad-sketch__label")?.closest("[data-item]")?.getAttribute("data-item") : undefined;
+    const m = key ? /^constraint:(\d+)$/.exec(key) : undefined;
+    return m ? Number(m[1]) : undefined;
+  };
+  // While Shift, Ctrl or ⌘ is held, what is drawn lets presses through to the view, whose controls pan with them, as outside the mode.
+  const [panKey, setPanKey] = createSignal(false);
+  const onKey = (e: KeyboardEvent | PointerEvent) => setPanKey(e.shiftKey || e.ctrlKey || e.metaKey);
+  const offKeys = () => setPanKey(false);
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("keyup", onKey, true);
+  window.addEventListener("pointermove", onKey, true);
+  window.addEventListener("blur", offKeys);
+  onCleanup(() => {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", onKey, true);
+    window.removeEventListener("pointermove", onKey, true);
+    window.removeEventListener("blur", offKeys);
+  });
+  // For tests: where a point of the plane is on the page.
+  const hook = () => ((svg as SVGSVGElement & { cadSketch?: unknown }).cadSketch = {
+    screenPoint(p: P2) {
+      const s = screen(p);
+      const box = svg.getBoundingClientRect();
+      return s && { x: box.left + s.x, y: box.top + s.y };
+    },
+  });
+  createEffect(hook);
+  // Listening while a tool is in use, not anew as its preview changes, which would forget a press: the prop's object is new with each preview.
+  const toolActive = createMemo(() => !!props.tool);
+  createEffect(on(toolActive, (active) => {
+    if (!active) return;
+    const host = svg.parentElement;
+    if (!host) return;
+    // Over the drawing or the view, not over a dialog or the ViewCube.
+    const over = (e: Event) => {
+      const t = e.target as Element;
+      return t === svg || svg.contains(t) || t.matches?.(".cad-model__viewer > canvas");
+    };
+    /** A press of the tool's, or, with `camera`, of the view's, which is the tool's click if it doesn't move. */
+    let pressed: { x: number; y: number; pointer: number; dragged: boolean; camera: boolean; dimension: number | undefined } | undefined;
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0 || !over(e)) return;
+      // A press on the view leaves a field being typed in, e.g. a dimension's value, which commits it, as it does without a tool.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== host) active.blur();
+      // With Shift, Ctrl or ⌘ held, a drag pans the view, as outside the mode; Shift's click is the view's too.
+      if (e.shiftKey) return;
+      const p = toolPointer(e);
+      if (!p) return;
+      const camera = e.ctrlKey || e.metaKey;
+      pressed = { x: e.clientX, y: e.clientY, pointer: e.pointerId, dragged: false, camera, dimension: dimensionAt(e.target) };
+      if (camera) return;
+      e.stopPropagation();
+      e.preventDefault();
+      props.tool?.onDown(p);
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!pressed && !over(e)) return;
+      if (pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) >= SLOP) pressed.dragged = true;
+      const p = toolPointer(e);
+      if (p) props.tool?.onMove(p);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (!pressed || e.pointerId !== pressed.pointer) return;
+      const was = pressed;
+      pressed = undefined;
+      const p = toolPointer(e);
+      const at = p && { ...p, dimension: was.dimension };
+      // The view's: its controls end their pan with this release. A click with Ctrl or ⌘ is the tool's, with inference suppressed.
+      if (was.camera) {
+        if (at && !was.dragged) {
+          props.tool?.onDown(at);
+          props.tool?.onUp(at, false);
+        }
+        return;
+      }
+      e.stopPropagation();
+      if (at) props.tool?.onUp(at, was.dragged);
+    };
+    host.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    onCleanup(() => {
+      host.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+    });
+  }));
   const down = (item: DrawingItem, draggable: boolean) => (e: PointerEvent) => {
-    if (e.button !== 0) return;
+    // A tool's presses are its own; with Shift, Ctrl or ⌘, the view's.
+    if (e.button !== 0 || props.tool || e.shiftKey || e.ctrlKey || e.metaKey) return;
     // The view doesn't orbit or select what is under the sketch.
     e.stopPropagation();
     e.preventDefault();
@@ -188,19 +303,19 @@ export function SketchOverlay(props: SketchOverlayProps) {
   };
 
   return (
-    <svg class="cad-sketch" data-sketch-dof={props.shown.solution?.dof ?? ""} data-solve-ms={(props.solveMs ?? []).map((ms) => ms.toFixed(2)).join(" ")}>
+    <svg ref={svg} class="cad-sketch" classList={{ "cad-sketch--tool": !!props.tool, "cad-sketch--pan": panKey() }} data-sketch-dof={props.shown.solution?.dof ?? ""} data-solve-ms={(props.solveMs ?? []).map((ms) => ms.toFixed(2)).join(" ")}>
       <g class="cad-sketch__dimensions">
         <Index each={dimensions()}>
           {(dim) => {
             const item = (): DrawingItem => ({ kind: "constraint", index: dim().index });
             const label = () => screen(dim().label);
             return (
-              <g class="cad-sketch__dimension" classList={{ "cad-sketch__dimension--driven": dim().driven, "cad-sketch__dimension--selected": is(item(), props.selected), "cad-sketch__dimension--hovered": is(item(), props.hovered), "cad-sketch__dimension--conflicting": statuses()?.[dim().index]?.status === "conflicting" }} data-item={itemKey(item())}>
+              <g class="cad-sketch__dimension" classList={{ "cad-sketch__dimension--driven": dim().driven, "cad-sketch__dimension--selected": chosen(item()), "cad-sketch__dimension--hovered": is(item(), props.hovered), "cad-sketch__dimension--conflicting": statuses()?.[dim().index]?.status === "conflicting" }} data-item={itemKey(item())}>
                 <Index each={dim().lines}>{(line) => <path class="cad-sketch__dimension-line" d={path(line())} />}</Index>
                 <Index each={dim().arrows}>{(a) => <path class="cad-sketch__arrow" d={arrow(a()[0], a()[1])} />}</Index>
                 <Show when={label()}>
                   {(at) => (
-                    <g class="cad-sketch__label" transform={`translate(${at().x.toFixed(1)} ${at().y.toFixed(1)})`} {...handlers(item, true)}>
+                    <g class="cad-sketch__label" transform={`translate(${at().x.toFixed(1)} ${at().y.toFixed(1)})`} {...handlers(item, true)} onDblClick={() => props.onEdit?.(item())}>
                       <rect x={-(dim().text.length * 3.6 + 5)} y={-9} width={dim().text.length * 7.2 + 10} height={18} rx={3} />
                       <text text-anchor="middle" dominant-baseline="central">
                         {dim().text}
@@ -219,7 +334,7 @@ export function SketchOverlay(props: SketchOverlayProps) {
             const item = (): DrawingItem => ({ kind: "curve", id: c().id });
             const d = () => path(c().points);
             return (
-              <g class={`cad-sketch__curve cad-sketch__curve--${state(c().id)}`} classList={{ "cad-sketch__curve--construction": c().construction, "cad-sketch__curve--selected": is(item(), props.selected), "cad-sketch__curve--hovered": is(item(), props.hovered) || related().has(c().id) }} data-item={itemKey(item())}>
+              <g class={`cad-sketch__curve cad-sketch__curve--${state(c().id)}`} classList={{ "cad-sketch__curve--construction": c().construction, "cad-sketch__curve--selected": chosen(item()), "cad-sketch__curve--hovered": is(item(), props.hovered) || related().has(c().id) }} data-item={itemKey(item())}>
                 <path class="cad-sketch__halo" d={d()} />
                 <path class="cad-sketch__stroke" d={d()} />
                 <path class="cad-sketch__hit" d={d()} {...handlers(item, true)} />
@@ -255,7 +370,7 @@ export function SketchOverlay(props: SketchOverlayProps) {
             return (
               <Show when={at()}>
                 {(s) => (
-                  <g class={`cad-sketch__point cad-sketch__point--${state(p().id)}`} classList={{ "cad-sketch__point--selected": is(item(), props.selected), "cad-sketch__point--hovered": is(item(), props.hovered) || related().has(p().id) }} data-item={itemKey(item())} transform={`translate(${s().x.toFixed(1)} ${s().y.toFixed(1)})`} {...handlers(item, true)}>
+                  <g class={`cad-sketch__point cad-sketch__point--${state(p().id)}`} classList={{ "cad-sketch__point--selected": chosen(item()), "cad-sketch__point--hovered": is(item(), props.hovered) || related().has(p().id) }} data-item={itemKey(item())} transform={`translate(${s().x.toFixed(1)} ${s().y.toFixed(1)})`} {...handlers(item, true)}>
                     <circle class="cad-sketch__point-hit" r={8} />
                     <circle class="cad-sketch__point-dot" r={3.5} />
                   </g>
@@ -265,6 +380,59 @@ export function SketchOverlay(props: SketchOverlayProps) {
           }}
         </Index>
       </g>
+      <Show when={props.tool?.preview}>
+        {(preview) => (
+          <g class="cad-sketch__preview">
+            <Index each={preview().curves}>{(c) => <path class="cad-sketch__preview-curve" classList={{ "cad-sketch__preview-curve--construction": !!c().construction }} d={path(c().points)} />}</Index>
+            <Index each={preview().points}>
+              {(p) => (
+                <Show when={screen(p())}>
+                  {(s) => <circle class="cad-sketch__preview-point" cx={s().x} cy={s().y} r={3.5} />}
+                </Show>
+              )}
+            </Index>
+            <Show when={preview().dimension}>{(dim) => <DimensionPreview shape={dim()} path={path} arrow={arrow} screen={screen} />}</Show>
+            <Show when={preview().cursor && screen(preview().cursor!.at)}>
+              {(s) => (
+                <g class="cad-sketch__cursor" transform={`translate(${s().x.toFixed(1)} ${s().y.toFixed(1)})`} data-glyphs={preview().cursor!.glyphs.join(" ")}>
+                  <circle r={3} />
+                  <Index each={preview().cursor!.glyphs}>
+                    {(g, i) => (
+                      <g transform={`translate(${14 + 18 * i} 14)`}>
+                        <rect x={-7.5} y={-7.5} width={15} height={15} rx={3} />
+                        <text text-anchor="middle" dominant-baseline="central">
+                          {g()}
+                        </text>
+                      </g>
+                    )}
+                  </Index>
+                </g>
+              )}
+            </Show>
+          </g>
+        )}
+      </Show>
     </svg>
+  );
+}
+
+/** A dimension a tool would place, at the pointer. */
+function DimensionPreview(props: { shape: DimensionShape; path(points: P2[]): string; arrow(tip: P2, from: P2): string; screen(p: P2): { x: number; y: number } | undefined }) {
+  const label = () => props.screen(props.shape.label);
+  return (
+    <g class="cad-sketch__dimension cad-sketch__dimension--preview">
+      <Index each={props.shape.lines}>{(line) => <path class="cad-sketch__dimension-line" d={props.path(line())} />}</Index>
+      <Index each={props.shape.arrows}>{(a) => <path class="cad-sketch__arrow" d={props.arrow(a()[0], a()[1])} />}</Index>
+      <Show when={label()}>
+        {(at) => (
+          <g class="cad-sketch__label" transform={`translate(${at().x.toFixed(1)} ${at().y.toFixed(1)})`}>
+            <rect x={-(props.shape.text.length * 3.6 + 5)} y={-9} width={props.shape.text.length * 7.2 + 10} height={18} rx={3} />
+            <text text-anchor="middle" dominant-baseline="central">
+              {props.shape.text}
+            </text>
+          </g>
+        )}
+      </Show>
+    </g>
   );
 }

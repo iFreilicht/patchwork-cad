@@ -131,3 +131,10 @@ test("a sketch that solves the same is the earlier one (research/25)", () => {
   expect(build(40, 0.7).map((t) => t.cached)).toEqual([false, true]);
   expect(build(41, 0.7).map((t) => t.cached)).toEqual([false, false]);
 });
+
+test("an empty drawing, as a new sketch has, is a sketch with nothing in it", () => {
+  beginBuild({ lenient: true });
+  const s = sketch({ plane: plane("XY"), profile: drawing() }, { name: "s", variable: true });
+  expect(s.regions).toEqual([]);
+  expect(last().status).toBe("ok");
+});

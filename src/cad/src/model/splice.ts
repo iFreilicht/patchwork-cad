@@ -6,10 +6,10 @@
 import { makesDatum } from "@patchwork-cad/features/schema";
 import { splice } from "@automerge/automerge";
 import type { DocHandle } from "@automerge/automerge-repo";
-import type { AnyNode, ArrayExpression, CallExpression, Expression, Program } from "acorn";
+import type { AnyNode, ArrayExpression, CallExpression, Expression, Identifier, Program } from "acorn";
 import type { CadModelDoc } from "../types.ts";
 import { FEATURES_MODULE, returnedOutputs, type Analysis, type FeatureCall, type Output, type Prop, type Span } from "./analyze.ts";
-import { graph, inputOf as consumedInput, type Graph, type Use } from "./deps.ts";
+import { bindings, graph, inputOf as consumedInput, type Graph, type Use } from "./deps.ts";
 import { lanes } from "./lanes.ts";
 import { timeline, type FeatureEntry, type Timeline } from "./timeline.ts";
 
@@ -135,15 +135,55 @@ export function replaceElement(call: FeatureCall, key: string, index: number, te
 
 /** Identifiers of the given names that are used but not imported, as one import edit. */
 export function ensureImports(analysis: Analysis, names: readonly string[]): Edit[] {
-  const missing = names.filter((n) => !analysis.imports.has(n));
-  if (missing.length === 0) return [];
+  return importEdits(analysis, names.filter((n) => !analysis.imports.has(n)));
+}
+
+/** Specifiers, `angle` or `angle as angle_`, added to the feature library's import, as one edit. */
+function importEdits(analysis: Analysis, specifiers: readonly string[]): Edit[] {
+  if (specifiers.length === 0) return [];
   const declaration = analysis.program.body.find((n) => n.type === "ImportDeclaration" && n.source.value === FEATURES_MODULE);
   if (declaration?.type === "ImportDeclaration") {
     const last = declaration.specifiers[declaration.specifiers.length - 1];
-    if (last) return [{ start: last.end, end: last.end, text: `, ${missing.join(", ")}` }];
+    if (last) return [{ start: last.end, end: last.end, text: `, ${specifiers.join(", ")}` }];
   }
-  return [{ start: 0, end: 0, text: `import { ${missing.join(", ")} } from "${FEATURES_MODULE}";\n` }];
+  return [{ start: 0, end: 0, text: `import { ${specifiers.join(", ")} } from "${FEATURES_MODULE}";\n` }];
 }
+
+/**
+ * The names generated code calls library functions `names` by, and the import edit they need: each
+ * function's own name, unless the model binds that otherwise, e.g. a parameter `angle` of `main`, which
+ * a call `angle(…)` in it would read; then an alias, `angle as angle_` (research/28, "Implementation").
+ */
+export function libraryNames(analysis: Analysis, names: readonly string[]): { local: Map<string, string>; edits: Edit[] } {
+  const own = new Set([...bindings(analysis.program)].map((id) => (id as Identifier).name));
+  for (const n of analysis.program.body) if (n.type === "ImportDeclaration" && n.source.value !== FEATURES_MODULE) for (const s of n.specifiers) own.add(s.local.name);
+  const taken = new Set([...own, ...analysis.imports.keys()]);
+  // And names the model reads, e.g. globals; not keys of properties or members.
+  walk(analysis.program, (n, ancestors) => {
+    const parent = ancestors.at(-1);
+    const key = (parent?.type === "Property" && parent.key === n && !parent.computed && !parent.shorthand) || (parent?.type === "MemberExpression" && parent.property === n && !parent.computed);
+    if (n.type === "Identifier" && !key) taken.add(n.name);
+  });
+  const local = new Map<string, string>();
+  const specifiers: string[] = [];
+  for (const name of new Set(names)) {
+    const imported = [...analysis.imports].find(([l, i]) => i === name && !own.has(l))?.[0];
+    if (imported !== undefined) {
+      local.set(name, imported);
+      continue;
+    }
+    let alias = name;
+    for (let k = 1; taken.has(alias); k++) alias = k === 1 ? `${name}_` : `${name}_${k}`;
+    taken.add(alias);
+    local.set(name, alias);
+    specifiers.push(alias === name ? name : `${name} as ${alias}`);
+  }
+  return { local, edits: importEdits(analysis, specifiers) };
+}
+
+/** Generated code with its calls of library functions renamed to the names `libraryNames` gave them. */
+export const callingBy = (code: string, local: ReadonlyMap<string, string>): string =>
+  [...local].reduce((text, [name, alias]) => (alias === name ? text : text.replace(new RegExp(`(^|[^.\\w$])${name}(?=\\s*\\()`, "g"), `$1${alias}`)), code);
 
 /** Library functions a piece of generated code calls, so that they can be imported. */
 export const usedFunctions = (code: string): string[] => [

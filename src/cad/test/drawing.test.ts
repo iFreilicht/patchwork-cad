@@ -1,7 +1,7 @@
 /** A drawing's code (research/28): where its items are written, and the splices that drags, label moves and fields write. */
 import { expect, test } from "vitest";
 import { analyze } from "../src/model/analyze.ts";
-import { coordinateEdit, drawingCode, itemAt, itemSpan, labelEdit, positionEdits, sampleDrawing, valueEdit } from "../src/model/drawing.ts";
+import { addEdits, constructionEdits, coordinateEdit, deleteEdits, drawingCode, freshId, idsOf, itemAt, itemSpan, labelEdit, mergeEdits, positionEdits, sampleDrawing, valueEdit } from "../src/model/drawing.ts";
 import { applyToText } from "../src/model/splice.ts";
 import { dimensionOf, type P2 } from "../src/components/editor/sketchGeometry.ts";
 import { angle, distance, horizontalDistance, line, type Drawing } from "@patchwork-cad/features/drawing";
@@ -85,4 +85,157 @@ test("a dimension's line runs on to its label where the label lies beyond its ar
   }
   expect(reaches(angle("front", "right", 90, { at: [-10, -10] }))).toBe(true);
   expect(reaches(angle("front", "right", 90, { at: [5, 5] }))).toBe(true);
+});
+
+test("an angle's arc is joined to a line it lies beyond by a line on from the line's nearer end to a little past the arc", () => {
+  const points: Record<string, P2> = { o: [0, 0], a: [40, 0], c: [0, 24], f: [60, 10], g: [60, 30] };
+  const at = { points, radii: {} };
+  const curves = { front: line("o", "a"), left: line("o", "c"), right: line("a", "c"), far: line("f", "g") };
+  // The lines that aren't the arc's, which have an end off its circle about `center` through `label`; rounded.
+  const extensions = (refs: [string, string], label: P2, center: P2) => {
+    const shape = dimensionOf({ points, curves, constraints: [angle(...refs, 90, { at: label })] }, 0, at, 90, false, 6)!;
+    const r = Math.hypot(label[0] - center[0], label[1] - center[1]);
+    const off = (p: P2) => Math.abs(Math.hypot(p[0] - center[0], p[1] - center[1]) - r) > 1e-9;
+    return shape.lines.filter(([p, q]) => off(p) || off(q)).map((l) => l.map((p) => p.map((x) => Number(x.toFixed(6)) + 0)));
+  };
+  const ext = 6 * 0.15;
+  const round = (x: number) => Number(x.toFixed(6));
+  // On both lines: nothing more.
+  expect(extensions(["front", "left"], [5, 5], [0, 0])).toEqual([]);
+  // Beyond both: from each line's end, on along it.
+  const r = Math.hypot(50, 50);
+  expect(extensions(["front", "left"], [50, 50], [0, 0])).toEqual([[[40, 0], [round(r + ext), 0]], [[0, 24], [0, round(r + ext)]]]);
+  // Beyond one's end, on the other side of the meeting point from it: from the end at the meeting point.
+  expect(extensions(["front", "right"], [43, 4], [40, 0])).toEqual([[[40, 0], [round(45 + ext), 0]]]);
+  // Short of a line that starts farther out than the arc: from its nearer end inwards, a little past the arc.
+  expect(extensions(["front", "far"], [63, 4], [60, 0])).toEqual([[[40, 0], [round(65 + ext), 0]], [[60, 10], [60, round(5 - ext)]]]);
+});
+
+/** A sketch whose profile is `profile`, written at the usual depth. */
+const withProfile = (profile: string) => `import { sketch, plane, drawing, line, circle, fix, horizontal, distance } from "@patchwork-cad/features";
+export default function main() {
+  const sketch1 = sketch({
+    plane: plane("XY"),
+    profile: ${profile},
+  });
+  return sketch1;
+}
+`;
+const add = { points: { p1: [1.23456, -2], p2: [3, 4] }, curves: { line1: 'line("p1", "p2")' }, constraints: ['horizontal("line1")'] };
+
+test("a tool's additions go on lines of their own after the last of their section, which is added where the drawing lacks it", () => {
+  // A bare drawing() gets its argument, each section on lines of its own.
+  const bare = withProfile("drawing()");
+  const after = applyToText(bare, addEdits(codeOf(bare), bare, add));
+  expect(after).toContain(`    profile: drawing({
+      points: {
+        p1: [1.2346, -2],
+        p2: [3, 4],
+      },
+      curves: {
+        line1: line("p1", "p2"),
+      },
+      constraints: [
+        horizontal("line1"),
+      ],
+    }),`);
+  // Written on lines, each goes on a line of its own; an empty section is filled; a missing one is added after the others.
+  const lines = withProfile(`drawing({
+      points: {
+        o: [0, 0],
+      },
+      curves: {},
+    })`);
+  const added = applyToText(lines, addEdits(codeOf(lines), lines, add));
+  expect(added).toContain(`      points: {
+        o: [0, 0],
+        p1: [1.2346, -2],
+        p2: [3, 4],
+      },
+      curves: {
+        line1: line("p1", "p2"),
+      },
+      constraints: [
+        horizontal("line1"),
+      ],
+    })`);
+  // Written on one line, it stays on one line.
+  const added2 = applyToText(SOURCE, addEdits(codeOf(SOURCE), SOURCE, add));
+  expect(added2).toContain('points: { o: [0, 0], a: [40.31, -0.2], m: [w / 2, 5], p1: [1.2346, -2], p2: [3, 4] }');
+  expect(added2).toContain('constraints: [fix("o"), horizontal("front"), distance("o", "a", w), diameter("hole", { at: [3, 4] }), horizontal("line1")]');
+  for (const source of [after, added, added2]) expect([...codeOf(source).curves.keys()]).toContain("line1");
+  // A drawing of a variable isn't the editor's to add to.
+  const variable = withProfile("drawing(d)");
+  expect(addEdits(codeOf(variable), variable, add)).toEqual([]);
+});
+
+test("new ids are the first free of their kind, among points and curves", () => {
+  const taken = idsOf(codeOf(SOURCE));
+  taken.add("p1");
+  taken.add("line1");
+  expect([freshId(taken, "p"), freshId(taken, "p"), freshId(taken, "line")]).toEqual(["p2", "p3", "line2"]);
+});
+
+const PLATE = withProfile(`drawing({
+      points: {
+        o: [0, 0],
+        a: [40, 0],
+        b: [40, 24],
+        c: [0, 24],
+        m: [20, 12],
+      },
+      curves: {
+        front: line("o", "a"),
+        right: line("a", "b"),
+        back: line("b", "c"),
+        left: line("c", "o"),
+        hole: circle("m", 4),
+      },
+      constraints: [
+        fix("o"),
+        horizontal("front"),
+        horizontal("back"),
+        distance("o", "a", 40),
+        distance("m", "back", 12),
+        diameter("hole", 8),
+      ],
+    })`);
+
+test("deleting takes what goes with it: a curve its points nothing else uses, a point its curves, and either the constraints on what goes", () => {
+  const code = codeOf(PLATE);
+  const remains = (source: string) => {
+    const c = codeOf(source);
+    return { points: [...c.points.keys()], curves: [...c.curves.keys()], constraints: c.constraints?.map((x) => x.key) };
+  };
+  // The hole takes its centre, and the dimensions on either.
+  expect(remains(applyToText(PLATE, deleteEdits(code, { kind: "curve", id: "hole" })))).toEqual({ points: ["o", "a", "b", "c"], curves: ["front", "right", "back", "left"], constraints: ['fix("o")', 'horizontal("front")', 'horizontal("back")', 'distance("o", "a")'] });
+  // A corner takes the sides on it; their other ends stay, as other sides use them.
+  expect(remains(applyToText(PLATE, deleteEdits(code, { kind: "point", id: "b" })))).toEqual({ points: ["o", "a", "c", "m"], curves: ["front", "left", "hole"], constraints: ['fix("o")', 'horizontal("front")', 'distance("o", "a")', 'diameter("hole")'] });
+  // A side alone takes nothing else but its constraints; the last constraint leaves the list well formed.
+  const back = applyToText(PLATE, deleteEdits(code, { kind: "curve", id: "back" }));
+  expect(remains(back)).toEqual({ points: ["o", "a", "b", "c", "m"], curves: ["front", "right", "left", "hole"], constraints: ['fix("o")', 'horizontal("front")', 'distance("o", "a")', 'diameter("hole")'] });
+  expect(back).toContain(`        horizontal("front"),
+        distance("o", "a", 40),
+        diameter("hole", 8),
+      ],`);
+  expect(remains(applyToText(PLATE, deleteEdits(code, { kind: "constraint", index: 5 }))).constraints).toHaveLength(5);
+});
+
+test("merging points makes the uses of one the other's, and drops relations of the two alone", () => {
+  const source = PLATE.replace('distance("m", "back", 12),', 'distance("m", "back", 12),\n        horizontal("c", "m"),');
+  const a = analyze(source);
+  const code = drawingCode(a.calls.find((c) => c.type === "sketch")!, a)!;
+  const merged = applyToText(source, mergeEdits(code, a, "c", "m"));
+  expect(merged).toContain('hole: circle("c", 4)');
+  expect(merged).toContain('distance("c", "back", 12)');
+  expect(merged).not.toContain("horizontal(\"c\", \"c\")");
+  expect(merged).not.toContain("m: [20, 12]");
+  expect([...codeOf(merged).points.keys()]).toEqual(["o", "a", "b", "c"]);
+});
+
+test("Construction toggles a curve's option, adding or removing its options", () => {
+  const code = codeOf(PLATE);
+  const on = applyToText(PLATE, constructionEdits(code, "front"));
+  expect(on).toContain('front: line("o", "a", { construction: true })');
+  expect(applyToText(on, constructionEdits(codeOf(on), "front"))).toBe(PLATE);
 });

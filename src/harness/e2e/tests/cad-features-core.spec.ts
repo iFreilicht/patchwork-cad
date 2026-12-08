@@ -356,7 +356,9 @@ test("a construction plane from the Construct menu is drawn while open, isn't in
   await toolbarButton(page, "Sketch").click();
   await expect(dialog(page).getByLabel("Origin plane", { exact: true }).locator("option")).toHaveText(["XY", "XZ", "YZ", "offsetPlane1"]);
   await chooseField(page, "Origin plane", "offsetPlane1");
-  await expect.poll(() => modelSource(page)).toMatch(/const sketch3 = sketch\(\{ plane: offsetPlane1, profile: rect/);
+  await expect.poll(() => modelSource(page)).toMatch(/const sketch3 = sketch\(\{ plane: offsetPlane1, profile: drawing\(\) \}\)/);
+  // Its plane chosen, a new sketch enters the sketch mode.
+  await expect(editorView(page)).toHaveAttribute("data-sketching", "sketch3");
   await expect(timelineEntry(page, "sketch3")).toHaveAttribute("data-status", "ok");
 });
 
