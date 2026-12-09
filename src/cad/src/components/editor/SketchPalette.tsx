@@ -1,14 +1,14 @@
 /**
  * The sketch mode's palette (research/28, "The sketch mode"), as Fusion's Sketch Palette: what the
  * mode draws with and shows, not the sketch feature's values, which its dialog has outside the mode.
- * Why the sketch fails, if it does; Construction, where it applies; what is selected in the view, a point's position or
- * a dimension's value to edit; and Finish Sketch.
+ * Why the sketch fails, if it does, with its broken projections; Construction, where it applies; what is selected in the
+ * view, a point's position or a dimension's value to edit; and Finish Sketch.
  */
 import { For, Show } from "solid-js";
 import { constraintCode, isDimension } from "@patchwork-cad/features/drawing";
 import type { DrawingItem } from "../../model/drawing.ts";
 import type { FeatureEntry } from "../../model/timeline.ts";
-import { DimensionValue, PointFields } from "./DrawingFields.tsx";
+import { DimensionValue, PointFields, ProjectionRefs } from "./DrawingFields.tsx";
 import type { Editor } from "./state.ts";
 
 export function SketchPalette(props: { editor: Editor; entry: FeatureEntry; selected: DrawingItem | undefined; focusing?: number | undefined; onFocused?: (() => void) | undefined; onLeaveValue?: (() => void) | undefined; construction: boolean | undefined; onToggleConstruction: () => void; onEditCode: () => void; onFinish: () => void }) {
@@ -39,6 +39,7 @@ export function SketchPalette(props: { editor: Editor; entry: FeatureEntry; sele
           </p>
         )}
       </For>
+      <ProjectionRefs editor={props.editor} entry={props.entry} disabled={disabled()} />
       {/* Fusion's palette option: the selected curve's, without a selection the curves drawn next; none for a selected point or constraint. */}
       <Show when={props.construction !== undefined}>
         <div class="cad-editor__field" data-option="construction">
@@ -66,6 +67,7 @@ export function SketchPalette(props: { editor: Editor; entry: FeatureEntry; sele
             <Show when={s().kind === "curve" && s()} keyed>
               {(c) => (
                 <span>
+                  {shown()?.drawing.curves[c.kind === "curve" ? c.id : ""]?.projected ? "projected " : ""}
                   {shown()?.drawing.curves[c.kind === "curve" ? c.id : ""]?.kind ?? "curve"} <code>{c.kind === "curve" ? c.id : ""}</code>
                 </span>
               )}

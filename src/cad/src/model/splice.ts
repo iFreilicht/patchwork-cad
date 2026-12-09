@@ -9,7 +9,7 @@ import type { DocHandle } from "@automerge/automerge-repo";
 import type { AnyNode, ArrayExpression, CallExpression, Expression, Identifier, Program } from "acorn";
 import type { CadModelDoc } from "../types.ts";
 import { FEATURES_MODULE, returnedOutputs, type Analysis, type FeatureCall, type Output, type Prop, type Span } from "./analyze.ts";
-import { bindings, graph, inputOf as consumedInput, type Graph, type Use } from "./deps.ts";
+import { bindings, graph, inputOf as consumedInput, isProjected, type Graph, type Use } from "./deps.ts";
 import { lanes } from "./lanes.ts";
 import { timeline, type FeatureEntry, type Timeline } from "./timeline.ts";
 
@@ -190,7 +190,7 @@ export const usedFunctions = (code: string): string[] => [
   ...["sketch", "extrude", "revolve", "sweep", "loft", "fillet", "chamfer", "shell", "draft", "offsetFace", "combine", "move", "rotate", "mirror", "split", "hole", "thread", "rib", "emboss", "linearPattern", "circularPattern", "instancePattern", "offsetPlane", "anglePlane", "pointsPlane", "pointsAxis", "planesAxis", "decal", "plane", "rect", "circle", "polygon", "polyline", "svg", "edge", "any", "ref"].filter((f) => new RegExp(`(^|[^.\\w$])${f}\\b`).test(code)),
   // Only as calls: `text` is also a word in strings, e.g. an import's `type: "text"`, `axis` a parameter, `scale` an option of svg(), `copy` a usual variable, and `step`, `body`, the primitives and the joints usual variables.
   // And a drawing's curves and constraints (research/28), whose names are usual words: `line` and `on` in prose, `distance`, `radius` and `angle` parameters.
-  ...(["text", "points", "axis", "scale", "copy", "box", "cylinder", "sphere", "torus", "step", "model", "body", "rigid", "revolute", "slider", "cylindrical", "pinSlot", "planar", "ball", "drawing", "line", "arc", "fix", "horizontal", "vertical", "parallel", "perpendicular", "collinear", "equal", "tangent", "on", "midpoint", "symmetric", "distance", "horizontalDistance", "verticalDistance", "radius", "diameter", "angle"] as const).filter((f) => new RegExp(`(^|[^.\\w$])${f}\\s*\\(`).test(code)),
+  ...(["text", "points", "axis", "scale", "copy", "box", "cylinder", "sphere", "torus", "step", "model", "body", "rigid", "revolute", "slider", "cylindrical", "pinSlot", "planar", "ball", "drawing", "line", "arc", "project", "offset", "fix", "horizontal", "vertical", "parallel", "perpendicular", "collinear", "equal", "tangent", "on", "midpoint", "symmetric", "distance", "horizontalDistance", "verticalDistance", "radius", "diameter", "angle"] as const).filter((f) => new RegExp(`(^|[^.\\w$])${f}\\s*\\(`).test(code)),
 ];
 
 export function indentOf(source: string, offset: number): string {
@@ -348,7 +348,7 @@ export function deleteFeature(source: string, analysis: Analysis, entry: Feature
     const shorthand = parent?.type === "Property" && parent.shorthand ? key : undefined;
     const property = ancestors[ancestors.length - 2];
     const asTool = parent?.type === "ArrayExpression" && property?.type === "Property" && property.value === parent && property.key.type === "Identifier" && property.key.name === "tools";
-    const asValue = key === "body" || key === "target" || asTool;
+    const asValue = key === "body" || key === "target" || asTool || isProjected(analysis, node, parent);
     const inReturn = ancestors.some((a) => a.type === "ReturnStatement");
     if (inReturn && returned) return;
     // Users get its input; without one, `ref.<name>`, which fails the user alone instead of throwing a ReferenceError.

@@ -20,11 +20,14 @@ export interface DrawingCode {
   /** Each curve's `id: line(…)` property, and its call, e.g. a circle's radius is its second argument. */
   curves: Map<string, { span: Span; call: CallExpression | undefined }>;
   /**
-   * Each constraint's element of the list, in order, its call, and its key: the call as the library prints the
-   * constraint, `distance("o", "a")`, which says which constraint it is when others are added before it. Undefined
+   * Each constraint's element of the list, in order, its call, its key: the call as the library prints the
+   * constraint, `distance("o", "a")`, which says which constraint it is when others are added before it, and the ids
+   * written as strings, an offset's as its copies and originals; its pairs, if written as an object. Undefined
    * where the list isn't a plain list.
    */
-  constraints: { span: Span; call: CallExpression | undefined; key: string | undefined; ids: number }[] | undefined;
+  constraints: { span: Span; call: CallExpression | undefined; key: string | undefined; ids: number; refs: string[]; pairs: ObjectExpression | undefined }[] | undefined;
+  /** The curves written as projections, `edge1: project(…)`, whose points, `edge1.start`, aren't written. */
+  projections: Set<string>;
   /** The braces of the points' object and the constraints' list, to insert into. */
   pointsObject: Span | undefined;
   constraintsArray: Span | undefined;
@@ -57,6 +60,7 @@ export function drawingCode(call: FeatureCall, analysis: Analysis): DrawingCode 
   });
   const points = new Map(entries(pointsNode).map(([key, p]) => [key, { span: span(p), value: span(p.value), node: p.value as Expression }]));
   const curves = new Map(entries(curvesNode).map(([key, p]) => [key, { span: span(p), call: p.value.type === "CallExpression" ? p.value : undefined }]));
+  const projections = new Set([...curves].flatMap(([id, c]) => (c.call && nameOf(c.call, analysis) === "project" ? [id] : [])));
   const list = constraintsNode?.type === "ArrayExpression" && !(constraintsNode as ArrayExpression).elements.some((e) => !e || e.type === "SpreadElement") ? (constraintsNode as ArrayExpression) : undefined;
   return {
     call: span(profile),
@@ -65,8 +69,9 @@ export function drawingCode(call: FeatureCall, analysis: Analysis): DrawingCode 
     constraints: list?.elements.map((e) => {
       const call = e?.type === "CallExpression" ? e : undefined;
       const key = call ? keyOf(call, analysis) : undefined;
-      return { span: span(e!), call, key: key?.text, ids: key?.ids ?? 0 };
+      return { span: span(e!), call, key: key?.text, ids: key?.refs.length ?? 0, refs: key?.refs ?? [], pairs: key?.pairs };
     }),
+    projections,
     pointsObject: pointsNode?.type === "ObjectExpression" ? span(pointsNode) : undefined,
     constraintsArray: list ? span(list) : undefined,
     node: profile,
@@ -79,22 +84,46 @@ export function drawingCode(call: FeatureCall, analysis: Analysis): DrawingCode 
   };
 }
 
-/** A constraint call's key, as `constraintCode` prints the constraint: the library function's name and its ids as far as they are written as strings, and how many those are. */
-function keyOf(call: CallExpression, analysis: Analysis): { text: string; ids: number } | undefined {
-  if (call.callee.type !== "Identifier") return undefined;
-  const name = analysis.imports.get(call.callee.name) ?? call.callee.name;
-  const ids: string[] = [];
-  for (const a of call.arguments) {
-    if (a.type !== "Literal" || typeof a.value !== "string") break;
-    ids.push(JSON.stringify(a.value));
-  }
-  return { text: `${name}(${ids.join(", ")})`, ids: ids.length };
+/** The library function a call calls, by the name it is imported as. */
+const nameOf = (call: CallExpression, analysis: Analysis): string | undefined => (call.callee.type === "Identifier" ? (analysis.imports.get(call.callee.name) ?? call.callee.name) : undefined);
+
+/** An offset's pairs written as strings: each copy's id with its original's, and where its property is. */
+function pairsOf(object: ObjectExpression): { copy: string; original: string; node: Property }[] {
+  return object.properties.flatMap((p) => {
+    const copy = propertyKey(p);
+    return copy !== undefined && p.type === "Property" && p.value.type === "Literal" && typeof p.value.value === "string" ? [{ copy, original: p.value.value, node: p }] : [];
+  });
 }
 
-/** Where an item is written. */
+/** A constraint call's key, as `constraintCode` prints the constraint: the library function's name and its ids as far as they are written as strings. */
+function keyOf(call: CallExpression, analysis: Analysis): { text: string; refs: string[]; pairs?: ObjectExpression } | undefined {
+  const name = nameOf(call, analysis);
+  if (name === undefined) return undefined;
+  const first = call.arguments[0];
+  if (name === "offset" && first?.type === "ObjectExpression") {
+    const pairs = pairsOf(first);
+    return { text: `offset({ ${pairs.map((x) => `${JSON.stringify(x.copy)}: ${JSON.stringify(x.original)}`).join(", ")} })`, refs: pairs.flatMap((x) => [x.copy, x.original]), pairs: first };
+  }
+  const refs = stringArgs(call).map((a) => a.value);
+  return { text: `${name}(${refs.map((r) => JSON.stringify(r)).join(", ")})`, refs };
+}
+
+/** How many arguments of a constraint's call name what it is on, which its value follows: an offset's pairs are one. */
+export const idArguments = (kind: string, refs: number): number => (kind === "offset" ? 1 : refs);
+
+/** The projection whose point `id` is, e.g. `edge1` of `edge1.start`, if it isn't a point written. */
+export function projectionOf(code: DrawingCode, id: string): string | undefined {
+  if (code.points.has(id)) return undefined;
+  const dot = id.lastIndexOf(".");
+  const curve = dot > 0 ? id.slice(0, dot) : "";
+  return code.projections.has(curve) ? curve : undefined;
+}
+
+/** Where an item is written; a projection's point where its curve is. */
 export function itemSpan(code: DrawingCode, item: DrawingItem): Span | undefined {
   if (item.kind === "constraint") return code.constraints?.[item.index]?.span;
-  return (item.kind === "point" ? code.points : code.curves).get(item.id)?.span;
+  if (item.kind === "curve") return code.curves.get(item.id)?.span;
+  return code.points.get(item.id)?.span ?? code.curves.get(projectionOf(code, item.id) ?? "")?.span;
 }
 
 /** The innermost item written at `offset`: a constraint, a curve or a point. */
@@ -141,7 +170,8 @@ export function labelEdit(code: DrawingCode, index: number, at: readonly number[
   if (!call) return [];
   const text = `[${printNumber(at[0]!)}, ${printNumber(at[1]!)}]`;
   const last = call.arguments.at(-1);
-  if (last?.type === "ObjectExpression") {
+  // A driven offset's only argument is its pairs, not options.
+  if (last?.type === "ObjectExpression" && last !== code.constraints?.[index]?.pairs) {
     const existing = last.properties.find((p): p is Property => p.type === "Property" && propertyKey(p) === "at");
     if (existing) return [{ start: existing.value.start, end: existing.value.end, text }];
     const end = last.properties.at(-1);
@@ -206,7 +236,7 @@ export function sampleDrawing(indent: string): string {
 /** Where dimension `index`'s label is written to be, if as numbers: its `{ at: [x, y] }`. */
 export function labelOf(code: DrawingCode, index: number): [number, number] | undefined {
   const last = code.constraints?.[index]?.call?.arguments.at(-1);
-  if (last?.type !== "ObjectExpression") return undefined;
+  if (last?.type !== "ObjectExpression" || last === code.constraints?.[index]?.pairs) return undefined;
   const at = last.properties.find((p): p is Property => p.type === "Property" && propertyKey(p) === "at")?.value;
   if (at?.type !== "ArrayExpression") return undefined;
   const xy = at.elements.map((e) => (e?.type === "Literal" && typeof e.value === "number" ? e.value : e?.type === "UnaryExpression" && e.operator === "-" && e.argument.type === "Literal" && typeof e.argument.value === "number" ? -e.argument.value : undefined));
@@ -243,19 +273,22 @@ export interface Additions {
 
 const itemsOf = (node: ObjectExpression | ArrayExpression): { start: number; end: number }[] => (node.type === "ObjectExpression" ? node.properties : node.elements.filter((e): e is NonNullable<typeof e> => !!e));
 
+/** Which items of each section go, by their positions in it. */
+type Removed = Partial<Record<Section, ReadonlySet<number>>>;
+
 /**
  * The edits that add points, curves and constraints to a drawing, each on its own line after the
- * last of its section, so that concurrent additions merge (research/28, "A drawing in code"). A
- * section the drawing lacks is added, and so is the argument of a bare `drawing()`. A drawing whose
- * argument isn't an object literal, e.g. a variable, gets none.
+ * last of its section, so that concurrent additions merge (research/28, "A drawing in code"), and
+ * remove items of its sections. A section the drawing lacks is added, and so is the argument of a
+ * bare `drawing()`. A drawing whose argument isn't an object literal, e.g. a variable, gets none.
  */
-export function addEdits(code: DrawingCode, source: string, add: Additions): Edit[] {
+function sectionEdits(code: DrawingCode, source: string, add: Additions, removed: Removed): Edit[] {
   const lines: Record<Section, string[]> = {
     points: Object.entries(add.points ?? {}).map(([id, p]) => `${printKey(id)}: ${printPoint(p)}`),
     curves: Object.entries(add.curves ?? {}).map(([id, c]) => `${printKey(id)}: ${c}`),
     constraints: [...(add.constraints ?? [])],
   };
-  const wanted = SECTIONS.filter((s) => lines[s].length);
+  const wanted = SECTIONS.filter((s) => lines[s].length || removed[s]?.size);
   if (!wanted.length) return [];
   const brackets = (s: Section) => (s === "constraints" ? ["[", "]"] : ["{", "}"]);
   /** Sections written whole, on lines of their own, indented by `indent`. */
@@ -275,18 +308,28 @@ export function addEdits(code: DrawingCode, source: string, add: Additions): Edi
   for (const s of wanted) {
     const node = code.sections[s];
     if (!node) {
-      missing.push(s);
+      if (lines[s].length) missing.push(s);
       continue;
     }
     const items = itemsOf(node);
+    const gone = removed[s];
+    const removals = gone?.size ? removeItems(items, (i) => gone.has(i), node) : [];
+    edits.push(...removals);
+    if (!lines[s].length) continue;
     const last = items.at(-1);
-    if (!last) {
+    if (!last || gone?.size === items.length) {
       const indent = indentOf(source, node.start);
-      edits.push({ start: node.start + 1, end: node.end - 1, text: `\n${lines[s].map((l) => `${indent}  ${l},`).join("\n")}\n${indent}` });
+      const text = `\n${lines[s].map((l) => `${indent}  ${l},`).join("\n")}\n${indent}`;
+      if (removals.length) removals[0]!.text = text;
+      else edits.push({ start: node.start + 1, end: node.end - 1, text });
       continue;
     }
     const indent = multiline(node, items[0]!) ? indentOf(source, items[0]!.start) : undefined;
-    edits.push({ start: last.end, end: last.end, text: lines[s].map((l) => (indent === undefined ? `, ${l}` : `,\n${indent}${l}`)).join("") });
+    const text = lines[s].map((l) => (indent === undefined ? `, ${l}` : `,\n${indent}${l}`)).join("");
+    // With the last items gone, what is added takes their place.
+    const tail = gone?.has(items.length - 1) ? removals.at(-1) : undefined;
+    if (tail) tail.text = text;
+    else edits.push({ start: last.end, end: last.end, text });
   }
   if (missing.length) {
     const end = arg.properties.at(-1)!.end;
@@ -295,6 +338,9 @@ export function addEdits(code: DrawingCode, source: string, add: Additions): Edi
   }
   return edits;
 }
+
+/** The edits that add points, curves and constraints to a drawing (`sectionEdits`). */
+export const addEdits = (code: DrawingCode, source: string, add: Additions): Edit[] => sectionEdits(code, source, add, {});
 
 /** The leading string arguments of a call: a curve's points, a constraint's ids. */
 const stringArgs = (call: CallExpression | undefined): { value: string; node: Expression }[] => {
@@ -321,28 +367,114 @@ function removeItems(items: readonly { start: number; end: number }[], remove: (
   return edits;
 }
 
-/** What deleting an item takes with it: a point its curves, a curve the points nothing else uses, and either the constraints on what goes. */
-export function deletion(code: DrawingCode, item: DrawingItem): { points: Set<string>; curves: Set<string>; constraints: Set<number> } {
+/** The ids a constraint's call names, as far as they are written as strings. */
+const refsOf = (code: DrawingCode, index: number): string[] => code.constraints?.[index]?.refs ?? [];
+
+/**
+ * What deleting an item takes with it: a point its curves, a curve the points nothing else uses, and either the
+ * constraints on what goes; an offset only its pairs on what goes (`unpaired`), unless none is left. A projection's
+ * point is its curve's.
+ */
+export function deletion(code: DrawingCode, item: DrawingItem): { points: Set<string>; curves: Set<string>; constraints: Set<number>; unpaired: { index: number; copy: string }[] } {
+  if (item.kind === "point") {
+    const projection = projectionOf(code, item.id);
+    if (projection !== undefined) item = { kind: "curve", id: projection };
+  }
   const curvePoints = new Map([...code.curves].map(([id, c]) => [id, stringArgs(c.call).map((a) => a.value)]));
+  // A projection's points are those named by it that something uses.
+  const used = [...curvePoints.values(), ...(code.constraints ?? []).map((c) => c.refs)].flat();
+  for (const id of code.projections) curvePoints.set(id, [...new Set(used.filter((p) => projectionOf(code, p) === id))]);
   const points = new Set<string>(item.kind === "point" ? [item.id] : []);
   const curves = new Set<string>(item.kind === "curve" ? [item.id] : []);
   const constraints = new Set<number>(item.kind === "constraint" ? [item.index] : []);
-  for (const [id, ps] of curvePoints) if (ps.some((p) => points.has(p))) curves.add(id);
+  for (const id of curves) if (code.projections.has(id)) for (const p of curvePoints.get(id) ?? []) points.add(p);
+  for (const [id, ps] of curvePoints) if (!code.projections.has(id) && ps.some((p) => points.has(p))) curves.add(id);
   for (const id of curves) for (const p of curvePoints.get(id) ?? []) if (code.points.has(p) && ![...curvePoints].some(([other, ps]) => !curves.has(other) && ps.includes(p))) points.add(p);
-  (code.constraints ?? []).forEach((c, i) => {
-    if (stringArgs(c.call).some((a) => points.has(a.value) || curves.has(a.value))) constraints.add(i);
+  const unpaired: { index: number; copy: string }[] = [];
+  (code.constraints ?? []).forEach((c, index) => {
+    const gone = (id: string) => points.has(id) || curves.has(id);
+    if (c.pairs) {
+      const pairs = pairsOf(c.pairs);
+      const lost = pairs.filter((x) => gone(x.copy) || gone(x.original));
+      if (lost.length === pairs.length && lost.length) constraints.add(index);
+      else if (!constraints.has(index)) unpaired.push(...lost.map((x) => ({ index, copy: x.copy })));
+    } else if (refsOf(code, index).some(gone)) constraints.add(index);
   });
-  return { points, curves, constraints };
+  return { points, curves, constraints, unpaired };
 }
 
 /** The edits that delete an item with what goes with it (`deletion`). */
 export function deleteEdits(code: DrawingCode, item: DrawingItem): Edit[] {
   const gone = deletion(code, item);
+  return changeEdits(code, "", { remove: { points: [...gone.points], curves: [...gone.curves], constraints: [...gone.constraints] }, unpair: gone.unpaired }) ?? [];
+}
+
+/** What a tool changes of a drawing's code (research/28, "Modifying"), as one change. */
+export interface Change {
+  add?: Additions;
+  /** Points moved. */
+  move?: Readonly<Record<string, readonly number[]>>;
+  /** Curves' points replaced: where curve `curve` is on point `from`, it is on `to`. */
+  rewire?: readonly { curve: string; from: string; to: string }[];
+  /** Curves written anew, e.g. a circle trimmed to an arc. */
+  replace?: Readonly<Record<string, string>>;
+  /** Constraints' ids replaced. */
+  rename?: readonly { index: number; from: string; to: string }[];
+  remove?: { points?: readonly string[]; curves?: readonly string[]; constraints?: readonly number[] };
+  /** Offsets' pairs removed, by their copy, and added. */
+  unpair?: readonly { index: number; copy: string }[];
+  pair?: readonly { index: number; copy: string; original: string }[];
+}
+
+/**
+ * The edits that make a change, minimal splices. Undefined where the code can't make it, e.g. a
+ * point of a curve written as a variable. `source` is needed only where the change adds something.
+ */
+export function changeEdits(code: DrawingCode, source: string, change: Change): Edit[] | undefined {
   const edits: Edit[] = [];
+  const gone = { points: new Set(change.remove?.points), curves: new Set(change.remove?.curves), constraints: new Set(change.remove?.constraints) };
+  for (const { curve, from, to } of change.rewire ?? []) {
+    if (gone.curves.has(curve) || change.replace?.[curve] !== undefined) continue;
+    const arg = stringArgs(code.curves.get(curve)?.call).find((a) => a.value === from);
+    if (!arg) return undefined;
+    edits.push({ start: arg.node.start, end: arg.node.end, text: JSON.stringify(to) });
+  }
+  for (const [id, text] of Object.entries(change.replace ?? {})) {
+    const call = code.curves.get(id)?.call;
+    if (!call) return undefined;
+    edits.push({ start: call.start, end: call.end, text });
+  }
+  for (const { index, from, to } of change.rename ?? []) {
+    if (gone.constraints.has(index)) continue;
+    const arg = stringArgs(code.constraints?.[index]?.call).find((a) => a.value === from);
+    if (!arg) return undefined;
+    edits.push({ start: arg.node.start, end: arg.node.end, text: JSON.stringify(to) });
+  }
+  const offsets = new Set([...(change.unpair ?? []), ...(change.pair ?? [])].map((x) => x.index));
+  for (const index of offsets) {
+    if (gone.constraints.has(index)) continue;
+    const object = code.constraints?.[index]?.pairs;
+    if (!object) return undefined;
+    const out = new Set((change.unpair ?? []).filter((x) => x.index === index).map((x) => x.copy));
+    const added = (change.pair ?? []).filter((x) => x.index === index).map((x) => `${printKey(x.copy)}: ${JSON.stringify(x.original)}`);
+    // Without a pair left, the offset goes.
+    if (!added.length && pairsOf(object).every((x) => out.has(x.copy))) {
+      gone.constraints.add(index);
+      continue;
+    }
+    const removals = removeItems(object.properties, (i) => out.has(propertyKey(object.properties[i]!) ?? ""), object);
+    edits.push(...removals);
+    if (!added.length) continue;
+    const last = object.properties.at(-1);
+    const tail = last && out.has(propertyKey(last) ?? "") ? removals.at(-1) : undefined;
+    if (tail) tail.text = `, ${added.join(", ")}`;
+    else edits.push(last ? { start: last.end, end: last.end, text: `, ${added.join(", ")}` } : { start: object.start, end: object.end, text: `{ ${added.join(", ")} }` });
+  }
+  if (change.move) edits.push(...positionEdits(code, source, change.move, {}));
   const { points, curves, constraints } = code.sections;
-  if (points?.type === "ObjectExpression") edits.push(...removeItems(points.properties, (i) => gone.points.has(propertyKey(points.properties[i]!) ?? ""), points));
-  if (curves?.type === "ObjectExpression") edits.push(...removeItems(curves.properties, (i) => gone.curves.has(propertyKey(curves.properties[i]!) ?? ""), curves));
-  if (constraints && code.constraints) edits.push(...removeItems(code.constraints.map((c) => c.span), (i) => gone.constraints.has(i), constraints));
+  const indices = (node: ObjectExpression | ArrayExpression | undefined, ids: ReadonlySet<string>) => new Set(node?.type === "ObjectExpression" ? node.properties.flatMap((p, i) => (ids.has(propertyKey(p) ?? "") ? [i] : [])) : []);
+  if (gone.constraints.size && !constraints) return undefined;
+  edits.push(...sectionEdits(code, source, change.add ?? {}, { points: indices(points, gone.points), curves: indices(curves, gone.curves), constraints: gone.constraints }));
   return edits;
 }
 
@@ -355,12 +487,12 @@ const POINT_RELATIONS = new Set(["horizontal", "vertical", "distance", "horizont
  */
 export function mergeEdits(code: DrawingCode, analysis: Analysis, keep: string, drop: string): Edit[] {
   const section = code.sections.points;
-  if (keep === drop || section?.type !== "ObjectExpression" || !code.points.has(drop) || !code.points.has(keep)) return [];
+  if (keep === drop || section?.type !== "ObjectExpression" || !code.points.has(drop) || !(code.points.has(keep) || projectionOf(code, keep) !== undefined)) return [];
   const edits = removeItems(section.properties, (i) => propertyKey(section.properties[i]!) === drop, section);
   const rename = (call: CallExpression | undefined) => stringArgs(call).flatMap((a) => (a.value === drop ? [{ start: a.node.start, end: a.node.end, text: JSON.stringify(keep) }] : []));
   for (const c of code.curves.values()) edits.push(...rename(c.call));
   const pointless = (code.constraints ?? []).map((c) => {
-    const kind = c.call?.callee.type === "Identifier" ? (analysis.imports.get(c.call.callee.name) ?? c.call.callee.name) : "";
+    const kind = c.call ? (nameOf(c.call, analysis) ?? "") : "";
     const refs = stringArgs(c.call).map((a) => (a.value === drop ? keep : a.value));
     return POINT_RELATIONS.has(kind) && refs.length >= 2 && refs.slice(0, 2).every((r) => r === keep);
   });

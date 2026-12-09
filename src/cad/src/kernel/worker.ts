@@ -5,7 +5,7 @@ import * as replicad from "replicad";
 import { createBuilder } from "replicad-evaluator/builder";
 import { createBrowserCodeEvaluator } from "replicad-evaluator/evaluate/browser";
 import * as features from "@patchwork-cad/features";
-import { beginBuild, decalsOf, placementOf, stoppedAt, changedVolume, pieceRewrites, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, creators, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, sketchLines, sketchPoints, threadsOf, datumOutline, type CosmeticThread, type Decal, type Joint, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { beginBuild, decalsOf, placementOf, stoppedAt, changedVolume, pieceRewrites, faceEdges, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, creators, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, sketchLines, sketchPoints, threadsOf, datumOutline, type CosmeticThread, type Decal, type Joint, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
 import { init_planegcs_module as initPlaneGCS } from "@salusoft89/planegcs";
 import planegcsWasmUrl from "@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm?url";
 import { freedom, planeGCSOptions, setPlaneGCS, solverBroken, type Drawing } from "@patchwork-cad/features/drawing";
@@ -340,7 +340,8 @@ const drawings = new WeakMap<features.Sketch, ShownDrawing>();
 function shownCopy(drawing: Drawing): ShownDrawing["drawing"] {
   const object = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;
   const points = object(drawing.points) ? drawing.points : {};
-  const curves = object(drawing.curves) ? Object.fromEntries(Object.entries(drawing.curves).filter(([, c]) => object(c) && typeof c.kind === "string" && Array.isArray(c.points) && c.points.every((p) => typeof p === "string"))) : {};
+  // A projection that the sketch didn't make holds a body, which isn't data.
+  const curves = object(drawing.curves) ? Object.fromEntries(Object.entries(drawing.curves).filter(([, c]) => object(c) && typeof c.kind === "string" && c.kind !== "project" && Array.isArray(c.points) && c.points.every((p) => typeof p === "string"))) : {};
   const constraints = Array.isArray(drawing.constraints) ? Array.from(drawing.constraints, (c) => (object(c) && typeof c.kind === "string" && Array.isArray(c.refs) && c.refs.every((r) => typeof r === "string") ? c : { kind: "invalid", refs: [] })) : [];
   const copy = JSON.parse(JSON.stringify({ points, curves, constraints })) as ShownDrawing["drawing"];
   constraints.forEach((c, i) => {
@@ -693,6 +694,10 @@ function answer(request: Exclude<WorkerRequest, { type: "build" | "check" | "exp
       }
     });
     post({ type: "refsMade", id: request.id, refs });
+  } else if (request.type === "outline") {
+    const body = bodies.get(request.body);
+    if (!body) throw new Error(`No body ${request.body} in the last build`);
+    post({ type: "outlined", id: request.id, codes: faceEdges(body, request.face).map((i) => pickCode(body, "edge", i, lastTrace)) });
   } else if (request.type === "rewrites") {
     post({ type: "rewritten", id: request.id, rewrites: pieceRewrites(lastTrace) });
   } else if (request.type === "locate") {

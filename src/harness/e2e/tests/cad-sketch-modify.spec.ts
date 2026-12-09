@@ -1,0 +1,214 @@
+/**
+ * Projecting and modifying in the sketch mode (research/28, "Projected geometry" and "Modifying"):
+ * Project writes the edge picked in the view, or the edges of the face, as linked curves, which
+ * follow the model and can be drawn from; Trim, Extend, Fillet, Offset and Mirror change the
+ * drawing's code, a fillet's radius and an offset's distance typed next; each is one undo step.
+ */
+import { CAD_MODULES, createModel, editorView, modelSource, palette, pickNear, setModelSource, timelineEntry } from "../cad.ts";
+import { expect, test } from "../fixtures.ts";
+import { at, built, clickAt, escape, item, moveTo, overlay, status, useTool } from "../sketch.ts";
+import { bootToFrame, pressMod } from "../ui.ts";
+
+test.use({ siteModules: CAD_MODULES });
+
+/** A rectangle crossed by a line that overhangs it, a stub above it, and a circle beside a mirror line. */
+const DRAWING = `import { sketch, plane, drawing, line, circle, fix, horizontal, vertical } from "@patchwork-cad/features";
+export default function main() {
+  const sketch1 = sketch({
+    plane: plane("XY"),
+    profile: drawing({
+      points: {
+        o: [-6, -5],
+        a: [4, -5],
+        b: [4, 3],
+        c: [-6, 3],
+        p: [-8, -1],
+        q: [6, -1],
+        s: [-2, 4],
+        t: [-2, 6],
+        x: [-9, -6],
+        y: [-9, 6],
+        m: [-11, 3],
+      },
+      curves: {
+        front: line("o", "a"),
+        right: line("a", "b"),
+        back: line("b", "c"),
+        left: line("c", "o"),
+        cut: line("p", "q"),
+        stub: line("s", "t"),
+        axis: line("x", "y", { construction: true }),
+        hole: circle("m", 1),
+      },
+      constraints: [
+        fix("o"),
+        horizontal("front"),
+        horizontal("back"),
+        vertical("left"),
+        vertical("right"),
+      ],
+    }),
+  });
+  return sketch1;
+}
+`;
+
+const BOX = (w: number) => `import { sketch, plane, rect, extrude, drawing } from "@patchwork-cad/features";
+export default function main() {
+  const sketch1 = sketch({ plane: plane("XY"), profile: rect({ from: [-6, -4], to: [${w}, 4] }) });
+  const extrude1 = extrude({ sketch: sketch1, distance: 3 });
+  const sketch2 = sketch({ plane: plane("XY", 5), profile: drawing() });
+  return { extrude1, sketch2 };
+}
+`;
+
+/** Boots a CAD model with `source` and edits sketch `name` in the sketch mode. */
+async function sketching(page: import("@playwright/test").Page, source: string, name: string): Promise<void> {
+  await bootToFrame(page);
+  await createModel(page);
+  await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
+  await setModelSource(page, source, "replace");
+  // The new model's own features go, which have a sketch1 too, before the sketch is edited.
+  await expect(timelineEntry(page, "plate")).toHaveCount(0, { timeout: 60_000 });
+  await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
+  await expect(timelineEntry(page, name)).toHaveAttribute("data-status", "ok");
+  await timelineEntry(page, name).dblclick();
+  await expect(editorView(page)).toHaveAttribute("data-sketching", name);
+  await expect(overlay(page)).toBeVisible();
+  await expect(page.locator(".cad-model__viewer").first()).toHaveAttribute("data-turning", "false");
+}
+
+test("Trim, Extend, Fillet, Offset and Mirror change the drawing", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await sketching(page, DRAWING, "sketch1");
+
+  // Trim shows what it would take out, then takes the overhangs out: the line then ends on the sides.
+  await useTool(page, "Modify", "Trim");
+  await moveTo(page, [-7, -1]);
+  await expect(overlay(page).locator(".cad-sketch__preview-curve--gone")).toHaveCount(1);
+  await clickAt(page, [-7, -1]);
+  await built(page, 'on("p1", "left")');
+  await clickAt(page, [5, -1]);
+  let source = await built(page, 'on("p2", "right")');
+  expect(source).toContain('cut: line("p1", "p2")');
+  expect(source).not.toContain("p: [");
+  expect(source).not.toContain("q: [");
+
+  // Extend takes the stub's lower end down to the rectangle.
+  await useTool(page, "Modify", "Extend");
+  await clickAt(page, [-2, 4.2]);
+  source = await built(page, 'on("s", "back")');
+  expect(source).toContain("s: [-2, 3]");
+
+  // Fillet rounds the corner clicked, whose radius is typed next.
+  await useTool(page, "Modify", "Fillet");
+  await clickAt(page, [4, 3]);
+  source = await built(page, 'tangent("arc1", "back")');
+  const radius = palette(page).getByRole("textbox", { name: 'radius("arc1")' });
+  await expect(radius).toBeFocused();
+  await page.keyboard.type("1.5");
+  await page.keyboard.press("Enter");
+  source = await built(page, /radius\("arc1", 1\.5, \{ at: \[/);
+  await expect(timelineEntry(page, "sketch1")).toHaveAttribute("data-status", "ok");
+  await escape(page);
+
+  // Offset: pick a side of the outline, then where the offset passes; its distance is typed next.
+  await useTool(page, "Modify", "Offset");
+  await clickAt(page, [-6, 1]);
+  await moveTo(page, [-7, 1]);
+  await expect(overlay(page).locator(".cad-sketch__preview-curve")).toHaveCount(5);
+  await clickAt(page, [-7, 1]);
+  source = await built(page, /offset\(\{ \w+: "left", /);
+  const distance = palette(page).getByRole("textbox", { name: /^offset\(/ });
+  await expect(distance).toBeFocused();
+  await page.keyboard.type("0.5");
+  await page.keyboard.press("Enter");
+  await built(page, /offset\(\{[^}]+\}, 0\.5, \{ at: \[/);
+  await expect(timelineEntry(page, "sketch1")).toHaveAttribute("data-status", "ok");
+  await escape(page);
+
+  // Mirror: the mirror line, then what to mirror about it.
+  await useTool(page, "Create", "Mirror");
+  await clickAt(page, [-9, -2]);
+  await expect(status(page)).toContainText("click curves or points to mirror");
+  await clickAt(page, [-11, 4]);
+  source = await built(page, 'equal("hole", "circle1")');
+  expect(source).toContain('symmetric("m", ');
+  await expect(timelineEntry(page, "sketch1")).toHaveAttribute("data-status", "ok");
+  await escape(page);
+
+  // One undo takes the mirrored circle back, and only it.
+  await page.locator(".cad-editor__stage").focus();
+  await pressMod(page, "z");
+  source = await built(page, /^(?![\s\S]*circle1)/);
+  expect(source).toContain("offset({");
+  expect(errors).toEqual([]);
+});
+
+test("Project links the model's edges into a sketch, which follow it and can be drawn from", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await sketching(page, BOX(6), "sketch2");
+
+  // An edge picked in the view is projected, drawn in its own colour.
+  await useTool(page, "Create", "Project");
+  await pickNear(page, "edge", [0, -4, 3], "extrude1");
+  let source = await built(page, /edge1: project\(extrude1, edge\(/);
+  await expect(item(page, "curve:edge1")).toHaveClass(/cad-sketch__curve--projected/);
+  expect(source).toContain('import { sketch, plane, rect, extrude, drawing, edge, project } from "@patchwork-cad/features";');
+  // A face projects the edges around it, without the one projected already.
+  await pickNear(page, "face", [0, 0, 3], "extrude1");
+  source = await built(page, "edge4: project(extrude1, ");
+  expect(source).not.toContain("edge5:");
+  await expect(overlay(page).locator(".cad-sketch__curve--projected")).toHaveCount(4);
+  await expect(status(page)).toContainText("Fully constrained");
+  await escape(page);
+
+  // A line drawn from a projected corner shares its point.
+  await useTool(page, "Create", "Line");
+  await clickAt(page, [6, 4]);
+  await clickAt(page, [8, 7]);
+  source = await built(page, /line1: line\("edge\d\.(start|end)", "p1"\)/);
+  await escape(page);
+
+  // The model changes: the projection and what is drawn from it follow.
+  const widened = source.replace("to: [6, 4]", "to: [7, 4]");
+  await setModelSource(page, widened);
+  await built(page, "to: [7, 4]");
+  await expect(timelineEntry(page, "sketch2")).toHaveAttribute("data-status", "ok", { timeout: 30_000 });
+  // The line is drawn from where the corner is now.
+  await expect
+    .poll(async () => {
+      const d = (await item(page, "curve:line1").locator(".cad-sketch__stroke").getAttribute("d"))!;
+      const [x, y] = d.slice(1).split(" ").slice(0, 2).map(Number);
+      const box = (await overlay(page).boundingBox())!;
+      const corner = await at(page, [7, 4]);
+      return Math.hypot(box.x + x! - corner.x, box.y + y! - corner.y);
+    })
+    .toBeLessThan(1);
+
+  // Deleted, the projection goes, and what was drawn from it stays, on a point of its own.
+  const shared = /line1: line\("(edge\d)\./.exec(await modelSource(page))![1]!;
+  // Clicked in its middle: a vertical line has no width to be clicked by as an element.
+  const [x1, y1, x2, y2] = (await item(page, `curve:${shared}`).locator(".cad-sketch__stroke").getAttribute("d"))!.match(/[\d.]+/g)!.map(Number);
+  const box = (await overlay(page).boundingBox())!;
+  await page.mouse.click(box.x + (x1! + x2!) / 2, box.y + (y1! + y2!) / 2);
+  await expect(palette(page)).toContainText("projected line");
+  await page.keyboard.press("Delete");
+  source = await built(page, /line1: line\("p2", "p1"\)/);
+  expect(source).not.toContain(`${shared}:`);
+  expect(source).toContain("p2: [7, 4]");
+  await expect(timelineEntry(page, "sketch2")).toHaveAttribute("data-status", "ok", { timeout: 30_000 });
+
+  // A projected edge that is gone breaks the sketch; the rest stays drawn, and the palette removes it.
+  await setModelSource(page, source.replace("rect({ from: [-6, -4], to: [7, 4] })", "polygon({ bottom: [-6, -4], right: [7, -4], back: [7, 4], left: [-6, 4] })").replace("rect,", "polygon,"));
+  await expect(timelineEntry(page, "sketch2")).toHaveAttribute("data-status", "broken", { timeout: 30_000 });
+  const chip = palette(page).locator(".cad-editor__chip");
+  await expect(chip).toContainText("missing");
+  await expect(item(page, "curve:edge4").or(item(page, "curve:edge3")).first()).toBeAttached();
+  await chip.getByRole("button", { name: "remove" }).click();
+  await expect(timelineEntry(page, "sketch2")).toHaveAttribute("data-status", "ok", { timeout: 30_000 });
+  expect(await modelSource(page)).not.toContain("edge1:");
+  expect(errors).toEqual([]);
+});

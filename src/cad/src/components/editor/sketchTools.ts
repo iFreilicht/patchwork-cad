@@ -1,16 +1,18 @@
 /**
- * The sketch mode's tools (research/28, "Drawing and constraining"): drawing curves and points,
- * constraining what is picked, and dimensioning it. Each click that completes something is one
+ * The sketch mode's tools (research/28, "Drawing and constraining" and "Modifying"): drawing curves
+ * and points, projecting model edges, constraining what is picked, dimensioning it, and trimming,
+ * extending, filleting, offsetting and mirroring. Each click that completes something is one
  * change and one undo step; what is snapped while drawing is written as a shared point or a
  * constraint; a new constraint seats its objects first. Until the build of what a tool wrote comes,
  * the tool keeps it as pending, to draw it and to snap to it.
  */
 import { batch, createEffect, createSignal, on, type Accessor } from "solid-js";
-import { measure, type Drawing, type DrawingConstraint, type DrawingCurve, type Positions } from "@patchwork-cad/features/drawing";
-import { addEdits, constructionEdits, deleteEdits, drawingCode, freshId, idsOf, mergeEdits, positionEdits, printNumber, printPoint, type Additions, type DrawingCode, type DrawingItem } from "../../model/drawing.ts";
+import { constraintCode, measure, projectedPoints, type Drawing, type DrawingConstraint, type DrawingCurve, type Positions } from "@patchwork-cad/features/drawing";
+import { addEdits, changeEdits, constructionEdits, deleteEdits, drawingCode, freshId, idsOf, mergeEdits, positionEdits, printNumber, printPoint, projectionOf, type Additions, type Change, type DrawingCode, type DrawingItem } from "../../model/drawing.ts";
 import type { Analysis } from "../../model/analyze.ts";
 import { callingBy, libraryNames, usedFunctions, type Edit } from "../../model/splice.ts";
 import { alignAt, circleThrough, itemNear, runningOut, snapAt, snapGlyphs, SNAP_GLYPHS, tangentArc, type Alignment, type Snap } from "./inference.ts";
+import { cornerAt, cornerOf, detach, extend, fillet, filletRadius, mirrorItem, offsetChain, printCurve, trim, type Planned } from "./modify.ts";
 import { seat } from "./seat.ts";
 import { curvePoints, dimensionOf, standoffOf, type DimensionShape, type P2 } from "./sketchGeometry.ts";
 import type { SketchMode } from "./sketchMode.ts";
@@ -18,7 +20,8 @@ import type { Editor } from "./state.ts";
 
 export type DrawTool = "line" | "rectangle" | "centerRectangle" | "circle" | "arc" | "centerArc" | "tangentArc" | "point";
 export type ConstrainTool = "coincident" | "horizontalVertical" | "parallel" | "perpendicular" | "tangent" | "equal" | "midpoint" | "concentric" | "collinear" | "symmetric" | "fix";
-export type Tool = DrawTool | ConstrainTool | "dimension";
+export type ModifyTool = "fillet" | "trim" | "extend" | "offset";
+export type Tool = DrawTool | ConstrainTool | ModifyTool | "mirror" | "project" | "dimension";
 
 /** The tools' names, as Fusion's Sketch tab has them. */
 export const TOOL_LABELS: Record<Tool, string> = {
@@ -30,7 +33,13 @@ export const TOOL_LABELS: Record<Tool, string> = {
   centerArc: "Center Point Arc",
   tangentArc: "Tangent Arc",
   point: "Point",
+  mirror: "Mirror",
+  project: "Project",
   dimension: "Sketch Dimension",
+  fillet: "Fillet",
+  trim: "Trim",
+  extend: "Extend",
+  offset: "Offset",
   coincident: "Coincident",
   horizontalVertical: "Horizontal/Vertical",
   parallel: "Parallel",
@@ -46,6 +55,7 @@ export const TOOL_LABELS: Record<Tool, string> = {
 
 export const DRAW_TOOLS: readonly DrawTool[] = ["line", "rectangle", "centerRectangle", "circle", "arc", "centerArc", "tangentArc", "point"];
 export const CONSTRAIN_TOOLS: readonly ConstrainTool[] = ["coincident", "horizontalVertical", "parallel", "perpendicular", "tangent", "equal", "midpoint", "concentric", "collinear", "symmetric", "fix"];
+export const MODIFY_TOOLS: readonly ModifyTool[] = ["fillet", "trim", "extend", "offset"];
 
 /** A pointer on the plane: where, how near counts there, and whether inference is suppressed. */
 export interface ToolPointer {
@@ -56,9 +66,9 @@ export interface ToolPointer {
   dimension?: number | undefined;
 }
 
-/** What a tool draws over the drawing: what it would make, the snap at the pointer and what it infers, the items picked, a dimension to place. */
+/** What a tool draws over the drawing: what it would make or take away, the snap at the pointer and what it infers, the items picked, a dimension to place. */
 export interface Preview {
-  curves: { points: P2[]; construction?: boolean }[];
+  curves: { points: P2[]; construction?: boolean; gone?: boolean }[];
   points: P2[];
   cursor: { at: P2; glyphs: string[] } | undefined;
   picked: DrawingItem[];
@@ -78,6 +88,10 @@ export interface SketchTools {
   up(p: ToolPointer, dragged: boolean): void;
   /** Puts the tool down with what it is doing, and clears the sketch's selection; says whether there was anything. */
   escape(): boolean;
+  /** Projects a model edge, or the edges of a face, into the sketch: their references, as a pick in the view gives them, on body `body`. */
+  project(body: string, refs: readonly string[]): void;
+  /** What the tool can't do with the last pick, which the status says. */
+  refuse(why: string): void;
   /** Deletes the selected item, with what goes with it. */
   deleteSelected(): boolean;
   /** Whether the selected curve is a construction curve, or, without a selection, whether the curves drawn next are; nothing with a point or constraint selected. */
@@ -124,6 +138,8 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
   const [pending, setPending] = createSignal<{ points: Record<string, P2>; curves: Record<string, DrawingCurve> }>({ points: {}, curves: {} });
   /** Whether the curves drawn next are construction curves, as Fusion's palette's Construction makes them. */
   const [drawConstruction, setDrawConstruction] = createSignal(false);
+  /** Why a modify tool did nothing with the last click. */
+  const [why, setWhy] = createSignal<string>();
 
   const reset = () =>
     batch(() => {
@@ -131,6 +147,7 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
       setChain(undefined);
       setPicked([]);
       setPress(undefined);
+      setWhy(undefined);
       sweep = 0;
       lastAngle = undefined;
     });
@@ -138,10 +155,13 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     batch(() => {
       reset();
       setToolSignal(t);
-      // A selected item is the first pick of a constraining tool that takes it; drawing or dimensioning starts without a selection.
+      // A selected item is the first pick of a constraining tool that takes it, and a selected line Mirror's line; other tools start without a selection.
       const s = mode.selected();
-      if (t === "dimension" || DRAW_TOOLS.includes(t as DrawTool)) mode.select(undefined);
-      else if (t && s && s.kind !== "constraint" && RULES[t as ConstrainTool].accepts([], kindOf(s)!)) {
+      if (t === "mirror") {
+        if (s && kindOf(s) === "line") setPicked([s]);
+        mode.select(undefined);
+      } else if (t && !CONSTRAIN_TOOLS.includes(t as ConstrainTool)) mode.select(undefined);
+      else if (t && s && s.kind !== "constraint" && kindOf(s) && RULES[t as ConstrainTool].accepts([], kindOf(s)!)) {
         setPicked([s]);
         mode.select(undefined);
         if (RULES[t as ConstrainTool].complete([kindOf(s)!])) constrain(t as ConstrainTool, [s]);
@@ -178,10 +198,16 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     const p = pending();
     return { d: { ...s.drawing, points: { ...s.drawing.points, ...p.points }, curves: { ...s.drawing.curves, ...p.curves } }, at: { points: { ...at.points, ...p.points }, radii: at.radii } };
   };
-  const kindOf = (item: DrawingItem): Kind | undefined => (item.kind === "point" ? "point" : item.kind === "curve" ? view()?.d.curves[item.id]?.kind : undefined);
-  /** Whether a point or circle may move to seat a constraint: free, pending, or in a drawing not solved. */
+  /** What a constraint takes an item as; nothing for a projected curve that is only its points. */
+  const kindOf = (item: DrawingItem): Kind | undefined => {
+    if (item.kind !== "curve") return item.kind === "point" ? "point" : undefined;
+    const kind = view()?.d.curves[item.id]?.kind;
+    return kind === "curve" || kind === "project" ? undefined : kind;
+  };
+  /** Whether a point or circle may move to seat a constraint: free, pending, or in a drawing not solved; projected ones never. */
   const movable = (id: string) => {
     const s = mode.shown();
+    if (s && (projectedPoints(s.drawing).has(id) || s.drawing.curves[id]?.projected)) return false;
     if (!s?.solution || s.failed || Object.hasOwn(pending().points, id)) return true;
     return s.free.points.includes(id) || s.free.curves.includes(id);
   };
@@ -207,6 +233,38 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
       return [...addEdits(code, source, { ...add, ...(curves ? { curves } : {}), ...(add.constraints ? { constraints: add.constraints.map(by) } : {}) }), ...(made.edits ?? []), ...names.edits];
     });
   };
+  /** Writes a change of the drawing's code, calling the library by the names the model has for it. */
+  const modify = (made: (code: DrawingCode) => Change | undefined): boolean =>
+    write((code, _, analysis, source) => {
+      const change = made(code);
+      if (!change) return undefined;
+      const names = libraryNames(analysis, usedFunctions([...Object.values(change.add?.curves ?? {}), ...(change.add?.constraints ?? []), ...Object.values(change.replace ?? {})].join(" ")));
+      const by = (text: string) => callingBy(text, names.local);
+      const all = (curves: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(curves).map(([id, c]) => [id, by(c)]));
+      const edits = changeEdits(code, source, { ...change, ...(change.add ? { add: { ...change.add, curves: all(change.add.curves ?? {}), constraints: (change.add.constraints ?? []).map(by) } } : {}), ...(change.replace ? { replace: all(change.replace) } : {}) });
+      return edits && { edits: [...edits, ...names.edits] };
+    });
+  /**
+   * Whether the drawing shown is the code's: a change made from it then writes where it means. Not
+   * until the build of the last change, e.g. of the click before.
+   */
+  const current = (): boolean => {
+    const s = mode.shown();
+    const code = mode.code();
+    if (!s || !code) return false;
+    const fixed = projectedPoints(s.drawing);
+    const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
+    const constraints = code.constraints ?? [];
+    return (
+      same(Object.keys(s.drawing.curves), [...code.curves.keys()]) &&
+      same(Object.keys(s.drawing.points).filter((p) => !fixed.has(p)), [...code.points.keys()]) &&
+      constraints.length === s.drawing.constraints.length &&
+      constraints.every((w, i) => {
+        const c = s.drawing.constraints[i]!;
+        return w.key === constraintCode(c) || (w.ids < c.refs.length && !!w.key?.startsWith(`${c.kind}(`));
+      })
+    );
+  };
   /** Keeps what a write added as pending, to draw and snap to until its build comes. */
   const keepPending = (add: Additions, curves: Record<string, DrawingCurve>) =>
     setPending((p) => ({ points: { ...p.points, ...(Object.fromEntries(Object.entries(add.points ?? {}).map(([id, at]) => [id, [at[0]!, at[1]!]])) as Record<string, P2>) }, curves: { ...p.curves, ...curves } }));
@@ -221,10 +279,6 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     if (snap.origin) add.constraints.push(`fix(${q(id)})`);
     return id;
   };
-  const printCurve = (c: DrawingCurve) => {
-    const options = c.construction ? ", { construction: true }" : "";
-    return c.kind === "circle" ? `circle(${q(c.points[0])}, ${printNumber(c.radius)}${options})` : `${c.kind}(${c.points.map(q).join(", ")}${options})`;
-  };
   /**
    * Writes curves made by `make` from the drawing's ids: new points and curves, and their constraints.
    * Returns the ids `make` chose, as it says, if written.
@@ -236,7 +290,7 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
       const add = { points: {} as Record<string, P2>, curves: {} as Record<string, DrawingCurve>, constraints: [] as string[] };
       made = make(ids, add);
       if (made === undefined) return undefined;
-      if (drawConstruction()) for (const [id, c] of Object.entries(add.curves)) add.curves[id] = { ...c, construction: true };
+      if (drawConstruction()) for (const [id, c] of Object.entries(add.curves)) add.curves[id] = { ...c, construction: true } as DrawingCurve;
       added = add;
       return { add: { points: add.points, curves: Object.fromEntries(Object.entries(add.curves).map(([id, c]) => [id, printCurve(c)])), constraints: add.constraints } };
     });
@@ -463,40 +517,110 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     if (kinds.length !== 2 || round(kinds[0])) return false;
     return (kinds[0] === "point" && (kinds[1] === "point" || kinds[1] === "line")) || (kinds[0] === "line" && (kinds[1] === "point" || kinds[1] === "line"));
   };
+  /** Selects dimension `index`, whose value is then in the palette to type. */
+  const typeValue = (index: number) => {
+    mode.select({ kind: "constraint", index });
+    mode.focusValue();
+  };
   const writeDimension = (c: DrawingConstraint) => {
     const v = view();
     if (!v) return;
     const value = measure(v.d, c, v.at);
     if (!Number.isFinite(value)) return;
+    // Of projected geometry alone, there is nothing to drive: driven, which only measures it.
+    const fixed = projectedPoints(v.d);
+    const driven = c.refs.every((r) => fixed.has(r) || v.d.curves[r]?.projected);
     let index = -1;
     const ok = write((code) => {
       index = code.constraints?.length ?? 0;
-      return { add: { constraints: [`${c.kind}(${c.refs.map(q).join(", ")}, ${printNumber(value)}, { at: ${printPoint(c.at!)} })`] } };
+      return { add: { constraints: [`${c.kind}(${c.refs.map(q).join(", ")}${driven ? "" : `, ${printNumber(value)}`}, { at: ${printPoint(c.at!)} })`] } };
+    });
+    if (ok && !driven) typeValue(index);
+    else if (ok) mode.select({ kind: "constraint", index });
+  };
+
+  // ---------- modifying ----------
+
+  const isModify = (t: Tool | undefined): t is ModifyTool | "mirror" => t === "mirror" || MODIFY_TOOLS.includes(t as ModifyTool);
+  const idOf = (item: DrawingItem) => (item.kind === "constraint" ? "" : item.id);
+  /** Whether a modify tool takes `item` next, with `items` picked. */
+  const takes = (t: ModifyTool | "mirror", items: DrawingItem[], item: DrawingItem): boolean => {
+    const v = view();
+    const kind = kindOf(item);
+    if (!v || !kind) return false;
+    const first = items[0] && idOf(items[0]);
+    const projected = item.kind === "curve" && !!v.d.curves[item.id]?.projected;
+    if (t === "trim") return item.kind === "curve" && !projected;
+    if (t === "extend") return (kind === "line" || kind === "arc") && !projected;
+    if (t === "offset") return item.kind === "curve" && !first;
+    if (t === "mirror") return first ? item.kind !== "constraint" && item.id !== first : kind === "line";
+    if (item.kind === "point") return !first && !!cornerAt(v.d, item.id);
+    return (kind === "line" || kind === "arc") && !projected && (!first || (item.kind === "curve" && cornerOf(v.d, first, item.id) !== undefined));
+  };
+  /** What a modify tool would do with `item` under the pointer, or with what is picked. */
+  const planFor = (t: ModifyTool | "mirror", items: DrawingItem[], item: DrawingItem | undefined, at: P2): Planned | { whole: string; gone: P2[][] } | undefined => {
+    const v = view();
+    if (!v) return undefined;
+    const first = items[0] && idOf(items[0]);
+    if (t === "offset") return first ? offsetChain(v.d, v.at, first, at) : undefined;
+    if (!item || item.kind === "constraint") return undefined;
+    if (t === "trim") return trim(v.d, v.at, item.id, at);
+    if (t === "extend") return extend(v.d, v.at, item.id, at);
+    if (t === "mirror") return first ? mirrorItem(v.d, v.at, first, item) : undefined;
+    const corner = item.kind === "point" ? cornerAt(v.d, item.id) : first ? [first, item.id] : undefined;
+    return corner ? fillet(v.d, v.at, corner[0]!, corner[1]!, filletRadius(v.d, v.at, corner[0]!, corner[1]!)) : undefined;
+  };
+  /** Does what a click of a modify tool means. */
+  const act = (t: ModifyTool | "mirror", p: ToolPointer) => {
+    const items = picked();
+    const item = hovered();
+    setWhy(undefined);
+    // The first picks: Offset's curve, Mirror's line, a Fillet's first curve.
+    if (item && !items.length && (t === "offset" || t === "mirror" || (t === "fillet" && item.kind === "curve"))) return void setPicked([item]);
+    if (t !== "offset" && !item) return;
+    // Until the build of the last change, what is shown isn't what is written; a drawing that doesn't build says why nothing happens.
+    if (!current()) return void (mode.shown()?.failed ? setWhy("the sketch doesn't build; mend it first") : undefined);
+    const plan = planFor(t, items, item, p.at);
+    if (!plan) return;
+    if (typeof plan === "string") return void setWhy(plan);
+    if ("whole" in plan) return void write((code) => ({ edits: deleteEdits(code, { kind: "curve", id: plan.whole }) }));
+    /** Where the dimension it adds is written, whose value is typed next. */
+    let index = -1;
+    const ok = modify((code) => {
+      const added = plan.change.add?.constraints ?? [];
+      const dimension = added.findIndex((c) => c.startsWith(t === "fillet" ? "radius(" : "offset("));
+      if (dimension >= 0) index = (code.constraints?.length ?? 0) - new Set(plan.change.remove?.constraints).size + dimension;
+      return plan.change;
     });
     if (!ok) return;
-    // Selected, its value is in the palette to type.
-    mode.select({ kind: "constraint", index });
-    mode.focusValue();
+    if (t !== "mirror") setPicked([]);
+    if ((t === "fillet" || t === "offset") && index >= 0) typeValue(index);
   };
 
   // ---------- the pointer ----------
 
   const constrainTool = () => (tool() && CONSTRAIN_TOOLS.includes(tool() as ConstrainTool) ? (tool() as ConstrainTool) : undefined);
-  /** The item a constraining or dimensioning tool would take under the pointer. */
+  /** The item a constraining, dimensioning or modifying tool would take under the pointer. */
   const hovered = (): DrawingItem | undefined => {
     const p = pointer();
     const v = view();
     const t = tool();
-    if (!p || !v || !t || DRAW_TOOLS.includes(t as DrawTool)) return undefined;
+    if (!p || !v || !t || t === "project" || DRAW_TOOLS.includes(t as DrawTool)) return undefined;
     const items = picked();
-    const accept = (item: DrawingItem) => (t === "dimension" ? canPick(items, item) : !items.some((i) => i.kind !== "constraint" && item.kind !== "constraint" && i.id === item.id) && RULES[t as ConstrainTool].accepts(items.map(kindOf) as Kind[], kindOf(item)!));
+    const accept = (item: DrawingItem) => {
+      if (isModify(t)) return takes(t, items, item);
+      if (!kindOf(item)) return false;
+      if (t === "dimension") return canPick(items, item);
+      return !items.some((i) => i.kind !== "constraint" && item.kind !== "constraint" && i.id === item.id) && RULES[t as ConstrainTool].accepts(items.map(kindOf) as Kind[], kindOf(item)!);
+    };
     return itemNear(v.d, v.at, p.at, p.tol, accept);
   };
 
   const click = (p: ToolPointer) => {
     const t = tool();
     const v = view();
-    if (!t || !v) return;
+    if (!t || !v || t === "project") return;
+    if (isModify(t)) return act(t, p);
     const cs = clicks();
     if (t === "line") {
       if (!chain() && !cs.length) return setClicks([resolve(p).snap]);
@@ -597,6 +721,15 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     };
     out.written = out.curves.length;
     if (!p) return out;
+    if (isModify(t)) {
+      const plan = planFor(t, picked(), hovered(), p.at);
+      if (plan && typeof plan !== "string") {
+        out.curves.push(...plan.gone.map((points) => ({ points, gone: true })), ...("made" in plan ? plan.made.map((points) => ({ points })) : []));
+        // What a modify tool previews is the geometry as it would be written, not a curve drawn.
+        out.written = out.curves.length;
+      }
+      return out;
+    }
     const cs = clicks();
     const cursor = (r: { snap: Snap; alignment?: Alignment }) => ({ at: r.snap.at, glyphs: [...snapGlyphs(r.snap), ...(r.alignment ? [SNAP_GLYPHS[r.alignment]] : [])] });
     const arcPoints = (center: P2, from: P2, to: P2): P2[] => curvePoints({ points: { c: center, a: from, b: to }, curves: { x: { kind: "arc", points: ["c", "a", "b"] } }, constraints: [] }, "x", { points: { c: center, a: from, b: to }, radii: {} }) ?? [];
@@ -702,6 +835,13 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     if (t === "tangentArc") return `${label}: ${cs.length ? "click the end" : "click the end of a line or arc"}`;
     if (t === "point") return `${label}: click to place`;
     if (t === "dimension") return `${label}: ${picked().length && dimensionFor(picked(), pointer()?.at ?? [0, 0]) ? "click to place the label" : "pick a point, line, circle or arc"}`;
+    if (why()) return `${label}: ${why()}`;
+    if (t === "project") return `${label}: click an edge or a face of the model`;
+    if (t === "trim") return `${label}: click the stretch to take out`;
+    if (t === "extend") return `${label}: click near the end to extend`;
+    if (t === "fillet") return `${label}: ${picked().length ? "pick the other curve of the corner" : "click a corner"}`;
+    if (t === "offset") return `${label}: ${picked().length ? "click where the offset passes" : "pick a curve"}`;
+    if (t === "mirror") return `${label}: ${picked().length ? "click curves or points to mirror" : "pick the mirror line"}`;
     return `${label}: pick ${RULES[t].wants}`;
   };
 
@@ -712,7 +852,11 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     hovered,
     status,
     move(p) {
+      const before = hovered();
       setPointer(p);
+      // What couldn't be done there is said no more once the pointer is elsewhere.
+      const after = hovered();
+      if (why() && before && (after?.kind !== before.kind || (after.kind !== "constraint" && before.kind !== "constraint" && after.id !== before.id))) setWhy(undefined);
       // A centre arc's sweep follows the pointer round, so that it goes the way the pointer went.
       const cs = clicks();
       if (tool() === "centerArc" && cs.length === 2) {
@@ -750,10 +894,30 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
       });
       return true;
     },
+    project(body, refs) {
+      setWhy(undefined);
+      write((code, ids, _, source) => {
+        // An edge projected already isn't again.
+        const written = [...code.curves.values()].map((c) => (c.call ? source.slice(c.call.start, c.call.end).replace(/\s+/g, "") : ""));
+        const curves = Object.fromEntries(
+          refs.flatMap((ref) => {
+            const projected = `project(${body}, ${ref})`;
+            const same = projected.replace(/\s+/g, "").slice(0, -1);
+            return written.some((w) => w.startsWith(same)) ? [] : [[freshId(ids, "edge"), `${projected.slice(0, -1)}${drawConstruction() ? ", { construction: true }" : ""})`]];
+          }),
+        );
+        return Object.keys(curves).length ? { add: { curves } } : undefined;
+      });
+    },
+    refuse: (message) => void setWhy(message),
     deleteSelected() {
       const s = mode.selected();
       if (!s) return false;
-      const ok = write((code) => ({ edits: deleteEdits(code, s) }));
+      // A projection that the build made goes without what is drawn on it; one that is broken with it.
+      const v = view();
+      const code = mode.code();
+      const projection = s.kind === "curve" ? (code?.projections.has(s.id) ? s.id : undefined) : s.kind === "point" && code ? projectionOf(code, s.id) : undefined;
+      const ok = projection !== undefined && v?.d.curves[projection] && current() ? modify(() => detach(v.d, v.at, projection)) : write((c) => ({ edits: deleteEdits(c, s) }));
       if (ok) mode.select(undefined);
       return ok;
     },

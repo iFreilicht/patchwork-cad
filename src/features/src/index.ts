@@ -27,6 +27,6 @@ export { offsetPlane, anglePlane, pointsPlane, pointsAxis, planesAxis } from "./
 export { move, rotate, scale, copy, mirror, linearPattern, circularPattern, instancePattern } from "./transforms.ts";
 export { rigid, revolute, slider, cylindrical, pinSlot, planar, ball } from "./joints.ts";
 export { paramSchema } from "./params.ts";
-export { drawing, line, arc, fix, horizontal, vertical, parallel, perpendicular, collinear, equal, tangent, on, midpoint, symmetric, distance, horizontalDistance, verticalDistance, radius, diameter, angle, setPlaneGCS, planeGCSOptions } from "./drawing.ts";
+export { drawing, line, arc, project, fix, horizontal, vertical, parallel, perpendicular, collinear, equal, tangent, on, midpoint, symmetric, distance, horizontalDistance, verticalDistance, radius, diameter, angle, offset, setPlaneGCS, planeGCSOptions } from "./drawing.ts";
 export type { Drawing, DrawingCurve, DrawingConstraint, CurveOptions, DimensionOptions } from "./drawing.ts";
 export type { ParamSchema, ParamsSchema, ParametrizedModel } from "./params.ts";

@@ -9,7 +9,7 @@
 import { createEffect, createMemo, createSignal, on, untrack, type Accessor } from "solid-js";
 import { drag, type Drawing, type Positions, type Pull } from "@patchwork-cad/features/drawing";
 import type { ShownDrawing } from "../../kernel/protocol.ts";
-import { drawingCode, itemAt, itemKey, itemSpan, labelEdit, labelOf, positionEdits, type DrawingCode, type DrawingItem } from "../../model/drawing.ts";
+import { drawingCode, idArguments, itemAt, itemKey, itemSpan, labelEdit, labelOf, positionEdits, type DrawingCode, type DrawingItem } from "../../model/drawing.ts";
 import type { Span } from "../../model/analyze.ts";
 import type { CameraState } from "../../types.ts";
 import type { Model } from "../createModel.ts";
@@ -288,7 +288,7 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
     const call = code()?.constraints?.[index]?.call;
     const c = shown()?.drawing.constraints[index];
     if (!call || !c || !("value" in c)) return false;
-    const arg = call.arguments[c.refs.length];
+    const arg = call.arguments[idArguments(c.kind, c.refs.length)];
     return !!arg && !(arg.type === "Literal" && typeof arg.value === "number") && !(arg.type === "UnaryExpression" && arg.argument.type === "Literal");
   };
 

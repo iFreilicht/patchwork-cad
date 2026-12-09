@@ -52,6 +52,7 @@ export function curvePoints(d: Drawing, id: string, at: Positions): P2[] | undef
   if (!drawable(d, id, at)) return undefined;
   const g = curveAt(d, id, at);
   if (g.kind === "line") return [g.from, g.to];
+  if (g.kind === "curve") return g.points.length ? g.points : undefined;
   const [from, to] = g.kind === "circle" ? [0, 2 * Math.PI] : [g.start, g.end];
   const n = Math.max(8, Math.ceil((to - from) / (Math.PI / 48)));
   return Array.from({ length: n + 1 }, (_, i) => {
@@ -64,6 +65,10 @@ export function curvePoints(d: Drawing, id: string, at: Positions): P2[] | undef
 function anchorOf(d: Drawing, id: string, at: Positions): { point: P2; out: P2; along: [P2, P2] } {
   const g = curveAt(d, id, at);
   if (g.kind === "line") return { point: mid(g.from, g.to), out: unit(perp(sub(g.to, g.from))), along: [g.from, g.to] };
+  if (g.kind === "curve") {
+    const [a, b]: [P2, P2] = [g.points[0] ?? [0, 0], g.points.at(-1) ?? [0, 0]];
+    return { point: g.points[Math.floor(g.points.length / 2)] ?? a, out: [0, 1], along: [a, b] };
+  }
   const t = g.kind === "circle" ? Math.PI / 2 : (g.start + g.end) / 2;
   const out: P2 = [Math.cos(t), Math.sin(t)];
   const across: P2 = [g.radius, 0];
@@ -74,9 +79,10 @@ function anchorOf(d: Drawing, id: string, at: Positions): { point: P2; out: P2; 
 export function extentOf(d: Drawing, at: Positions, also: P2[] = []): { min: P2; max: P2 } | undefined {
   const pts: P2[] = [...Object.values(at.points).filter(isPlace).map((p): P2 => [p[0], p[1]]), ...also.filter(isPlace)];
   for (const [id, c] of Object.entries(d.curves)) {
-    if (c.kind !== "circle" || !drawable(d, id, at)) continue;
+    if ((c.kind !== "circle" && c.kind !== "curve") || !drawable(d, id, at)) continue;
     const g = curveAt(d, id, at);
     if (g.kind === "circle") pts.push(add(g.center, [g.radius, g.radius]), sub(g.center, [g.radius, g.radius]));
+    else if (g.kind === "curve") pts.push(...g.points);
   }
   if (!pts.length) return undefined;
   return { min: [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1]))], max: [Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))] };
@@ -223,7 +229,7 @@ function shapeOf(d: Drawing, index: number, at: Positions, value: number | undef
     }
     if (c.kind === "radius" || c.kind === "diameter") {
       const g = curveAt(d, c.refs[0]!, at);
-      if (g.kind === "line") return undefined;
+      if (g.kind === "line" || g.kind === "curve") return undefined;
       const dir = given ? unit(sub(given, g.center)) : unit([1, 1]);
       const rim = add(g.center, mul(dir, g.radius));
       const label = given ?? add(g.center, mul(dir, g.radius + standoff * 0.5));
@@ -231,6 +237,22 @@ function shapeOf(d: Drawing, index: number, at: Positions, value: number | undef
       if (c.kind === "radius") return { ...base, lines: [[g.center, far]], arrows: [[rim, g.center]], label };
       const other = sub(g.center, mul(dir, g.radius));
       return { ...base, lines: [[other, far]], arrows: [[rim, g.center], [other, g.center]], label };
+    }
+    // An offset's: from its first copy to its original, along their normal.
+    if (c.kind === "offset") {
+      const [a, b] = [curveAt(d, c.refs[0]!, at), curveAt(d, c.refs[1]!, at)];
+      if (a.kind === "line" && b.kind === "line") {
+        const m = mid(a.from, a.to);
+        const u = unit(sub(b.to, b.from));
+        const foot = add(b.from, mul(u, dot(sub(m, b.from), u)));
+        return { ...base, ...linear(m, foot, u, given ?? add(mid(m, foot), mul(u, standoff * 0.5)), ext) };
+      }
+      if ((a.kind !== "arc" && a.kind !== "circle") || (b.kind !== "arc" && b.kind !== "circle")) return undefined;
+      const middle = a.kind === "arc" ? (a.start + a.end) / 2 : Math.PI / 4;
+      const dir: P2 = given ? unit(sub(given, a.center)) : [Math.cos(middle), Math.sin(middle)];
+      const [from, to] = [add(b.center, mul(dir, b.radius)), add(a.center, mul(dir, a.radius))];
+      const label = given ?? add(a.center, mul(dir, Math.max(a.radius, b.radius) + standoff * 0.5));
+      return { ...base, lines: [[from, to], [to, label]], arrows: [[from, to], [to, from]], label };
     }
     if (c.kind === "angle") {
       const [l1, l2] = c.refs.map((r) => curveAt(d, r, at)) as [ReturnType<typeof curveAt>, ReturnType<typeof curveAt>];

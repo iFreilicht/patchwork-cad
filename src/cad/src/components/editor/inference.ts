@@ -28,13 +28,15 @@ export function nearestOn(d: Drawing, id: string, at: Positions, p: P2): { at: P
   const c = d.curves[id];
   if (!c || !c.points.every((q) => isPlace(at.points[q]))) return undefined;
   const g = curveAt(d, id, at);
-  if (g.kind === "line") {
-    const [a, b] = [g.from as P2, g.to as P2];
+  /** The point of segment a-b nearest p. */
+  const onSegment = (a: P2, b: P2) => {
     const ab = sub(b, a);
     const t = Math.max(0, Math.min(1, dot(sub(p, a), ab) / (dot(ab, ab) || 1)));
     const q = add(a, mul(ab, t));
     return { at: q, distance: len(sub(p, q)) };
-  }
+  };
+  if (g.kind === "line") return onSegment(g.from as P2, g.to as P2);
+  if (g.kind === "curve") return g.points.slice(1).map((b, i) => onSegment(g.points[i]!, b)).sort((a, b) => a.distance - b.distance)[0];
   if (!Number.isFinite(g.radius)) return undefined;
   const center = g.center as P2;
   const t = Math.atan2(p[1] - center[1], p[0] - center[0]);
@@ -134,7 +136,7 @@ export function alignAt(from: P2, p: P2, tol: number, previous?: { kind: "line" 
  */
 export function runningOut(d: Drawing, id: string, at: Positions, end: string): { kind: "line" | "arc"; towards: P2 } | undefined {
   const c = d.curves[id];
-  if (!c || c.kind === "circle" || !c.points.every((q) => isPlace(at.points[q]))) return undefined;
+  if (!c || (c.kind !== "line" && c.kind !== "arc") || !c.points.every((q) => isPlace(at.points[q]))) return undefined;
   if (c.kind === "line") {
     const [a, b] = c.points;
     if (end !== a && end !== b) return undefined;

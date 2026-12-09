@@ -94,7 +94,7 @@ export function seat(d: Drawing, at: Positions, c: DrawingConstraint, movable: (
           break;
         }
         const [gf, gt] = [curveAt(d, from, at), curveAt(d, to, at)];
-        if (gf.kind === "line" || gt.kind === "line") break;
+        if (gf.kind === "line" || gt.kind === "line" || gf.kind === "curve" || gt.kind === "curve") break;
         if (gt.kind === "circle") out.radii[to] = gf.radius;
         else {
           const [center, start, end] = curve(to)!.points as [string, string, string];
@@ -119,6 +119,7 @@ export function seat(d: Drawing, at: Positions, c: DrawingConstraint, movable: (
         const [p, l] = Object.hasOwn(d.points, a) ? [a, b] : [b, a];
         if (!movable(p) || !curve(l)) break;
         const g = curveAt(d, l, at);
+        if (g.kind === "curve") break;
         if (g.kind === "line") {
           const u = unit(sub(g.to as P2, g.from as P2));
           out.points[p] = add(g.from as P2, mul(u, dot(sub(pt(p)!, g.from as P2), u)));
@@ -176,7 +177,7 @@ function seatTangent(d: Drawing, at: Positions, a: string, b: string, movable: (
     }
     // The circle's centre moves across the line to its radius from it, on the side it is on.
     const g = curveAt(d, roundId, at);
-    if (g.kind === "line" || !movable(center)) return;
+    if (g.kind === "line" || g.kind === "curve" || !movable(center)) return;
     const [p, q] = l.map(pt) as [P2, P2];
     const u = unit(sub(q, p));
     const foot = add(p, mul(u, dot(sub(pt(center)!, p), u)));
@@ -187,7 +188,7 @@ function seatTangent(d: Drawing, at: Positions, a: string, b: string, movable: (
   if (shared || ca.kind === "line" || cb.kind === "line") return;
   // Two circles or arcs: the second's centre moves along the line of centres to touch, outside or inside, whichever is nearer.
   const [ga, gb] = [curveAt(d, a, at), curveAt(d, b, at)];
-  if (ga.kind === "line" || gb.kind === "line") return;
+  if (ga.kind === "line" || gb.kind === "line" || ga.kind === "curve" || gb.kind === "curve") return;
   const [from, to, gto, gfrom] = movable(cb.points[0]) ? [ca, cb, gb, ga] : movable(ca.points[0]) ? [cb, ca, ga, gb] : [];
   if (!from || !to || !gto || !gfrom) return;
   const v = sub(pt(to.points[0])!, pt(from.points[0])!);

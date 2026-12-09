@@ -272,7 +272,7 @@ const moved = (s: Sub, dx: number): Sub => {
   return {
     start: m(s.start),
     closed: s.closed,
-    curves: s.curves.map((c): Curve => (c.kind === "line" ? { kind: "line", to: m(c.to) } : c.kind === "bezier" ? { kind: "bezier", controls: c.controls.map(m), to: m(c.to) } : { ...c, center: m(c.center) })),
+    curves: s.curves.map((c): Curve => (c.kind === "line" ? { kind: "line", to: m(c.to) } : c.kind === "bezier" ? { kind: "bezier", controls: c.controls.map(m), to: m(c.to) } : c.kind === "spline" ? { ...c, poles: c.poles.map(m), to: m(c.to) } : { ...c, center: m(c.center) })),
   };
 };
 

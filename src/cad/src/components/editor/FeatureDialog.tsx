@@ -553,7 +553,7 @@ function VersionListField(props: FieldProps & { of: "body" | "sketch" | "feature
 }
 
 /** A chip per reference, with its status from the last build and the suggestion to accept. */
-function ReferenceChip(props: { code: string; diagnostic: RefDiagnostic | undefined; onRemove?: () => void; onSuggestion?: (code: string) => void; disabled: boolean }) {
+export function ReferenceChip(props: { code: string; diagnostic: RefDiagnostic | undefined; onRemove?: () => void; onSuggestion?: (code: string) => void; disabled: boolean }) {
   return (
     <span class="cad-editor__chip" data-status={props.diagnostic?.status ?? "unknown"} title={props.diagnostic?.message ? `${props.code}\n${props.diagnostic.message}` : props.code}>
       <code>{shortRef(props.code)}</code>

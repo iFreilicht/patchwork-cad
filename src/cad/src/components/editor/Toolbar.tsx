@@ -3,16 +3,16 @@ import { schemas } from "@patchwork-cad/features/schema";
 import { ROLES, type Role } from "./inserts.ts";
 import { Menu, type MenuItem } from "./Menu.tsx";
 import type { Editor, ToolbarType } from "./state.ts";
-import { CONSTRAIN_TOOLS, DRAW_TOOLS, TOOL_LABELS, type SketchTools, type Tool } from "./sketchTools.ts";
+import { CONSTRAIN_TOOLS, DRAW_TOOLS, MODIFY_TOOLS, TOOL_LABELS, type SketchTools, type Tool } from "./sketchTools.ts";
 
 /**
  * The toolbar's groups, as Fusion's Solid tab has them: what makes bodies, what changes them, planes and axes to place them by, what comes from documents, what places parts;
- * and as its Sketch tab has them (research/28, "The sketch mode"): what draws, here as "Sketch", and what constrains.
+ * and as its Sketch tab has them (research/28, "The sketch mode"): what draws, here as "Sketch", what modifies, here as "SketchModify", and what constrains.
  */
-type Group = "Create" | "Modify" | "Construct" | "Insert" | "Assemble" | "Sketch" | "Constraints";
+type Group = "Create" | "Modify" | "Construct" | "Insert" | "Assemble" | "Sketch" | "SketchModify" | "Constraints";
 
 /** The keys that pick sketch tools, as Fusion's. */
-export const TOOL_KEYS: Partial<Record<Tool, string>> = { line: "L", rectangle: "R", circle: "C", dimension: "D" };
+export const TOOL_KEYS: Partial<Record<Tool, string>> = { line: "L", rectangle: "R", circle: "C", dimension: "D", project: "P", trim: "T", offset: "O" };
 
 /** The group of each feature the toolbar adds; every one has one. Copy is in Modify, where Fusion has Move/Copy. */
 const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
@@ -60,8 +60,8 @@ const GROUP_OF: Record<ToolbarType, Exclude<Group, "Insert">> = {
 };
 
 const GROUPS: readonly Group[] = ["Create", "Modify", "Construct", "Insert", "Assemble"];
-const SKETCH_GROUPS: readonly Group[] = ["Sketch", "Constraints"];
-const groupLabel = (g: Group) => (g === "Sketch" ? "Create" : g);
+const SKETCH_GROUPS: readonly Group[] = ["Sketch", "SketchModify", "Constraints"];
+const groupLabel = (g: Group) => (g === "Sketch" ? "Create" : g === "SketchModify" ? "Modify" : g);
 
 /**
  * Adds features at the timeline marker, from a menu per group, those with a form; body() adopts
@@ -75,7 +75,9 @@ export function Toolbar(props: { editor: Editor; sketching: string | undefined; 
   const toolItem = (t: Tool): MenuItem => ({ label: TOOL_LABELS[t], ...(TOOL_KEYS[t] ? { detail: TOOL_KEYS[t] } : {}), run: () => props.tools?.setTool(t) });
   const items = (group: Group): MenuItem[] =>
     group === "Sketch"
-      ? [...DRAW_TOOLS, "dimension" as const].map(toolItem)
+      ? [...DRAW_TOOLS, "mirror" as const, "project" as const, "dimension" as const].map(toolItem)
+      : group === "SketchModify"
+      ? MODIFY_TOOLS.map(toolItem)
       : group === "Constraints"
         ? CONSTRAIN_TOOLS.map(toolItem)
         : group === "Insert"

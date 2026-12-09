@@ -1,15 +1,16 @@
 /**
  * Drawings (research/28): points by id, curves on them by id, and constraints and dimensions on
  * those, solved by FreeCAD's PlaneGCS. Curves that meet share a point. The positions as written are
- * the solver's starting guesses, which pick the solution's branch. No kernel code: the editor solves
- * drags with it on the page.
+ * the solver's starting guesses, which pick the solution's branch. Projected curves, model edges that
+ * their sketch projects onto its plane, stay where they are projected. No kernel code: the editor
+ * solves drags with it on the page.
  */
 import type { SketchPrimitive } from "@salusoft89/planegcs";
 import { GcsWrapper } from "@salusoft89/planegcs/dist/sketch/gcs_wrapper.js";
 import { Algorithm, DebugMode, SolveStatus } from "@salusoft89/planegcs/dist/planegcs_dist/enums.js";
 import type { GcsSystem } from "@salusoft89/planegcs/dist/planegcs_dist/gcs_system.js";
+import { sampleCurve, type Curve as PathCurve, type Path, type Point as SketchPoint } from "./curves.ts";
 import type { Profile } from "./feature.ts";
-import type { Path, Point as SketchPoint } from "./profile.ts";
 
 export type Point = [number, number];
 
@@ -18,16 +19,24 @@ export interface CurveOptions {
   construction?: boolean;
 }
 
+/** `projected`: it is a model edge's projection (`project()`), whose points and radius are fixed. */
 export type DrawingCurve =
   /** From its first point to its second. */
-  | { kind: "line"; points: [string, string]; construction?: boolean }
+  | { kind: "line"; points: [string, string]; construction?: boolean; projected?: true }
   /** About its first point, counterclockwise from its second to its third. */
-  | { kind: "arc"; points: [string, string, string]; construction?: boolean }
+  | { kind: "arc"; points: [string, string, string]; construction?: boolean; projected?: true }
   /** About its point; the radius is a starting guess, as positions are. */
-  | { kind: "circle"; points: [string]; radius: number; construction?: boolean };
+  | { kind: "circle"; points: [string]; radius: number; construction?: boolean; projected?: true }
+  /** An edge of a body (`project()`), which its sketch projects onto its plane when it builds, into one of the others. */
+  | { kind: "project"; points: string[]; body: unknown; edge: unknown; construction?: boolean; projected?: never }
+  /**
+   * A projected edge that is none of them, e.g. an ellipse or a spline from `start`, or an edge seen
+   * end on, which has no `segment`: only its points can be constrained to.
+   */
+  | { kind: "curve"; points: string[]; start?: Point; segment?: PathCurve; construction?: boolean; projected: true };
 
 export type RelationKind = "fix" | "horizontal" | "vertical" | "parallel" | "perpendicular" | "collinear" | "equal" | "tangent" | "on" | "midpoint" | "symmetric";
-export type DimensionKind = "distance" | "horizontalDistance" | "verticalDistance" | "radius" | "diameter" | "angle";
+export type DimensionKind = "distance" | "horizontalDistance" | "verticalDistance" | "radius" | "diameter" | "angle" | "offset";
 
 export interface DimensionOptions {
   /** Where its label is drawn, on the sketch's plane; the library ignores it. */
@@ -48,7 +57,7 @@ export interface Drawing {
   constraints: DrawingConstraint[];
 }
 
-export const DIMENSIONS: readonly DimensionKind[] = ["distance", "horizontalDistance", "verticalDistance", "radius", "diameter", "angle"];
+export const DIMENSIONS: readonly DimensionKind[] = ["distance", "horizontalDistance", "verticalDistance", "radius", "diameter", "angle", "offset"];
 export const isDimension = (c: DrawingConstraint): boolean => (DIMENSIONS as readonly string[]).includes(c.kind);
 
 // ---------- writing a drawing ----------
@@ -63,6 +72,17 @@ export const arc = (center: string, from: string, to: string, options?: CurveOpt
 
 /** A circle about point `center` (`circle("m", 4)`), its radius a starting guess, which a `radius` or `diameter` dimension drives. */
 export const circleCurve = (center: string, radius: number, options?: CurveOptions): DrawingCurve => ({ kind: "circle", points: [center], radius, ...curveOptions(options) });
+
+/**
+ * An edge of body `body` projected onto the sketch's plane, in every build (research/28, "Projected
+ * geometry"): `edge1: project(extrude1, edge(extrude1.end, extrude1.side.front))`. Its points are
+ * fixed, named by the curve's id: `edge1.start`, `edge1.end` and, of a circle or an ellipse,
+ * `edge1.center`.
+ */
+export const project = (body: unknown, edge: unknown, options?: CurveOptions): DrawingCurve => ({ kind: "project", points: [], body, edge, ...curveOptions(options) });
+
+/** The points of projected curves, which are where they are projected: no constraint or drag moves them. */
+export const projectedPoints = (d: Pick<Drawing, "curves">): Set<string> => new Set(Object.values(d.curves ?? {}).flatMap((c) => (c?.projected ? c.points : [])));
 
 const relation =
   (kind: RelationKind) =>
@@ -112,6 +132,13 @@ export const radius: Dimension<1> = (curve, ...rest) => dimension("radius", [cur
 export const diameter: Dimension<1> = (curve, ...rest) => dimension("diameter", [curve], rest);
 /** The angle in degrees between line `a`'s direction and line `b`'s, turning the way it turns as written. */
 export const angle: Dimension<2> = (a, b, ...rest) => dimension("angle", [a, b], rest);
+/**
+ * Curves offset from others by one distance, each copy's id with its original's (research/28,
+ * "Offset"): `offset({ inner1: "front", inner2: "right" }, 2)`. A copy of a line is parallel to it, a
+ * copy of an arc or a circle about its centre, on the side it is written on.
+ */
+export const offset = (copies: Readonly<Record<string, string>>, ...rest: [] | [number | DimensionOptions] | [number, DimensionOptions]): DrawingConstraint =>
+  dimension("offset", typeof copies === "object" && copies !== null ? Object.entries(copies).flat() : [], rest);
 
 /** Whether a constraint drives the solution: every relation, and a dimension with a value. */
 export const drives = (c: DrawingConstraint): boolean => !isDimension(c) || "value" in c;
@@ -224,9 +251,13 @@ function withSolver<T>(f: (w: GcsWrapper) => T): T {
   }
 }
 
-type Kind = "point" | DrawingCurve["kind"];
+type Kind = "point" | "line" | "arc" | "circle" | "curve";
 
-const fmt = (c: DrawingConstraint) => `${c.kind}(${c.refs.map((r) => JSON.stringify(r)).join(", ")})`;
+/** An offset's refs as pairs: each copy with its original. */
+export const offsetPairs = (c: DrawingConstraint): [string, string][] => Array.from({ length: Math.floor(c.refs.length / 2) }, (_, i) => [c.refs[2 * i]!, c.refs[2 * i + 1]!]);
+
+const fmt = (c: DrawingConstraint) =>
+  c.kind === "offset" ? `offset({ ${offsetPairs(c).map(([copy, original]) => `${JSON.stringify(copy)}: ${JSON.stringify(original)}`).join(", ")} })` : `${c.kind}(${c.refs.map((r) => JSON.stringify(r)).join(", ")})`;
 
 /** A constraint as code without its value, e.g. `distance("o", "a")`: what diagnoses and the editor name it by. */
 export const constraintCode = fmt;
@@ -254,13 +285,15 @@ function kindsOf(d: Drawing): Map<string, Kind> {
   for (const [id, c] of Object.entries(d.curves)) {
     if (kinds.has(id)) throw new DrawingError(`curves: ${id} is also a point; ids name one thing each`);
     if (id.startsWith("#")) throw new DrawingError(`curves: ${id} starts with #, which the solver's own ids do`);
-    if (typeof c !== "object" || c === null || !["line", "arc", "circle"].includes(c.kind) || !Array.isArray(c.points)) throw new DrawingError(`curves: ${id} is ${JSON.stringify(c)}, not a line(), arc() or circle()`);
+    if (c?.kind === "project") throw new DrawingError(`curves: ${id} is a model edge, which its sketch projects when it builds`);
+    if (typeof c !== "object" || c === null || !["line", "arc", "circle", "curve"].includes(c.kind) || !Array.isArray(c.points)) throw new DrawingError(`curves: ${id} is ${JSON.stringify(c)}, not a line(), arc(), circle() or project()`);
     for (const p of c.points) if (kinds.get(p) !== "point") throw new DrawingError(`curves: ${id} is on ${JSON.stringify(p)}, which isn't a point of the drawing`);
-    const count = { line: 2, arc: 3, circle: 1 }[c.kind];
-    if (c.points.length !== count) throw new DrawingError(`curves: ${id} is a ${c.kind} on ${c.points.length} points; expected ${count}`);
+    const count = { line: 2, arc: 3, circle: 1, curve: undefined }[c.kind];
+    if (count !== undefined && c.points.length !== count) throw new DrawingError(`curves: ${id} is a ${c.kind} on ${c.points.length} points; expected ${count}`);
     if (new Set(c.points).size !== c.points.length) throw new DrawingError(`curves: ${id} has the same point twice`);
     if (c.kind === "circle" && !(finite(c.radius) && c.radius > 0)) throw new DrawingError(`curves: ${id} has radius ${String(c.radius)}; expected a length greater than 0`);
-    kinds.set(id, c.kind);
+    // A projected arc is fixed, and the solver takes it as its circle: its ends are fixed points on it.
+    kinds.set(id, c.kind === "arc" && c.projected ? "circle" : c.kind);
   }
   // By index, so that a hole, e.g. `[fix("o"), , horizontal("front")]`, is one of them.
   for (let i = 0; i < d.constraints.length; i++) {
@@ -269,7 +302,11 @@ function kindsOf(d: Drawing): Map<string, Kind> {
     for (const r of c.refs) if (!kinds.has(r)) throw new DrawingError(`${fmt(c)}: the drawing has no point or curve ${JSON.stringify(r)}`);
     if ("value" in c && !finite(c.value)) throw new DrawingError(`${fmt(c)}: expected a number, got ${String(c.value)}`);
     if ((c.kind === "radius" || c.kind === "diameter") && c.value !== undefined && c.value <= 0) throw new DrawingError(`${fmt(c)}: expected a length greater than 0, got ${c.value}`);
-    if (new Set(c.refs).size !== c.refs.length) throw new DrawingError(`${fmt(c)}: names the same id twice`);
+    if (c.kind === "offset") {
+      const copies = offsetPairs(c).map(([copy]) => copy);
+      if (!c.refs.length || c.refs.length % 2 || new Set(copies).size !== copies.length || offsetPairs(c).some(([copy, original]) => copy === original)) throw new DrawingError(`${fmt(c)}: expected each copy's id with its original's, offset({ inner: "front" }, 2)`);
+      if (c.value !== undefined && c.value <= 0) throw new DrawingError(`${fmt(c)}: expected a length greater than 0, got ${c.value}; which side it is on is where it is drawn`);
+    } else if (new Set(c.refs).size !== c.refs.length) throw new DrawingError(`${fmt(c)}: names the same id twice`);
     if ((c.kind === "distance" || c.kind === "horizontalDistance" || c.kind === "verticalDistance") && c.value !== undefined && c.value < 0) throw new DrawingError(`${fmt(c)}: expected a length of at least 0, got ${c.value}; which way it goes is where it is drawn`);
     if (c.kind === "angle" && c.value !== undefined && !(c.value >= 0 && c.value <= 180)) throw new DrawingError(`${fmt(c)}: expected an angle from 0 to 180 degrees, got ${c.value}; which way it turns is where it is drawn`);
   }
@@ -299,20 +336,20 @@ const writtenOf = (d: Drawing): Positions => ({
 function radiusAt(d: Drawing, id: string, at: Positions): number {
   const c = d.curves[id]!;
   if (c.kind === "circle") return own(at.radii, id) ?? c.radius;
-  return len(sub(at.points[c.points[1]]!, at.points[c.points[0]]!));
+  return len(sub(at.points[c.points[1]!]!, at.points[c.points[0]!]!));
 }
 
 /** Where a line runs, from its first point to its second. */
 const direction = (d: Drawing, id: string, at: Positions): Point => {
   const [a, b] = d.curves[id]!.points;
-  return sub(at.points[b!]!, at.points[a]!);
+  return sub(at.points[b!]!, at.points[a!]!);
 };
 
 /** The distance of point `p` from the line through line `l`, signed: positive to its left. */
 function sideOf(d: Drawing, p: string, l: string, at: Positions): number {
   const [a] = d.curves[l]!.points;
   const dir = direction(d, l, at);
-  return cross(dir, sub(at.points[p]!, at.points[a]!)) / (len(dir) || 1);
+  return cross(dir, sub(at.points[p]!, at.points[a!]!)) / (len(dir) || 1);
 }
 
 /** The value a dimension has at positions `at`, as it is written: a length or an angle in degrees, never negative. */
@@ -325,7 +362,7 @@ export function measure(d: Drawing, c: DrawingConstraint, at: Positions): number
       if (ka === "point" && kb === "point") return len(sub(at.points[b]!, at.points[a]!));
       if (ka === "point" && kb === "line") return Math.abs(sideOf(d, a, b, at));
       if (ka === "line" && kb === "point") return Math.abs(sideOf(d, b, a, at));
-      return Math.abs(sideOf(d, d.curves[a]!.points[0], b, at));
+      return Math.abs(sideOf(d, d.curves[a]!.points[0]!, b, at));
     }
     case "horizontalDistance":
       return Math.abs(at.points[b]![0] - at.points[a]![0]);
@@ -337,10 +374,16 @@ export function measure(d: Drawing, c: DrawingConstraint, at: Positions): number
       return 2 * radiusAt(d, a, at);
     case "angle":
       return Math.abs((Math.atan2(cross(direction(d, a, at), direction(d, b, at)), dot(direction(d, a, at), direction(d, b, at))) * 180) / Math.PI);
+    case "offset":
+      return Math.abs(offsetSide(d, a, b, at));
     default:
       return NaN;
   }
 }
+
+/** How far curve `copy` is offset from `original` at `at`, signed: a line's side of the other, or how much larger a radius is. */
+const offsetSide = (d: Drawing, copy: string, original: string, at: Positions): number =>
+  d.curves[copy]!.kind === "line" ? sideOf(d, d.curves[copy]!.points[0]!, original, at) : radiusAt(d, copy, at) - radiusAt(d, original, at);
 
 /** Which way a signed dimension goes as written: +1 or -1. */
 function senseOf(d: Drawing, c: DrawingConstraint): number {
@@ -357,7 +400,7 @@ const endsOf = (c: DrawingCurve): string[] => (c.kind === "line" ? c.points : c.
 function runAt(d: Drawing, id: string, p: string, w: Positions = writtenOf(d)): Point {
   const c = d.curves[id]!;
   if (c.kind === "line") return direction(d, id, w);
-  const r = sub(w.points[p]!, w.points[c.points[0]]!);
+  const r = sub(w.points[p]!, w.points[c.points[0]!]!);
   return [-r[1], r[0]];
 }
 
@@ -366,6 +409,103 @@ function meeting(d: Drawing, a: string, b: string): string | undefined {
   const onIt = (x: string) => d.constraints.flatMap((o) => (o.kind === "on" && o.refs[1] === x && o.refs[0] !== undefined ? [o.refs[0]] : []));
   const through = (x: string) => [...endsOf(d.curves[x]!), ...onIt(x)];
   return endsOf(d.curves[a]!).find((p) => through(b).includes(p)) ?? endsOf(d.curves[b]!).find((p) => through(a).includes(p));
+}
+
+/**
+ * Which coordinate of an arc's end `fix` holds: the end is on the arc's circle already, so of its two the one that moves
+ * it along the circle more, 0 for x and 1 for y.
+ */
+function fixedAlong(d: Drawing, arc: string, w: Positions): 0 | 1 {
+  const [center, , end] = d.curves[arc]!.points;
+  const [dx, dy] = sub(w.points[end!]!, w.points[center!]!);
+  return Math.abs(dy) > Math.abs(dx) ? 0 : 1;
+}
+
+/**
+ * The solver's primitives for offset `i` (research/28, "Offset"): each copy of a line at the distance
+ * from its original, each of an arc or a circle about its centre with a radius that much larger or
+ * smaller. Copies that meet are where they cross, but for originals that run on smoothly there, whose
+ * copies meet on their common normal: crossing them there is only touching, which a solver stops short
+ * of. Where a copy's end meets no other copy, it is free along its line or circle.
+ */
+function encodeOffset(d: Drawing, kinds: Map<string, Kind>, i: number, value: number, fail: (why: string) => never): SketchPrimitive[] {
+  const c = d.constraints[i]!;
+  const w = writtenOf(d);
+  const out: SketchPrimitive[] = [];
+  const push = (x: Record<string, unknown>) => out.push({ id: `#${i}.${out.length}`, ...x } as unknown as SketchPrimitive);
+  const round = (x: string) => kinds.get(x) === "arc" || kinds.get(x) === "circle";
+  const apart = (p: string, q: string) => len(sub(w.points[p]!, w.points[q]!));
+  const pairs = offsetPairs(c).map(([copy, original]) => {
+    const lines = kinds.get(copy) === "line" && kinds.get(original) === "line";
+    if (!lines && !(round(copy) && round(original))) fail("expected lines parallel to lines, or arcs and circles about those of arcs and circles");
+    const [a, b] = [d.curves[copy]!, d.curves[original]!];
+    // Each end of the copy with the end of the original it stands for.
+    let ends: [string, string][] = [];
+    if (a.kind === "line") {
+      const [p, q] = a.points;
+      const [r, s] = b.points as [string, string];
+      ends = apart(p, r) + apart(q, s) <= apart(p, s) + apart(q, r) ? [[p, r], [q, s]] : [[p, s], [q, r]];
+    } else if (a.kind === "arc" && b.kind === "arc") ends = [[a.points[1], b.points[1]], [a.points[2], b.points[2]]];
+    return { copy, original, lines, ends };
+  });
+  const corners = new Map<string, { pair: (typeof pairs)[number]; end: string }[]>();
+  for (const pair of pairs) for (const [q, end] of pair.ends) corners.set(q, [...(corners.get(q) ?? []), { pair, end }]);
+  // And where a copy's end is put on another copy, e.g. one extended past where they touch.
+  for (const o of d.constraints) {
+    const [q, curve] = o.kind === "on" ? (o.refs as [string, string]) : [];
+    const pair = pairs.find((x) => x.copy === curve);
+    const at = q === undefined ? undefined : corners.get(q);
+    if (!pair || at?.length !== 1 || at[0]!.pair === pair) continue;
+    const end = [...endsOf(d.curves[pair.original]!)].sort((a, b) => apart(a, at[0]!.end) - apart(b, at[0]!.end))[0];
+    if (end !== undefined) at.push({ pair, end });
+  }
+  /** On the line through `a` and `b`. */
+  const along = (q: string, a: string, b: string) => push({ type: "point_on_line_ppp", p_id: q, lp1_id: a, lp2_id: b });
+  /** On the normal of line `line` through `through`. */
+  const square = (q: string, line: string, through: string) => {
+    const [a, b] = d.curves[line]!.points as [string, string];
+    push({ type: "perpendicular_pppp", l1p1_id: through, l1p2_id: q, l2p1_id: a, l2p2_id: b });
+  };
+  const noDistance = new Set<string>();
+  const noRadius = new Set<string>();
+  for (const [q, at] of corners) {
+    if (at.length !== 2) continue;
+    const [x, y] = at as [(typeof at)[number], (typeof at)[number]];
+    const [ox, oy] = [x.pair.original, y.pair.original];
+    // Originals that run on smoothly: by a constraint that says so, or as they are written where they meet.
+    const meet = apart(x.end, y.end) <= 1e-6;
+    const smooth =
+      d.constraints.some((o) => (o.kind === "tangent" || o.kind === "collinear") && o.refs.includes(ox) && o.refs.includes(oy)) ||
+      (meet && Math.abs(cross(runAt(d, ox, x.end, w), runAt(d, oy, y.end, w))) <= 1e-6 * len(runAt(d, ox, x.end, w)) * len(runAt(d, oy, y.end, w)));
+    if (!smooth) continue;
+    if (x.pair.lines && y.pair.lines) {
+      // Pieces of one line: their copies meet square to where the pieces do, if they do.
+      noDistance.add(`${y.pair.copy} ${q}`);
+      if (meet) square(q, ox, x.end);
+    } else if (x.pair.lines || y.pair.lines) {
+      const [line, arc] = x.pair.lines ? [x, y] : [y, x];
+      noDistance.add(`${line.pair.copy} ${q}`);
+      square(q, line.pair.original, d.curves[arc.pair.original]!.points[0]!);
+    } else {
+      // Two arcs, which touch on the line of their centres: the second's radius is where its end then is.
+      noRadius.add(y.pair.copy);
+      along(q, d.curves[ox]!.points[0]!, d.curves[oy]!.points[0]!);
+    }
+  }
+  for (const { copy, original, lines, ends } of pairs) {
+    if (lines) {
+      for (const [q] of ends) {
+        if (d.curves[original]!.points.includes(q)) fail(`${copy} ends on ${original}, which it is offset from`);
+        if (!noDistance.has(`${copy} ${q}`)) push({ type: "p2l_distance", p_id: q, l_id: original, distance: value });
+      }
+      continue;
+    }
+    const [center, of] = [d.curves[copy]!.points[0]!, d.curves[original]!.points[0]!];
+    if (center !== of) push({ type: "p2p_coincident", p1_id: center, p2_id: of });
+    const sense = radiusAt(d, copy, w) < radiusAt(d, original, w) ? -1 : 1;
+    if (!noRadius.has(copy)) push({ type: "difference", param1: { o_id: original, prop: "radius" }, param2: { o_id: copy, prop: "radius" }, difference: sense * value });
+  }
+  return out;
 }
 
 /** The solver's primitives for constraint `i`, with its value `value` in place of the written one, e.g. a step towards it. */
@@ -379,20 +519,25 @@ function encode(d: Drawing, kinds: Map<string, Kind>, i: number, value: number |
   const arity = (n: number) => c.refs.length !== n && fail(`expected ${n === 1 ? "one id" : `${n} ids`}, got ${c.refs.length}`);
   const curve = (r: string) => d.curves[r]!;
   const w = writtenOf(d);
+  if (k.includes("curve")) fail("a projected curve other than a line, an arc or a circle can only be constrained to by its points");
   switch (c.kind) {
+    case "offset":
+      return encodeOffset(d, kinds, i, value!, fail);
     case "fix": {
       arity(1);
       const [r] = c.refs as [string];
       const points = k[0] === "point" ? [r] : curve(r).points;
+      // Projected points are fixed already: of a curve's, only the others, unless all of it is projected, which makes it redundant.
+      const projected = projectedPoints(d);
+      const some = points.some((p) => !projected.has(p));
       const out: SketchPrimitive[] = points.flatMap((p, j): SketchPrimitive[] => {
+        if (some && projected.has(p)) return [];
         const x: SketchPrimitive = { id: `${id}.x${j}`, type: "coordinate_x", p_id: p, x: w.points[p]![0] };
         const y: SketchPrimitive = { id: `${id}.y${j}`, type: "coordinate_y", p_id: p, y: w.points[p]![1] };
         if (k[0] !== "arc" || j < 2) return [x, y];
-        // An arc's end is on its circle already: of its coordinates, the one that moves it along the circle more.
-        const [cx, cy] = w.points[curve(r).points[0]]!;
-        return Math.abs(w.points[p]![1] - cy) > Math.abs(w.points[p]![0] - cx) ? [x] : [y];
+        return [fixedAlong(d, r, w) === 0 ? x : y];
       });
-      if (k[0] === "circle") out.push({ id: `${id}.r`, type: "circle_radius", c_id: r, radius: w.radii[r]! });
+      if (k[0] === "circle") out.push({ id: `${id}.r`, type: "circle_radius", c_id: r, radius: radiusAt(d, r, w) });
       return out;
     }
     case "horizontal":
@@ -455,12 +600,19 @@ function encode(d: Drawing, kinds: Map<string, Kind>, i: number, value: number |
       arity(2);
       if (k[0] !== "point" || k[1] !== "line") fail("expected a point and a line");
       const [a, b] = curve(c.refs[1]!).points;
-      return [{ id, type: "p2p_symmetric_ppp", p1_id: a, p2_id: b!, p_id: c.refs[0]! }];
+      return [{ id, type: "p2p_symmetric_ppp", p1_id: a!, p2_id: b!, p_id: c.refs[0]! }];
     }
     case "symmetric": {
       arity(3);
       if (k[0] !== "point" || k[1] !== "point" || k[2] !== "line") fail("expected two points and a line");
-      return [{ id, type: "p2p_symmetric_ppl", p1_id: c.refs[0]!, p2_id: c.refs[1]!, l_id: c.refs[2]! }];
+      const [p1, p2, l] = c.refs as [string, string, string];
+      const round = impliedSymmetry(d).get(i);
+      if (round === undefined) return [{ id, type: "p2p_symmetric_ppl", p1_id: p1, p2_id: p2, l_id: l }];
+      // One of its two equations follows from the arcs: of the two, the one that holds the point along its circle.
+      const [a, b] = curve(l).points as [string, string];
+      const [radial, u] = [sub(w.points[p2]!, w.points[round]!), sub(w.points[b]!, w.points[a]!)];
+      const type = Math.abs(cross(u, radial)) >= Math.abs(dot(u, radial)) ? "perpendicular_pppp" : "midpoint_on_line_pppp";
+      return [{ id, type, l1p1_id: p1, l1p2_id: p2, l2p1_id: a, l2p2_id: b }];
     }
     case "distance": {
       arity(2);
@@ -496,6 +648,43 @@ function encode(d: Drawing, kinds: Map<string, Kind>, i: number, value: number |
     default:
       return fail(`${String((c as { kind: unknown }).kind)} isn't a constraint`);
   }
+}
+
+/**
+ * The `symmetric` constraints one equation of which follows from an arc that mirrors a curve, each
+ * with the arc's centre. Where an arc's centre and both its ends mirror the centre and two points of
+ * an arc or circle, e.g. its ends, its ends are on its circle as those are on the other's, so that one
+ * equation of one end is implied, which the solver would name redundant.
+ */
+function impliedSymmetry(d: Drawing): Map<number, string> {
+  const out = new Map<number, string>();
+  const round = Object.entries(d.curves).filter(([, c]) => c.kind === "arc" || c.kind === "circle");
+  if (!round.some(([, c]) => c.kind === "arc") || round.length < 2) return out;
+  for (const axis of new Set(d.constraints.flatMap((c) => (c.kind === "symmetric" ? [c.refs[2]!] : [])))) {
+    const onAxis = new Set([...(d.curves[axis]?.points ?? []), ...d.constraints.flatMap((c) => (c.kind === "on" && c.refs[1] === axis ? [c.refs[0]!] : []))]);
+    const constraintOf = (p: string, q: string) => {
+      const i = d.constraints.findIndex((c) => c.kind === "symmetric" && c.refs[2] === axis && ((c.refs[0] === p && c.refs[1] === q) || (c.refs[0] === q && c.refs[1] === p)));
+      return i < 0 ? undefined : i;
+    };
+    const mirrored = (p: string, q: string) => (p === q ? onAxis.has(p) : constraintOf(p, q) !== undefined);
+    const done = new Set<string>();
+    for (const [b, arc] of round) {
+      if (arc.kind !== "arc") continue;
+      const [cb, b1, b2] = arc.points;
+      for (const [a, other] of round) {
+        if (a === b || done.has(`${a} ${b}`) || !mirrored(other.points[0]!, cb)) continue;
+        const points = [...endsOf(other), ...d.constraints.flatMap((c) => (c.kind === "on" && c.refs[1] === a ? [c.refs[0]!] : []))];
+        const [p1, p2] = [b1, b2].map((q) => points.find((p) => mirrored(p, q)));
+        if (p1 === undefined || p2 === undefined) continue;
+        done.add(`${b} ${a}`);
+        const candidates = [constraintOf(p1, b1), constraintOf(p2, b2)].filter((i): i is number => i !== undefined);
+        // The later written of those not taken for another arc.
+        const taken = candidates.filter((i) => !out.has(i)).sort((x, y) => y - x)[0];
+        if (taken !== undefined) out.set(taken, d.constraints[taken]!.refs[1] === b1 || d.constraints[taken]!.refs[1] === b2 ? cb : other.points[0]!);
+      }
+    }
+  }
+  return out;
 }
 
 /** The ids a constraint ties together, its curves' points with them. */
@@ -540,8 +729,14 @@ function partsOf(d: Drawing): Part[] {
   for (const p of Object.keys(d.points)) partOf(p).points.push(p);
   for (const c of Object.keys(d.curves)) partOf(c).curves.push(c);
   d.constraints.forEach((c, i) => (drives(c) ? partOf(c.refs[0]!).constraints.push(i) : undefined));
-  return [...parts.values()].filter((p) => p.constraints.length || p.curves.some((c) => d.curves[c]!.kind === "arc"));
+  return [...parts.values()].filter((p) => p.constraints.length || p.curves.some((c) => d.curves[c]!.kind === "arc" && !d.curves[c]!.projected));
 }
+
+/** Whether anything of a part can move: a point that isn't projected, or a circle that isn't. */
+const movable = (d: Drawing, part: Part): boolean => {
+  const fixed = projectedPoints(d);
+  return part.points.some((p) => !fixed.has(p)) || part.curves.some((c) => d.curves[c]!.kind === "circle" && !d.curves[c]!.projected);
+};
 
 interface Solve {
   /** PlaneGCS's Success; Converged, a minimum that may not meet every constraint, e.g. with redundant ones among them; or Failed. */
@@ -560,12 +755,14 @@ const indicesOf = (ids: Iterable<string>) => [...new Set([...ids].map(indexOfId)
 /** The solver's primitives for part `part` at positions `at`, with dimension values `values` by constraint index, without the pieces in `skip`. */
 function primitivesOf(d: Drawing, kinds: Map<string, Kind>, part: Part, at: Positions, values: Map<number, number>, skip: ReadonlySet<string>, extra: SketchPrimitive[]): SketchPrimitive[] {
   const out: SketchPrimitive[] = [];
-  for (const p of part.points) out.push({ id: p, type: "point", x: at.points[p]![0], y: at.points[p]![1], fixed: false });
+  const fixed = projectedPoints(d);
+  for (const p of part.points) out.push({ id: p, type: "point", x: at.points[p]![0], y: at.points[p]![1], fixed: fixed.has(p) });
   for (const id of part.curves) {
     const c = d.curves[id]!;
     if (c.kind === "line") out.push({ id, type: "line", p1_id: c.points[0], p2_id: c.points[1] });
     else if (c.kind === "circle") out.push({ id, type: "circle", c_id: c.points[0], radius: own(at.radii, id) ?? c.radius });
-    else {
+    else if (c.kind === "arc" && c.projected) out.push({ id, type: "circle", c_id: c.points[0], radius: radiusAt(d, id, at) });
+    else if (c.kind === "arc") {
       const [cp, fp, tp] = c.points.map((p) => at.points[p]!) as [Point, Point, Point];
       const start = angleOf(sub(fp, cp));
       let end = angleOf(sub(tp, cp));
@@ -595,13 +792,19 @@ function solvePart(d: Drawing, kinds: Map<string, Kind>, part: Part, at: Positio
   return withSolver((w) => {
     w.clear_data();
     w.push_primitives_and_params(prims);
+    // A projected circle's or arc's radius is fixed, as its points are: its param is set so after it is pushed.
+    const index = (w as unknown as { p_param_index: Map<string, number> }).p_param_index;
+    for (const id of part.curves) {
+      const c = d.curves[id]!;
+      if (c.projected && (c.kind === "circle" || c.kind === "arc")) w.gcs.set_p_param(index.get(id)!, radiusAt(d, id, at), true);
+    }
     const status = w.solve(options.algorithm ?? Algorithm.DogLeg);
     w.apply_solution();
     const points: Record<string, Point> = { ...at.points };
     const radii: Record<string, number> = { ...at.radii };
     for (const p of w.sketch_index.get_primitives()) {
       if (p.type === "point") points[p.id] = [p.x + ox, p.y + oy];
-      else if (p.type === "circle") radii[p.id] = p.radius;
+      else if (p.type === "circle" && d.curves[p.id]!.kind === "circle") radii[p.id] = p.radius;
     }
     return {
       status: status === SolveStatus.Success ? "ok" : status === SolveStatus.Converged ? "converged" : "failed",
@@ -629,7 +832,7 @@ function residual(d: Drawing, kinds: Map<string, Kind>, i: number, at: Positions
   const dist = (a: Point, b: Point) => len(sub(a, b));
   const radius = (r: string) => radiusAt(d, r, at);
   const size = (r: string) => (kinds.get(r) === "line" ? len(direction(d, r, at)) : radius(r));
-  const center = (r: string) => curve(r).points[0];
+  const center = (r: string) => curve(r).points[0]!;
   /** An angle's error, wrapped to at most a half turn. */
   const turn = (a: number) => {
     const x = Math.abs(a) % (2 * Math.PI);
@@ -640,8 +843,24 @@ function residual(d: Drawing, kinds: Map<string, Kind>, i: number, at: Positions
     case "fix": {
       const [r] = c.refs as [string];
       const points = k[0] === "point" ? [r] : curve(r).points;
-      return Math.max(...points.map((p) => dist(P(p), w.points[p]!)), k[0] === "circle" ? Math.abs(radius(r) - w.radii[r]!) : 0);
+      return Math.max(
+        ...points.map((p, j) => {
+          // An arc's end is checked as it is fixed: written to 1e-4, it need not be on the circle of the rest.
+          if (k[0] !== "arc" || j < 2) return dist(P(p), w.points[p]!);
+          const along = fixedAlong(d, r, w);
+          return Math.abs(P(p)[along] - w.points[p]![along]);
+        }),
+        k[0] === "circle" ? Math.abs(radius(r) - radiusAt(d, r, w)) : 0,
+      );
     }
+    case "offset":
+      return Math.max(
+        ...offsetPairs(c).map(([copy, original]) => {
+          if (kinds.get(copy) !== "line") return Math.max(dist(P(center(copy)), P(center(original))), Math.abs(Math.abs(radius(copy) - radius(original)) - v));
+          const [a, b] = curve(copy).points.map((p) => sideOf(d, p, original, at)) as [number, number];
+          return Math.max(Math.abs(Math.abs(a) - v), Math.abs(Math.abs(b) - v), Math.abs(a - b));
+        }),
+      );
     case "horizontal":
     case "vertical": {
       const axis = c.kind === "horizontal" ? 1 : 0;
@@ -687,7 +906,7 @@ function residual(d: Drawing, kinds: Map<string, Kind>, i: number, at: Positions
       const [p, q, l] = c.refs as [string, string, string];
       const u = direction(d, l, at);
       const m: Point = [(P(p)[0] + P(q)[0]) / 2, (P(p)[1] + P(q)[1]) / 2];
-      return Math.max(Math.abs(cross(u, sub(m, P(curve(l).points[0])))), Math.abs(dot(u, sub(P(q), P(p))))) / (len(u) || 1);
+      return Math.max(Math.abs(cross(u, sub(m, P(curve(l).points[0]!)))), Math.abs(dot(u, sub(P(q), P(p))))) / (len(u) || 1);
     }
     case "distance": {
       const [a, b] = c.refs as [string, string];
@@ -811,10 +1030,11 @@ export function solveDrawing(d: Drawing): Solution {
     // PlaneGCS can count below 0 with redundant constraints it didn't name.
     dof += Math.max(0, s.dof);
   }
-  // Points and radii no constraint reaches are free.
+  // Points and radii no constraint reaches are free, projected ones aren't.
   const unsolved = new Set(parts.flatMap((p) => [...p.points, ...p.curves]));
-  for (const p of Object.keys(d.points)) if (!unsolved.has(p)) dof += 2;
-  for (const [id, c] of Object.entries(d.curves)) if (c.kind === "circle" && !unsolved.has(id)) dof += 1;
+  const fixed = projectedPoints(d);
+  for (const p of Object.keys(d.points)) if (!unsolved.has(p) && !fixed.has(p)) dof += 2;
+  for (const [id, c] of Object.entries(d.curves)) if (c.kind === "circle" && !c.projected && !unsolved.has(id)) dof += 1;
   const shown = failures.length ? written : at;
   if (!failures.length) warnings.push(...branchChanges(d, written, at));
   return {
@@ -833,6 +1053,12 @@ export function solveDrawing(d: Drawing): Solution {
  * is still wrong, and the constraints PlaneGCS first named conflicting, for a failure.
  */
 function solvedPart(d: Drawing, kinds: Map<string, Kind>, part: Part, written: Positions): { s: Solve; skip: Set<string>; problems: Problems; conflicting: number[] } {
+  // Nothing to solve for, e.g. a dimension of projected geometry alone: what holds is redundant, what doesn't conflicts.
+  if (!movable(d, part)) {
+    const problems = problemsOf(d, kinds, part, written);
+    const skip = fine(problems) ? new Set(part.constraints.flatMap((i) => encode(d, kinds, i, d.constraints[i]!.value).map((x) => x.id))) : new Set<string>();
+    return { s: { status: "ok", at: written, dof: 0, conflicting: [], redundant: [] }, skip, problems, conflicting: problems.unmet };
+  }
   const holds = (x: Solve | undefined): boolean => !!x && x.status !== "failed" && fine(problemsOf(d, kinds, part, x.at));
   const duplicates = duplicatesIn(d, kinds, part);
   let { s, skip } = diagnosed(d, kinds, part, written, duplicates);
@@ -965,12 +1191,17 @@ function stepped(d: Drawing, kinds: Map<string, Kind>, part: Part, from: Positio
  * what the others allow; kept if the part then still meets every constraint, on the same branch.
  */
 function settled(d: Drawing, kinds: Map<string, Kind>, part: Part, written: Positions, s: Solve, skip: ReadonlySet<string>, holds: (s: Solve | undefined) => boolean): Solve {
+  const fixed = projectedPoints(d);
   const extra = [
-    ...part.points.flatMap((p, j): SketchPrimitive[] => [
-      { id: `#settle${j}.x`, type: "coordinate_x", p_id: p, x: written.points[p]![0], temporary: true },
-      { id: `#settle${j}.y`, type: "coordinate_y", p_id: p, y: written.points[p]![1], temporary: true },
-    ]),
-    ...part.curves.flatMap((c, j): SketchPrimitive[] => (d.curves[c]!.kind === "circle" ? [{ id: `#settle${j}.r`, type: "circle_radius", c_id: c, radius: written.radii[c]!, temporary: true }] : [])),
+    ...part.points.flatMap((p, j): SketchPrimitive[] =>
+      fixed.has(p)
+        ? []
+        : [
+            { id: `#settle${j}.x`, type: "coordinate_x", p_id: p, x: written.points[p]![0], temporary: true },
+            { id: `#settle${j}.y`, type: "coordinate_y", p_id: p, y: written.points[p]![1], temporary: true },
+          ],
+    ),
+    ...part.curves.flatMap((c, j): SketchPrimitive[] => (d.curves[c]!.kind === "circle" && !d.curves[c]!.projected ? [{ id: `#settle${j}.r`, type: "circle_radius", c_id: c, radius: written.radii[c]!, temporary: true }] : [])),
   ];
   const moved = solvePart(d, kinds, part, s.at, { skip, extra });
   if (moved.status === "failed") return s;
@@ -998,7 +1229,7 @@ export function branchChanges(d: Drawing, written: Positions, solved: Positions)
   const out: string[] = [];
   const tiny = (x: number) => Math.abs(x) < 1e-9;
   for (const [id, c] of Object.entries(d.curves)) {
-    if (c.kind !== "arc") continue;
+    if (c.kind !== "arc" || c.projected) continue;
     const span = (at: Positions) => {
       const [cp, fp, tp] = c.points.map((p) => at.points[p]!) as [Point, Point, Point];
       let s = angleOf(sub(tp, cp)) - angleOf(sub(fp, cp));
@@ -1048,6 +1279,13 @@ export function branchChanges(d: Drawing, written: Positions, solved: Positions)
     // On the line, relative to its length, a point is on neither side.
     const on = (x: number, at: Positions) => Math.abs(x) <= 1e-7 * len(direction(d, l, at));
     if (!on(a, written) && !on(b, solved) && Math.sign(a) !== Math.sign(b)) out.push(`${p} lies on the other side of ${l} than drawn`);
+  }
+  for (const c of d.constraints) {
+    if (c.kind !== "offset" || c.value === undefined) continue;
+    for (const [copy, original] of offsetPairs(c)) {
+      const [a, b] = [offsetSide(d, copy, original, written), offsetSide(d, copy, original, solved)];
+      if (Math.abs(a) > 1e-7 && Math.abs(b) > 1e-7 && Math.sign(a) !== Math.sign(b)) out.push(`${copy} lies on the other side of ${original} than drawn`);
+    }
   }
   return out;
 }
@@ -1155,14 +1393,17 @@ export function freedom(d: Drawing, s: Solution): { points: string[]; curves: st
   const kinds = kindsOf(d);
   const parts = partsOf(d);
   const free = new Set<string>();
+  const fixed = projectedPoints(d);
   const reached = new Set(parts.flatMap((part) => [...part.points, ...part.curves]));
-  for (const p of Object.keys(d.points)) if (!reached.has(p)) free.add(p);
-  for (const [id, c] of Object.entries(d.curves)) if (c.kind === "circle" && !reached.has(id)) free.add(id);
+  for (const p of Object.keys(d.points)) if (!reached.has(p) && !fixed.has(p)) free.add(p);
+  for (const [id, c] of Object.entries(d.curves)) if (c.kind === "circle" && !c.projected && !reached.has(id)) free.add(id);
   for (const part of parts) {
+    if (!movable(d, part)) continue;
     // Diagnosed where it is solved: without its redundant pieces, PlaneGCS counts the freedom left right.
     const { s: base, skip } = diagnosed(d, kinds, part, s, duplicatesIn(d, kinds, part), new Set(), true);
     if (base.dof <= 0) continue;
-    const circles = part.curves.filter((c) => d.curves[c]!.kind === "circle");
+    const circles = part.curves.filter((c) => d.curves[c]!.kind === "circle" && !d.curves[c]!.projected);
+    const points = part.points.filter((p) => !fixed.has(p));
     // Pulls a thousandth of the part's size, wherever it is; smaller where they pull it off its constraints, e.g. points across one another.
     const size = sizeOf(part, s);
     // A fixed sequence, so that the same drawing finds the same.
@@ -1171,7 +1412,7 @@ export function freedom(d: Drawing, s: Solution): { points: string[]; curves: st
     for (let round = 0; round < 2; round++) {
       for (const step of [1e-3 * size, 1e-5 * size, 1e-7 * size]) {
         const extra: SketchPrimitive[] = [
-          ...part.points.flatMap((p, j): SketchPrimitive[] => [
+          ...points.flatMap((p, j): SketchPrimitive[] => [
             { id: `#probe${j}.x`, type: "coordinate_x", p_id: p, x: s.points[p]![0] + step * random(), temporary: true },
             { id: `#probe${j}.y`, type: "coordinate_y", p_id: p, y: s.points[p]![1] + step * random(), temporary: true },
           ]),
@@ -1181,7 +1422,7 @@ export function freedom(d: Drawing, s: Solution): { points: string[]; curves: st
         const pulled = solvePart(d, kinds, part, s, { skip, extra });
         if (!fine(problemsOf(d, kinds, part, pulled.at))) continue;
         const moved = (a: number, b: number) => Math.abs(a - b) > 1e-3 * step;
-        for (const p of part.points) if (moved(pulled.at.points[p]![0], s.points[p]![0]) || moved(pulled.at.points[p]![1], s.points[p]![1])) free.add(p);
+        for (const p of points) if (moved(pulled.at.points[p]![0], s.points[p]![0]) || moved(pulled.at.points[p]![1], s.points[p]![1])) free.add(p);
         for (const c of circles) if (moved(pulled.at.radii[c]!, s.radii[c]!)) free.add(c);
         break;
       }
@@ -1201,8 +1442,11 @@ export type Pull = { point: string; to: Point } | { circle: string; radius: numb
  * rest stays where it is. Positions of a part the solver can't solve, or only by breaking one of
  * its constraints, stay as they were.
  */
-export function drag(d: Drawing, from: Positions, pulls: readonly Pull[]): Positions {
+export function drag(d: Drawing, from: Positions, all: readonly Pull[]): Positions {
   const kinds = kindsOf(d);
+  // Projected geometry stays where it is.
+  const fixed = projectedPoints(d);
+  const pulls = all.filter((pull) => ("point" in pull ? !fixed.has(pull.point) : !d.curves[pull.circle]?.projected));
   const out: Positions = { points: { ...from.points }, radii: { ...from.radii } };
   const solvable = partsOf(d);
   const partOf = (id: string) => solvable.find((p) => p.points.includes(id) || p.curves.includes(id));
@@ -1216,6 +1460,7 @@ export function drag(d: Drawing, from: Positions, pulls: readonly Pull[]): Posit
     else out.radii[pull.circle] = pull.radius;
   }
   for (const part of touched) {
+    if (!movable(d, part)) continue;
     const extra = pulls.flatMap((pull, j): SketchPrimitive[] => {
       if ("point" in pull)
         return part.points.includes(pull.point)
@@ -1242,9 +1487,23 @@ export function drag(d: Drawing, from: Positions, pulls: readonly Pull[]): Posit
 /** Positions of a drawing as solved, or as written. */
 export const positionsOf = (d: Drawing & { solution?: Solution }): Positions => d.solution ?? writtenOf(d);
 
+/** A curve's geometry on its plane. */
+export type CurveGeometry =
+  | { kind: "line"; from: Point; to: Point }
+  | { kind: "arc"; center: Point; radius: number; start: number; end: number }
+  | { kind: "circle"; center: Point; radius: number }
+  /** A projected curve that is none of them, as points along it, none for one seen end on. */
+  | { kind: "curve"; points: Point[] };
+
 /** A curve's geometry at positions `at`: a line's ends, an arc's centre, radius and angles counterclockwise, a circle's centre and radius. */
-export function curveAt(d: Drawing, id: string, at: Positions): { kind: "line"; from: Point; to: Point } | { kind: "arc"; center: Point; radius: number; start: number; end: number } | { kind: "circle"; center: Point; radius: number } {
+export function curveAt(d: Drawing, id: string, at: Positions): CurveGeometry {
   const c = d.curves[id]!;
+  if (c.kind === "project") return { kind: "curve", points: [] };
+  if (c.kind === "curve") {
+    if (!c.segment || !c.start) return { kind: "curve", points: [] };
+    const size = Math.max(...sampleCurve(c.start, c.segment, Infinity).map((p) => len(sub(p, c.start!))), 1e-3);
+    return { kind: "curve", points: [c.start, ...sampleCurve(c.start, c.segment, size / 500)] };
+  }
   if (c.kind === "line") return { kind: "line", from: at.points[c.points[0]]!, to: at.points[c.points[1]]! };
   if (c.kind === "circle") return { kind: "circle", center: at.points[c.points[0]]!, radius: own(at.radii, id) ?? c.radius };
   const [cp, fp, tp] = c.points.map((p) => at.points[p]!) as [Point, Point, Point];
@@ -1262,8 +1521,14 @@ export function curveAt(d: Drawing, id: string, at: Positions): { kind: "line"; 
 export function drawingPaths(d: Drawing & { solution?: Solution }): Path[] {
   const at = positionsOf(d);
   return Object.entries(d.curves ?? {}).flatMap(([id, c]): Path[] => {
-    if (c.construction || !Array.isArray(c.points) || !c.points.every((p) => isPoint(at.points[p]))) return [];
+    if (c.construction || c.kind === "project" || !Array.isArray(c.points) || !c.points.every((p) => isPoint(at.points[p]))) return [];
+    if (c.kind === "curve") {
+      if (!c.segment || !c.start) return [];
+      const end = c.segment.kind === "arc" ? sampleCurve(c.start, c.segment, Infinity).at(-1)! : c.segment.to;
+      return [{ id, start: c.start, closed: len(sub(end, c.start)) < 1e-7, segments: [{ id, curve: c.segment }] }];
+    }
     const g = curveAt(d, id, at);
+    if (g.kind === "curve") return [];
     if (g.kind === "line") return [{ id, start: g.from, closed: false, segments: [{ id, curve: { kind: "line", to: g.to } }] }];
     const [cx, cy] = g.center;
     const r = g.radius;

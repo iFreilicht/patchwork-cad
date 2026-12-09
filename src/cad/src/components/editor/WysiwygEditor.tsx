@@ -245,6 +245,8 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   const [pickError, setPickError] = createSignal<string>();
   const pick = (entity: Parameters<typeof editor.pick>[0]) => {
     setPickError(undefined);
+    // The sketch mode's Project takes the model's edges, and the edges of a face (research/28, "Projected geometry").
+    if (sketchTools.tool() === "project") return void project(entity);
     // While features are picked, a face picks the feature that made it (research/26, "Patterns of features").
     if (editor.pickingFeature()) {
       const name = entity.kind === "face" ? creatorOf(entity) : undefined;
@@ -283,6 +285,18 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
       return;
     }
     editor.pick(entity).catch((error: unknown) => setPickError(String((error as Error)?.message ?? error)));
+  };
+
+  /** Projects the edge picked, or the edges around the face picked, into the sketch being edited. */
+  const project = (entity: Parameters<typeof editor.pick>[0]) => {
+    // The sketch names the body by its variable.
+    if (!model.trace().some((t) => t.variable && (t.result === entity.body || t.names?.includes(entity.body)))) return sketchTools.refuse(`${entity.body} has no variable in the code, so the sketch can't name it`);
+    const name = editor.sketching();
+    const refs = entity.kind === "edge" ? model.engine.pick(entity.body, "edge", entity.index, entity.point).then(({ code }) => (code ? [code] : [])) : model.engine.outline(entity.body, entity.index);
+    refs.then(
+      (codes) => editor.sketching() === name && sketchTools.tool() === "project" && sketchTools.project(entity.body, codes),
+      (error: unknown) => sketchTools.refuse(String((error as Error)?.message ?? error)),
+    );
   };
 
   /** The names of the features the last build ran in timeline entries. */
@@ -961,7 +975,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
         <Viewer
           shapes={rolledBack() || model.shown() ? shown() : undefined}
           stale={stale()}
-          pick={editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" || editor.pickTarget()?.kind === "feature" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" || editor.pickTarget()?.kind === "document" ? undefined : editor.pickTarget()?.kind === "connector" ? "any" : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
+          pick={sketchTools.tool() === "project" ? "any" : editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" || editor.pickTarget()?.kind === "feature" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" || editor.pickTarget()?.kind === "document" ? undefined : editor.pickTarget()?.kind === "connector" ? "any" : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
           drag={rolledBack() ? undefined : joints.drag}
           pose={joints.pose()}
           onPick={pick}
@@ -1027,7 +1041,8 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
               onDrag={sketchMode.onDrag}
               onCancel={sketchMode.cancelDrag}
               solveMs={sketchMode.solveMs()}
-              tool={sketchTools.tool() ? { preview: sketchTools.preview(), onMove: sketchTools.move, onDown: sketchTools.down, onUp: sketchTools.up } : undefined}
+              tool={sketchTools.tool() && sketchTools.tool() !== "project" ? { preview: sketchTools.preview(), onMove: sketchTools.move, onDown: sketchTools.down, onUp: sketchTools.up } : undefined}
+              passThrough={sketchTools.tool() === "project"}
             />
             </ErrorBoundary>
           )}

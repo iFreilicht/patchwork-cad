@@ -2,11 +2,11 @@
  * The sketch mode's drawing over the 3D view (research/28, "The sketch mode"): a drawing's curves,
  * points, constraint glyphs and dimensions on its plane, projected for the camera as it moves.
  * Fully constrained geometry is drawn in the foreground colour, underconstrained in the accent,
- * construction dashed, conflicting red; free points hollow. Hovering, clicking and dragging what is
- * drawn is reported in the plane's coordinates.
+ * projected in its own, construction dashed, conflicting red; free points hollow. Hovering, clicking
+ * and dragging what is drawn is reported in the plane's coordinates.
  */
 import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show } from "solid-js";
-import type { Positions } from "@patchwork-cad/features/drawing";
+import { projectedPoints, type Positions } from "@patchwork-cad/features/drawing";
 import type { ShownDrawing } from "../../kernel/protocol.ts";
 import { itemKey, type DrawingItem } from "../../model/drawing.ts";
 import type { ViewerApi } from "../Viewer.tsx";
@@ -37,6 +37,8 @@ export interface SketchOverlayProps {
    * view's or the drawing's, and what it would make is drawn over the drawing.
    */
   tool?: { preview: Preview | undefined; onMove(p: ToolPointer): void; onDown(p: ToolPointer): void; onUp(p: ToolPointer, dragged: boolean): void } | undefined;
+  /** Presses and hovers go through to the view, e.g. while the model's edges are picked to project. */
+  passThrough?: boolean;
 }
 
 /** How far from the pointer counts as at it, for snapping and picking, in CSS pixels. */
@@ -81,7 +83,8 @@ export function SketchOverlay(props: SketchOverlayProps) {
     for (const item of [props.hovered, props.selected]) if (item?.kind === "constraint") for (const r of d().constraints[item.index]?.refs ?? []) out.add(r);
     return out;
   });
-  const state = (id: string) => (conflicting().has(id) ? "conflicting" : !solved() || free().has(id) ? "free" : "fixed");
+  const projected = createMemo(() => new Set([...projectedPoints(d()), ...Object.entries(d().curves).flatMap(([id, c]) => (c.projected ? [id] : []))]));
+  const state = (id: string) => (conflicting().has(id) ? "conflicting" : projected().has(id) ? "projected" : !solved() || free().has(id) ? "free" : "fixed");
   const is = (item: DrawingItem, which: DrawingItem | undefined) => !!which && itemKey(which) === itemKey(item);
   /** Selected, or picked by a tool. */
   const chosen = (item: DrawingItem) => is(item, props.selected) || !!props.tool?.preview?.picked.some((p) => is(item, p));
@@ -303,7 +306,7 @@ export function SketchOverlay(props: SketchOverlayProps) {
   };
 
   return (
-    <svg ref={svg} class="cad-sketch" classList={{ "cad-sketch--tool": !!props.tool, "cad-sketch--pan": panKey() }} data-sketch-dof={props.shown.solution?.dof ?? ""} data-solve-ms={(props.solveMs ?? []).map((ms) => ms.toFixed(2)).join(" ")}>
+    <svg ref={svg} class="cad-sketch" classList={{ "cad-sketch--tool": !!props.tool, "cad-sketch--pan": panKey(), "cad-sketch--through": !!props.passThrough }} data-sketch-dof={props.shown.solution?.dof ?? ""} data-solve-ms={(props.solveMs ?? []).map((ms) => ms.toFixed(2)).join(" ")}>
       <g class="cad-sketch__dimensions">
         <Index each={dimensions()}>
           {(dim) => {
@@ -383,7 +386,7 @@ export function SketchOverlay(props: SketchOverlayProps) {
       <Show when={props.tool?.preview}>
         {(preview) => (
           <g class="cad-sketch__preview">
-            <Index each={preview().curves}>{(c) => <path class="cad-sketch__preview-curve" classList={{ "cad-sketch__preview-curve--construction": !!c().construction }} d={path(c().points)} />}</Index>
+            <Index each={preview().curves}>{(c) => <path class="cad-sketch__preview-curve" classList={{ "cad-sketch__preview-curve--construction": !!c().construction, "cad-sketch__preview-curve--gone": !!c().gone }} d={path(c().points)} />}</Index>
             <Index each={preview().points}>
               {(p) => (
                 <Show when={screen(p())}>

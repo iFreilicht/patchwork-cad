@@ -215,6 +215,8 @@ export type WorkerRequest =
   | { type: "rollback"; id: number; feature: string; after?: boolean }
   /** The reference code for entity `index` of body `body` of the last build, picked at `point`. */
   | { type: "pick"; id: number; body: string; kind: "face" | "edge"; index: number; point?: [number, number, number] }
+  /** The reference code of each edge around face `face` of body `body` of the last build, e.g. to project the face into a sketch (research/28). */
+  | { type: "outline"; id: number; body: string; face: number }
   /** Body `body` of the last build, meshed, e.g. a feature's result past the timeline marker. */
   | { type: "result"; id: number; body: string }
   /** The volume feature `feature` of the last build added or removed, meshed, for hovering a feature whose schema says `hover: "difference"`. */
@@ -249,6 +251,7 @@ export type WorkerResponse =
   | { type: "failed"; id: number; error: ModelError; trace: FeatureTrace[]; timings: BuildTimings; heapBytes: number }
   | { type: "rolledBack"; id: number; shapes: MeshedShape[]; sketches: ShownSketch[] }
   | { type: "picked"; id: number; code: string; ref: RefData }
+  | { type: "outlined"; id: number; codes: string[] }
   /** For each of the request's faces, its reference, null if it has none, e.g. its body is gone. */
   | { type: "refsMade"; id: number; refs: (RefData | null)[] }
   /** For each of the request's refs, the entities it names, by body. */

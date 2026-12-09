@@ -37,6 +37,8 @@ function collapsed(d: Drawing, s: Solution): boolean {
   const tiny = 1e-6;
   if (d.constraints.some((c) => typeof c.value === "number" && (Math.abs(c.value) < tiny || (c.kind === "angle" && Math.abs(c.value - 180) < tiny)))) return true;
   return Object.entries(d.curves).some(([id, c]) => {
+    // Projected geometry is where it is projected, whatever it solves.
+    if (c.projected) return false;
     const [a, b] = c.points.map((p) => s.points[p]);
     if (c.kind === "circle") return !((s.radii[id] ?? c.radius) > tiny);
     return !a || !b || Math.hypot(b[0] - a[0], b[1] - a[1]) < tiny || (c.kind === "arc" && Math.hypot(s.points[c.points[2]]![0] - a[0], s.points[c.points[2]]![1] - a[1]) < tiny);

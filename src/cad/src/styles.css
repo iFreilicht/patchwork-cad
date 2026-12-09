@@ -2220,6 +2220,7 @@
   --cad-sketch-fixed: var(--cad-model-fg);
   --cad-sketch-free: var(--cad-model-accent-text);
   --cad-sketch-construction: var(--cad-model-warning);
+  --cad-sketch-projected: color-mix(in oklch, #9b4dca 85%, var(--cad-model-fg));
   --cad-sketch-conflicting: var(--cad-model-danger);
   --cad-sketch-hover: color-mix(in oklch, var(--cad-model-accent), transparent 55%);
   --cad-sketch-selected: color-mix(in oklch, var(--cad-model-accent), transparent 25%);
@@ -2235,6 +2236,10 @@
 
 .cad-sketch__curve--construction {
   --stroke: var(--cad-sketch-construction);
+}
+
+.cad-sketch__curve--projected {
+  --stroke: var(--cad-sketch-projected);
 }
 
 .cad-sketch__curve--conflicting {
@@ -2296,6 +2301,11 @@
 .cad-sketch__point--free .cad-sketch__point-dot {
   fill: var(--cad-model-bg);
   stroke: var(--cad-sketch-free);
+}
+
+.cad-sketch__point--projected .cad-sketch__point-dot {
+  fill: var(--cad-sketch-projected);
+  stroke: var(--cad-sketch-projected);
 }
 
 .cad-sketch__point--conflicting .cad-sketch__point-dot {
@@ -2412,6 +2422,11 @@
   pointer-events: none;
 }
 
+/* While the model's edges are picked to project, what is drawn lets presses and hovers through to them. */
+.cad-sketch--through * {
+  pointer-events: none;
+}
+
 /* With Shift, Ctrl or ⌘ held, presses go through what is drawn to the view, which pans with them. */
 .cad-sketch--pan .cad-sketch__point,
 .cad-sketch--pan .cad-sketch__hit,
@@ -2429,6 +2444,13 @@
 
 .cad-sketch__preview-curve--construction {
   stroke: var(--cad-sketch-construction);
+}
+
+/* What Trim would take out. */
+.cad-sketch__preview-curve--gone {
+  stroke: var(--cad-sketch-conflicting);
+  stroke-width: 3;
+  stroke-dasharray: none;
 }
 
 .cad-sketch__preview-point {

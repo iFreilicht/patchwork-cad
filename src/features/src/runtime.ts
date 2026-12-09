@@ -167,6 +167,21 @@ export function pieceRewrites(trace: readonly TraceEntry[]): PieceRewrite[] {
   );
 }
 
+/**
+ * The edges around face `index` of `b`, which projecting the face projects (research/28, "Projected
+ * geometry"): not the seam where a closed face meets itself, nor an edge that is a point.
+ */
+export function faceEdges(b: Body, index: number): number[] {
+  const o = oc();
+  const face = b.topo.faces[index];
+  if (!face) return [];
+  return b.topo.edgeFaces.flatMap((faces, i) => {
+    if (!faces.includes(index)) return [];
+    const edge = o.TopoDS.Edge(b.topo.edges[i]!);
+    return o.BRep_Tool.Degenerated(edge) || o.BRep_Tool.IsClosed(edge, o.TopoDS.Face(face)) ? [] : [i];
+  });
+}
+
 /** A reference as plain data, e.g. to send to a collaborator, who resolves it against their own build (`locate`). */
 export interface RefData {
   kind: Kind;

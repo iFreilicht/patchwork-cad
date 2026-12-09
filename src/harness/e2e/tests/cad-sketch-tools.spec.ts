@@ -12,6 +12,7 @@
 import type { Page } from "@playwright/test";
 import { CAD_MODULES, createModel, dialog, editorView, modelSource, palette, setModelSource, timelineEntry, toolbarButton } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
+import { at, built, clickAt, escape, item, overlay, pointIn, status, useTool } from "../sketch.ts";
 import { bootToFrame, pressMod } from "../ui.ts";
 
 test.use({ siteModules: CAD_MODULES });
@@ -21,50 +22,6 @@ export default function main() {
   return {};
 }
 `;
-
-const overlay = (page: Page) => page.locator(".cad-sketch");
-const item = (page: Page, key: string) => overlay(page).locator(`[data-item="${key}"]`);
-const status = (page: Page) => page.locator(".cad-model__status").first();
-
-/** One Escape puts the tool down, with what it was doing, and clears the selection. */
-async function escape(page: Page): Promise<void> {
-  await page.keyboard.press("Escape");
-  await expect(editorView(page)).toHaveAttribute("data-sketch-tool", "");
-  await expect(overlay(page).locator('[class*="--selected"]')).toHaveCount(0);
-}
-
-/** Where a point of the sketch's plane is on the page. */
-async function at(page: Page, p: [number, number]): Promise<{ x: number; y: number }> {
-  // After the view has drawn what the last click changed, e.g. its size.
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  const s = await overlay(page).evaluate((el, q) => (el as unknown as { cadSketch: { screenPoint(p: [number, number]): { x: number; y: number } | undefined } }).cadSketch.screenPoint(q), p);
-  if (!s) throw new Error(`[${p.join(", ")}] isn't on the screen`);
-  return s;
-}
-
-async function clickAt(page: Page, p: [number, number]): Promise<void> {
-  const s = await at(page, p);
-  if (await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest(".cad-editor__palette"), s)) throw new Error(`[${p.join(", ")}] is under the palette`);
-  // Moved there first, as a pointer is, so that the tool's preview and snaps follow it.
-  await page.mouse.move(s.x - 5, s.y - 5);
-  await page.mouse.move(s.x, s.y);
-  await page.mouse.click(s.x, s.y);
-}
-
-async function useTool(page: Page, group: "Create" | "Constraints", label: string): Promise<void> {
-  const toolbar = page.locator(".cad-editor__toolbar");
-  await toolbar.getByRole("button", { name: group, exact: true }).click();
-  // Its label, and its key if it has one.
-  await toolbar.getByRole("menu", { name: group }).getByRole("menuitem", { name: new RegExp(`^${label.replace(/[/.]/g, "\\$&")}( [A-Z])?$`) }).click();
-  await expect(editorView(page)).not.toHaveAttribute("data-sketch-tool", "");
-}
-
-/** Where point `id` is written in `source`. */
-function pointIn(source: string, id: string): [number, number] {
-  const m = new RegExp(`\\b${id}: \\[(-?[\\d.]+), (-?[\\d.]+)\\]`).exec(source);
-  if (!m) throw new Error(`${id} isn't written as a place`);
-  return [Number(m[1]), Number(m[2])];
-}
 
 /** Firefox and WebKit click whole pixels: where a click lands is off by up to half of one. */
 function expectNear(p: [number, number], q: [number, number]): void {
@@ -76,13 +33,6 @@ async function newSketch(page: Page): Promise<void> {
   await toolbarButton(page, "Sketch").click();
   await dialog(page).getByRole("button", { name: "Edit Sketch" }).click();
   await expect(editorView(page)).toHaveAttribute("data-sketching", "sketch1");
-}
-
-/** Waits until the source has `text` and the build of it is done. */
-async function built(page: Page, text: string | RegExp): Promise<string> {
-  await expect.poll(() => modelSource(page), { timeout: 15_000 }).toMatch(typeof text === "string" ? new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) : text);
-  await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
-  return modelSource(page);
 }
 
 test("a new sketch is drawn with tools: chained lines snapped and aligned, a dimension typed, a constraint seated, a curve deleted, each one undo step", async ({ page }) => {

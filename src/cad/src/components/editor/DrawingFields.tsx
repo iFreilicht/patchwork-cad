@@ -5,10 +5,10 @@
  */
 import { For, Show } from "solid-js";
 import { constraintCode, isDimension } from "@patchwork-cad/features/drawing";
-import { coordinateEdit, drawingCode, valueEdit } from "../../model/drawing.ts";
+import { coordinateEdit, deleteEdits, drawingCode, idArguments, valueEdit } from "../../model/drawing.ts";
 import { ensureImports, usedFunctions } from "../../model/splice.ts";
 import type { FeatureEntry } from "../../model/timeline.ts";
-import { ExpressionInput } from "./FeatureDialog.tsx";
+import { ExpressionInput, ReferenceChip } from "./FeatureDialog.tsx";
 import type { Editor } from "./state.ts";
 
 /** The text of a node of the drawing's code. */
@@ -57,7 +57,7 @@ export function DimensionValue(props: { editor: Editor; entry: FeatureEntry; ind
     return w.key === constraintCode(c) || (w.ids < c.refs.length && w.key.startsWith(`${c.kind}(`));
   };
   const driven = () => !!constraint() && !("value" in constraint()!);
-  const refs = () => constraint()?.refs.length ?? 0;
+  const refs = () => idArguments(constraint()?.kind ?? "", constraint()?.refs.length ?? 0);
   const value = () => {
     const arg = call()?.arguments[refs()];
     return arg && arg.type !== "ObjectExpression" && !driven() ? textOf(props.editor.source(), arg) : "";
@@ -67,12 +67,53 @@ export function DimensionValue(props: { editor: Editor; entry: FeatureEntry; ind
   return <ExpressionInput label={constraintCode(constraint() ?? { kind: "distance", refs: [] })} value={value()} placeholder={solved() === undefined ? "" : `(${+solved()!.toFixed(3)})`} allowEmpty disabled={props.disabled || !same()} focus={!!props.focus} onFocused={() => props.onFocused?.()} onLeave={props.onLeave} onCommit={(t) => same() && editDrawing(props.editor, props.entry.name, t, (c) => valueEdit(c, props.index, refs(), t, driven()))} />;
 }
 
+/**
+ * A drawing's broken projections (research/28, "Projected geometry"), which it is drawn without:
+ * each with what its reference resolved to, to accept its suggestion or remove it.
+ */
+export function ProjectionRefs(props: { editor: Editor; entry: FeatureEntry; disabled: boolean }) {
+  const broken = () => (props.entry.trace?.refs ?? []).filter((d) => d.param.startsWith("curves.") && d.status !== "ok");
+  const id = (param: string) => param.slice("curves.".length);
+  return (
+    <Show when={broken().length}>
+      <div class="cad-editor__refs">
+        <For each={broken()}>
+          {(d) => (
+            <span>
+              <code>{id(d.param)}</code>{" "}
+              <ReferenceChip
+                code={d.code}
+                diagnostic={d}
+                disabled={props.disabled}
+                onSuggestion={(text) =>
+                  props.editor.editFeature(props.entry.name, (call, analysis) => {
+                    const ref = drawingCode(call, analysis)?.curves.get(id(d.param))?.call?.arguments[1];
+                    return ref ? [{ start: ref.start, end: ref.end, text }, ...ensureImports(analysis, usedFunctions(text))] : [];
+                  })
+                }
+                onRemove={() =>
+                  props.editor.editFeature(props.entry.name, (call, analysis) => {
+                    const code = drawingCode(call, analysis);
+                    return code ? deleteEdits(code, { kind: "curve", id: id(d.param) }) : [];
+                  })
+                }
+              />
+            </span>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
 /** The drawing's dimensions in the sketch's form; its dialog's footer has Edit Sketch, the way into the sketch mode. */
 export function DrawingFields(props: { editor: Editor; entry: FeatureEntry; disabled: boolean }) {
   const drawing = () => props.entry.trace?.drawing?.drawing;
   // Indices, not the constraints: each build makes new constraint objects, and a row made anew loses the focus of its field while it is typed in.
   const dimensions = () => (drawing()?.constraints ?? []).flatMap((c, index) => (typeof c === "object" && c !== null && isDimension(c) ? [index] : []));
   return (
+    <>
+    <ProjectionRefs editor={props.editor} entry={props.entry} disabled={props.disabled} />
     <Show when={dimensions().length}>
       <div class="cad-editor__dimensions">
         <For each={dimensions()}>
@@ -85,5 +126,6 @@ export function DrawingFields(props: { editor: Editor; entry: FeatureEntry; disa
         </For>
       </div>
     </Show>
+    </>
   );
 }
