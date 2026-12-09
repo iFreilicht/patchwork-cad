@@ -4,7 +4,8 @@
  * curve out and fail the sketch.
  */
 import { beforeAll, expect, test } from "vitest";
-import { arc, circle, cylinder, distance, drawing, edge, extrude, horizontal, line, offset, plane, project, rect, sketch, vertical, anglePlane, axis, type Body, type Profile } from "../src/index.ts";
+import { arc, circle, cylinder, distance, drawing, edge, extrude, horizontal, horizontalDistance, line, offset, on, plane, project, rect, sketch, vertical, anglePlane, axis, type Body, type Profile } from "../src/index.ts";
+import { distanceToEllipse, ellipseOf, nearestOnSpline } from "../src/curves.ts";
 import { beginBuild, currentTrace, describe, FeatureCache, pick, pickRegion } from "../src/runtime.ts";
 import type { Frame } from "../src/feature.ts";
 import { oc, subShapes } from "../src/oc.ts";
@@ -160,6 +161,58 @@ test("a spline edge projects as a spline, along its axis as the circle it was cu
   oc().BRepGProp.SurfaceProperties(s.regions[0]!.face, props, 1e-9, false);
   expect(props.Mass()).toBeCloseTo(Math.PI * 16, 6);
   expect(volume(extrude({ sketch: s, distance: 2 }))).toBeCloseTo(Math.PI * 32, 1);
+});
+
+/** The ellipse of a solved projected curve. */
+const ellipseOfSolved = (s: { profile: Profile }, id: string) => {
+  const c = s.profile.kind === "drawing" ? s.profile.curves[id] : undefined;
+  if (c?.kind !== "curve" || c.segment?.kind !== "arc") throw new Error(`${id} isn't a projected ellipse`);
+  return ellipseOf(c.segment);
+};
+
+test("a point is put on a projected ellipse, whole or in part, and on a projected spline, by solving", () => {
+  beginBuild({ lenient: true });
+  const c = cylinder({ radius: 5, height: 20 }, { name: "c", variable: true });
+  const tilted = anglePlane({ axis: axis("X"), angle: 60, plane: plane("XY") });
+  const top = edge(c.end, c.side["wall"]!);
+  const whole = sketch({ plane: tilted, profile: drawing({ points: { p: [1, 7] }, curves: { edge1: project(c, top) }, constraints: [on("p", "edge1")] }) }, { name: "whole", variable: true });
+  expect(last().message).toBeUndefined();
+  expect(kinds(whole)).toEqual({ edge1: "curve" });
+  const e = ellipseOfSolved(whole, "edge1");
+  expect([e.a, e.b]).toEqual([expect.closeTo(5, 8), expect.closeTo(2.5, 8)]);
+  expect(distanceToEllipse(e, solvedPoints(whole)["p"]!)).toBeLessThan(1e-8);
+  expect(whole.profile.kind === "drawing" && whole.profile.solution!.dof).toBe(1);
+  // Dimensioned along it, on the side it is drawn on.
+  const placed = sketch({ plane: tilted, profile: drawing({ points: { p: [1, 7] }, curves: { edge1: project(c, top) }, constraints: [on("p", "edge1"), horizontalDistance("edge1.center", "p", 3)] }) }, { name: "placed", variable: true });
+  expect(last().message).toBeUndefined();
+  const [at, centre] = [solvedPoints(placed), solvedPoints(placed)["edge1.center"]!];
+  expect(at["p"]![0] - centre[0]).toBeCloseTo(3, 8);
+  // On the side of the ellipse's centre it is drawn on.
+  expect(Math.sign(at["p"]![1] - centre[1])).toBe(Math.sign(7 - centre[1]));
+  expect(placed.profile.kind === "drawing" && placed.profile.solution!.dof).toBe(0);
+
+  // A semicircle seen at an angle is half an ellipse; a point is on the whole of it.
+  const base = sketch({ plane: plane("XY"), profile: drawing({ points: { a: [0, 0], b: [20, 0], c: [20, 10], d: [0, 10], k: [20, 5] }, curves: { front: line("a", "b"), bend: arc("k", "b", "c"), back: line("c", "d"), left: line("d", "a") } }) }, { name: "base", variable: true });
+  const b = extrude({ sketch: base, distance: 4 }, { name: "b", variable: true });
+  for (const p of [[27, 2], [12, 8]] as [number, number][]) {
+    const half = sketch({ plane: tilted, profile: drawing({ points: { p }, curves: { edge1: project(b, edge(b.end, b.side["bend"]!)) }, constraints: [on("p", "edge1")] }) }, { name: "half", variable: true });
+    expect(last().message).toBeUndefined();
+    expect(half.profile.kind === "drawing" && half.profile.curves["edge1"]).toMatchObject({ kind: "curve", points: ["edge1.center", "edge1.start", "edge1.end"] });
+    expect(distanceToEllipse(ellipseOfSolved(half, "edge1"), solvedPoints(half)["p"]!)).toBeLessThan(1e-8);
+  }
+
+  // A hole bored across a post: its outline is made of splines, which a point is put on.
+  const post = cylinder({ radius: 10, height: 30 }, { name: "post", variable: true });
+  const bored = cylinder({ radius: 4, center: [0, 15], height: 40, plane: plane("YZ", -20), target: post, operation: "cut" }, { name: "bored", variable: true });
+  const all = subShapes(bored.topo.shape, "edge");
+  const near = all.flatMap((e2, i) => (describe(e2, "edge").type === "other" && describe(e2, "edge").centroid[0] > 0 ? [pick(bored, "edge", i)] : []));
+  expect(near.length).toBeGreaterThan(0);
+  const holed = sketch({ plane: plane("YZ"), profile: drawing({ points: { p: [3.4, 18.9] }, curves: { edge1: project(bored, near[0]!) }, constraints: [on("p", "edge1")] }) }, { name: "holed", variable: true });
+  expect(last().message).toBeUndefined();
+  const spline = holed.profile.kind === "drawing" ? holed.profile.curves["edge1"] : undefined;
+  if (spline?.kind !== "curve" || spline.segment?.kind !== "spline") throw new Error("edge1 isn't a projected spline");
+  expect(nearestOnSpline(spline.segment, solvedPoints(holed)["p"]!).distance).toBeLessThan(1e-8);
+  expect(holed.profile.kind === "drawing" && holed.profile.solution!.dof).toBe(1);
 });
 
 test("a broken projection fails the sketch with its suggestion, which keeps the rest of the drawing", () => {

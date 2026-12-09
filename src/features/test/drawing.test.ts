@@ -3,7 +3,8 @@
  * library from their positions as written, compared with their exact solutions on the branch drawn.
  */
 import { beforeAll, describe, expect, test } from "vitest";
-import { angle, arc, branchChanges, collinear, constraintCode, constraintLabel, diameter, distance, drag, equal, fix, freedom, horizontal, horizontalDistance, line, midpoint, offset, on, parallel, perpendicular, radius, solveDrawing, solverBroken, symmetric, tangent, vertical, verticalDistance, circleCurve as circle, type Drawing, type DrawingConstraint, type Point, type Solution } from "../src/drawing.ts";
+import { angle, arc, branchChanges, collinear, constraintCode, constraintLabel, diameter, distance, drag, equal, fix, freedom, horizontal, horizontalDistance, line, midpoint, offset, on, parallel, perpendicular, radius, solveDrawing, solverBroken, symmetric, tangent, vertical, verticalDistance, circleCurve as circle, type Drawing, type DrawingConstraint, type DrawingCurve, type Point, type Solution } from "../src/drawing.ts";
+import { ellipseOf, nearestOnSpline } from "../src/curves.ts";
 import { loadGCS } from "./oc.ts";
 
 beforeAll(loadGCS);
@@ -533,5 +534,195 @@ describe("no silent failures, far from the origin and at any size", () => {
     expect(s.constraints.filter((c) => c.status === "redundant")).toHaveLength(60);
     console.log(`30 rectangles with 2 redundant parallels each: ${Math.round(ms)} ms`);
     expect(ms).toBeLessThan(5000);
+  });
+});
+
+describe("projected ellipses, elliptical arcs and B-splines", () => {
+  /** A projected ellipse about (10, 5), a tilted circle of radius 6 seen from above: u and v are conjugate, not its axes. */
+  const [u, v]: [Point, Point] = [[6, 0], [2.5, 4.2]];
+  const ellipse = (from = 0, to = 2 * Math.PI): DrawingCurve => {
+    const whole = to - from >= 2 * Math.PI - 1e-9;
+    const at = (t: number): Point => [10 + u[0] * Math.cos(t) + v[0] * Math.sin(t), 5 + u[1] * Math.cos(t) + v[1] * Math.sin(t)];
+    return { kind: "curve", points: whole ? ["e.center"] : ["e.center", "e.start", "e.end"], start: at(from), segment: { kind: "arc", center: [10, 5], u, v, from, to }, projected: true };
+  };
+  const eAt = (t: number): Point => [10 + u[0] * Math.cos(t) + v[0] * Math.sin(t), 5 + u[1] * Math.cos(t) + v[1] * Math.sin(t)];
+  const ePoints = (from = 0, to = 2 * Math.PI): Record<string, Point> => ({ "e.center": [10, 5], ...(to - from >= 2 * Math.PI - 1e-9 ? {} : { "e.start": eAt(from), "e.end": eAt(to) }) });
+  /** How far a point is from the ellipse, by the parameter that reaches its direction. */
+  const offEllipse = (p: Point): number => {
+    // p - centre = M (cos t, sin t), so |M⁻¹ (p - centre)| is 1 on it.
+    const det = u[0] * v[1] - u[1] * v[0];
+    const [x, y] = [p[0] - 10, p[1] - 5];
+    const [c, s] = [(v[1] * x - v[0] * y) / det, (-u[1] * x + u[0] * y) / det];
+    return Math.abs(Math.hypot(c, s) - 1);
+  };
+
+  test("a point put on an ellipse is solved onto it, from beside it and from its centre", () => {
+    for (const p of [[3, 11], [16, 12], [10, 5], [40, -20], [10.0000001, 5.00000001]] as Point[]) {
+      const d: Drawing = { points: { ...ePoints(), p }, curves: { e: ellipse() }, constraints: [on("p", "e")] };
+      const s = solveDrawing(d);
+      expect(s.failed).toBeUndefined();
+      expect(s.warnings).toEqual([]);
+      expect(offEllipse(s.points["p"]!)).toBeLessThan(1e-9);
+      expect(s.dof).toBe(1);
+      expect(freedom(d, s).points).toEqual(["p"]);
+    }
+  });
+
+  test("a point near an ellipse goes to its nearest point", () => {
+    const s = solveDrawing({ points: { ...ePoints(), p: [10 + 6.5, 5.3] }, curves: { e: ellipse() }, constraints: [on("p", "e")] });
+    expect(s.points["p"]![0]).toBeCloseTo(16, 0);
+    expect(offEllipse(s.points["p"]!)).toBeLessThan(1e-9);
+  });
+
+  test("a point on an ellipse and dimensioned stays on the branch it is drawn on", () => {
+    for (const [y, above] of [[12, true], [-2, false]] as const) {
+      const d: Drawing = { points: { ...ePoints(), p: [12.5, y] }, curves: { e: ellipse() }, constraints: [on("p", "e"), horizontalDistance("e.center", "p", 3)] };
+      const s = solveDrawing(d);
+      expect(s.failed).toBeUndefined();
+      expect(s.points["p"]![0]).toBeCloseTo(13, 8);
+      expect(offEllipse(s.points["p"]!)).toBeLessThan(1e-9);
+      expect(s.points["p"]![1] > 5).toBe(above);
+      expect(s.dof).toBe(0);
+    }
+  });
+
+  test("a line end put on an ellipse drags along it", () => {
+    const d: Drawing = { points: { ...ePoints(), a: [0, 0], b: [14, 9.4] }, curves: { e: ellipse(), l: line("a", "b") }, constraints: [fix("a"), on("b", "e")] };
+    const s = solveDrawing(d);
+    expect(s.failed).toBeUndefined();
+    expect(offEllipse(s.points["b"]!)).toBeLessThan(1e-9);
+    const moved = drag(d, s, [{ point: "b", to: [5, 10] }]);
+    expect(offEllipse(moved.points["b"]!)).toBeLessThan(1e-9);
+    const [before, after] = [s.points["b"]!, moved.points["b"]!].map((q) => Math.hypot(q[0] - 5, q[1] - 10));
+    expect(after).toBeLessThan(before! - 1);
+  });
+
+  test("a point on an elliptical arc is on its whole ellipse, whether or not it is in the arc's span", () => {
+    const [from, to] = [0.3, 1.4];
+    for (const p of [[eAt(0.8)[0] + 1, eAt(0.8)[1] + 1], [eAt(4)[0] + 0.7, eAt(4)[1]]] as Point[]) {
+      const d: Drawing = { points: { ...ePoints(from, to), p }, curves: { e: ellipse(from, to) }, constraints: [on("p", "e")] };
+      const s = solveDrawing(d);
+      expect(s.failed).toBeUndefined();
+      expect(offEllipse(s.points["p"]!)).toBeLessThan(1e-9);
+    }
+  });
+
+  test("a constraint of projected geometry alone on an ellipse is redundant where it holds and conflicts where it doesn't", () => {
+    const d: Drawing = { points: { ...ePoints(0.3, 1.4), q: eAt(0.9) }, curves: { e: ellipse(0.3, 1.4), probe: { kind: "curve", points: ["q"], projected: true } }, constraints: [on("e.start", "e"), on("q", "e")] };
+    const s = solveDrawing(d);
+    expect(s.failed).toBeUndefined();
+    expect(s.constraints.map((c) => c.status)).toEqual(["redundant", "redundant"]);
+    const wrong = solveDrawing({ ...d, points: { ...d.points, q: [eAt(0.9)[0] + 1, eAt(0.9)[1]] } });
+    expect(wrong.failed).toBe('conflicting constraints: on("q", "e")');
+  });
+
+  test("a line is tangent to an ellipse anywhere or where it meets it, exactly", () => {
+    const e = ellipseOf((ellipse() as { segment: Parameters<typeof ellipseOf>[0] }).segment);
+    // Where a line stands across the ellipse's centre: as far as the ellipse reaches across it.
+    const reach = (a: Point, b: Point) => {
+      const run: Point = [b[0] - a[0], b[1] - a[1]];
+      const turned = Math.atan2(run[1], run[0]) - e.angle;
+      return Math.abs(Math.abs(run[0] * (5 - a[1]) - run[1] * (10 - a[0])) / Math.hypot(...run) - Math.hypot(e.a * Math.sin(turned), e.b * Math.cos(turned)));
+    };
+    const anywhere: Drawing = { points: { ...ePoints(), a: [-8, 3], b: [30, 12] }, curves: { e: ellipse(), l: line("a", "b") }, constraints: [tangent("l", "e"), fix("a")] };
+    const s = solveDrawing(anywhere);
+    expect(s.failed).toBeUndefined();
+    expect(reach(s.points["a"]!, s.points["b"]!)).toBeLessThan(1e-9);
+    // Where it meets: the line's end is on the ellipse and the line runs along it.
+    const meets: Drawing = { points: { ...ePoints(), a: [20, 10], b: [16.1, 9.5] }, curves: { e: ellipse(), l: line("a", "b") }, constraints: [on("b", "e"), tangent("l", "e"), fix("a")] };
+    const t = solveDrawing(meets);
+    expect(t.failed).toBeUndefined();
+    expect(offEllipse(t.points["b"]!)).toBeLessThan(1e-9);
+    expect(reach(t.points["a"]!, t.points["b"]!)).toBeLessThan(1e-9);
+  });
+
+  test("a circle or an arc is tangent to an ellipse where they meet", () => {
+    const d: Drawing = { points: { ...ePoints(), m: [20, 3], q: [16.1, 5.5] }, curves: { e: ellipse(), ring: circle("m", 4) }, constraints: [on("q", "e"), on("q", "ring"), tangent("ring", "e"), horizontalDistance("e.center", "m", 10)] };
+    const s = solveDrawing(d);
+    expect(s.failed).toBeUndefined();
+    expect(offEllipse(s.points["q"]!)).toBeLessThan(1e-9);
+    // Tangent: the ring's centre, the meeting point and the ellipse's normal there are in line.
+    const [q, m] = [s.points["q"]!, s.points["m"]!];
+    const e = ellipseOf((ellipse() as { segment: Parameters<typeof ellipseOf>[0] }).segment);
+    const [x, y] = [q[0] - 10, q[1] - 5];
+    const [cos, sin] = [Math.cos(e.angle), Math.sin(e.angle)];
+    const [lx, ly] = [x * cos + y * sin, -x * sin + y * cos];
+    const normal: Point = [(lx / e.a ** 2) * cos - (ly / e.b ** 2) * sin, (lx / e.a ** 2) * sin + (ly / e.b ** 2) * cos];
+    const toCentre: Point = [m[0] - q[0], m[1] - q[1]];
+    expect(Math.abs(normal[0] * toCentre[1] - normal[1] * toCentre[0]) / (Math.hypot(...normal) * Math.hypot(...toCentre))).toBeLessThan(1e-8);
+  });
+
+  /** A projected B-spline, a cubic of five poles, rational if given weights. */
+  const poles: Point[] = [[0, 0], [2, 6], [5, 8], [8, 6], [10, 0]];
+  const spline = (weights?: number[]): DrawingCurve => ({
+    kind: "curve",
+    points: ["s.start", "s.end"],
+    start: poles[0]!,
+    segment: { kind: "spline", poles, knots: [0, 0.5, 1], multiplicities: [4, 1, 4], degree: 3, ...(weights ? { weights } : {}), to: poles[4]! },
+    projected: true,
+  });
+  const splineEnds: Record<string, Point> = { "s.start": poles[0]!, "s.end": poles[4]! };
+  const offSpline = (p: Point, weights?: number[]) => nearestOnSpline((spline(weights) as { segment: Parameters<typeof nearestOnSpline>[0] }).segment, p).distance;
+
+  test("a point put on a B-spline is solved onto it, from either side and with other constraints", () => {
+    for (const weights of [undefined, [1, 2, 1, 0.5, 1]]) {
+      for (let x = 0.5; x <= 9.5; x += 1.3) {
+        for (const y of [-3, 1.5, 4, 7.9, 9.5]) {
+          const d: Drawing = { points: { ...splineEnds, p: [x, y] }, curves: { s: spline(weights) }, constraints: [on("p", "s")] };
+          const s = solveDrawing(d);
+          expect(s.failed, `${x}, ${y}`).toBeUndefined();
+          expect(offSpline(s.points["p"]!, weights)).toBeLessThan(1e-8);
+          expect(s.dof).toBe(1);
+        }
+      }
+    }
+    const pinned: Drawing = { points: { ...splineEnds, p: [4, 1], q: [3, 20] }, curves: { s: spline(), l: line("p", "q") }, constraints: [on("p", "s"), horizontalDistance("s.start", "p", 4.5), vertical("l"), distance("p", "q", 5)] };
+    const t = solveDrawing(pinned);
+    expect(t.failed).toBeUndefined();
+    expect(t.points["p"]![0]).toBeCloseTo(4.5, 8);
+    expect(offSpline(t.points["p"]!)).toBeLessThan(1e-8);
+    expect(t.dof).toBe(0);
+    // Free along the spline, and dragged along it.
+    const free: Drawing = { points: { ...splineEnds, p: [4, 7.5] }, curves: { s: spline() }, constraints: [on("p", "s")] };
+    const f = solveDrawing(free);
+    expect(freedom(free, f)).toEqual({ points: ["p"], curves: [] });
+    const moved = drag(free, f, [{ point: "p", to: [7, 5] }]);
+    expect(offSpline(moved.points["p"]!)).toBeLessThan(1e-8);
+    expect(moved.points["p"]![0]).toBeGreaterThan(5.5);
+  });
+
+  test("a point put on a B-spline from beyond its end lands on the end, and one dimensioned past it fails", () => {
+    const d: Drawing = { points: { ...splineEnds, p: [-6, -20] }, curves: { s: spline() }, constraints: [on("p", "s")] };
+    const s = solveDrawing(d);
+    expect(s.failed).toBeUndefined();
+    expect(s.points["p"]![0]).toBeCloseTo(0, 8);
+    expect(s.points["p"]![1]).toBeCloseTo(0, 8);
+    const past = solveDrawing({ ...d, points: { ...d.points, p: [-0.5, 0.5] }, constraints: [on("p", "s"), horizontalDistance("s.start", "p", 1)] });
+    expect(past.failed).toBe('on("p", "s") can\'t be met from where they are drawn');
+  });
+
+  test("a constraint of projected geometry alone on a B-spline is redundant where it holds and conflicts where it doesn't", () => {
+    const d: Drawing = { points: { ...splineEnds }, curves: { s: spline() }, constraints: [on("s.end", "s")] };
+    expect(solveDrawing(d).constraints[0]!.status).toBe("redundant");
+    expect(solveDrawing({ ...d, points: { ...splineEnds, "s.end": [10, 1] } }).failed).toBe('conflicting constraints: on("s.end", "s")');
+  });
+
+  test("fixing a projected curve is redundant", () => {
+    const d: Drawing = { points: { ...ePoints(), ...splineEnds, p: eAt(1) }, curves: { e: ellipse(), s: spline() }, constraints: [fix("e"), fix("s"), on("p", "e")] };
+    const s = solveDrawing(d);
+    expect(s.failed).toBeUndefined();
+    expect(s.constraints.map((c) => c.status)).toEqual(["redundant", "redundant", "ok"]);
+  });
+
+  test("what the solver can't hold fails by name, with the curve it is for", () => {
+    const d = (constraints: Drawing["constraints"], more: Partial<Drawing> = {}): Drawing => ({ points: { ...ePoints(), p: [3, 3], m: [20, 3], ...more.points }, curves: { e: ellipse(), ring: circle("m", 3), ...more.curves }, constraints });
+    expect(() => solveDrawing(d([tangent("ring", "e")]))).toThrow('tangent("ring", "e"): PlaneGCS has no tangency between an ellipse and a circle or an arc, except at a point that is on both: put a point on the ellipse and on the circle or arc; "e" is a projected ellipse');
+    const onSpline: Pick<Drawing, "points" | "curves"> = { points: { ...splineEnds, p: [3, 3] }, curves: { s: spline() } };
+    expect(() => solveDrawing({ points: { ...splineEnds, m: [5, 2] }, curves: { s: spline(), ring: circle("m", 1) }, constraints: [tangent("ring", "s")] })).toThrow('tangent("ring", "s"): PlaneGCS has no tangency to a B-spline, only a line at one of its knots; "s" is a projected B-spline');
+    expect(() => solveDrawing({ ...onSpline, constraints: [distance("p", "s", 2)] })).toThrow('distance("p", "s"): expected two points, a point and a line, or two parallel lines; "s" is a projected B-spline');
+    expect(() => solveDrawing(d([radius("e", 3)]))).toThrow('radius("e"): expected a circle or an arc; "e" is a projected ellipse');
+    expect(() => solveDrawing(d([horizontal("e")]))).toThrow('horizontal("e"): expected a line or two points; "e" is a projected ellipse');
+    expect(() => solveDrawing(d([equal("ring", "e")]))).toThrow('equal("ring", "e"): expected two lines, or two circles or arcs; "e" is a projected ellipse');
+    expect(() => solveDrawing(d([offset({ ring: "e" }, 1)]))).toThrow('offset({ "ring": "e" }): expected lines parallel to lines, or arcs and circles about those of arcs and circles; "e" is a projected ellipse');
   });
 });

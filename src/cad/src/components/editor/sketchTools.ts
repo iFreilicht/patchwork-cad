@@ -100,7 +100,8 @@ export interface SketchTools {
   toggleConstruction(): boolean;
 }
 
-type Kind = "point" | "line" | "arc" | "circle";
+/** `curve` is a projected ellipse, elliptical arc or B-spline: points are put on it, and a line or a curve is tangent to an ellipse where the solver can hold it. */
+type Kind = "point" | "line" | "arc" | "circle" | "curve";
 const round = (k: Kind | undefined) => k === "arc" || k === "circle";
 const q = (id: string) => JSON.stringify(id);
 
@@ -111,12 +112,12 @@ const RULES: Record<ConstrainTool, { accepts(picked: Kind[], next: Kind): boolea
   parallel: { accepts: (p, n) => p.length < 2 && n === "line", complete: (p) => p.length === 2, wants: "two lines" },
   perpendicular: { accepts: (p, n) => p.length < 2 && n === "line", complete: (p) => p.length === 2, wants: "two lines" },
   collinear: { accepts: (p, n) => p.length < 2 && n === "line", complete: (p) => p.length === 2, wants: "two lines" },
-  tangent: { accepts: (p, n) => n !== "point" && (p.length === 0 || (p.length === 1 && (round(p[0]) || round(n)))), complete: (p) => p.length === 2, wants: "two curves, one of them round" },
-  equal: { accepts: (p, n) => n !== "point" && (p.length === 0 || (p.length === 1 && (p[0] === "line") === (n === "line"))), complete: (p) => p.length === 2, wants: "two lines, or two circles or arcs" },
+  tangent: { accepts: (p, n) => n !== "point" && (p.length === 0 || (p.length === 1 && (round(p[0]) || round(n) || p[0] === "curve" || n === "curve"))), complete: (p) => p.length === 2, wants: "two curves, one of them round" },
+  equal: { accepts: (p, n) => n !== "point" && n !== "curve" && (p.length === 0 || (p.length === 1 && (p[0] === "line") === (n === "line"))), complete: (p) => p.length === 2, wants: "two lines, or two circles or arcs" },
   midpoint: { accepts: (p, n) => (p.length === 0 ? n === "point" || n === "line" : p.length === 1 && (p[0] === "point" ? n === "line" : n === "point")), complete: (p) => p.length === 2, wants: "a point and a line" },
   concentric: { accepts: (p, n) => p.length < 2 && round(n), complete: (p) => p.length === 2, wants: "two circles or arcs" },
   symmetric: { accepts: (p, n) => (p.length < 2 ? n === "point" : p.length === 2 && n === "line"), complete: (p) => p.length === 3, wants: "two points, then a line" },
-  fix: { accepts: (p) => p.length === 0, complete: (p) => p.length === 1, wants: "a point or curve" },
+  fix: { accepts: (p, n) => p.length === 0 && n !== "curve", complete: (p) => p.length === 1, wants: "a point or curve" },
 };
 
 export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpoint(): void }): SketchTools {
@@ -205,11 +206,12 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     const p = pending();
     return { d: { ...s.drawing, points: { ...s.drawing.points, ...p.points }, curves: { ...s.drawing.curves, ...p.curves } }, at: { points: { ...at.points, ...p.points }, radii: at.radii } };
   };
-  /** What a constraint takes an item as; nothing for a projected curve that is only its points. */
+  /** What a constraint takes an item as; nothing for a projected edge that is a point, which is only its point. */
   const kindOf = (item: DrawingItem): Kind | undefined => {
     if (item.kind !== "curve") return item.kind === "point" ? "point" : undefined;
-    const kind = view()?.d.curves[item.id]?.kind;
-    return kind === "curve" || kind === "project" ? undefined : kind;
+    const curve = view()?.d.curves[item.id];
+    if (curve?.kind === "curve") return curve.segment ? "curve" : undefined;
+    return curve?.kind === "project" ? undefined : curve?.kind;
   };
   /** Whether a point or circle may move to seat a constraint: free, pending, or in a drawing not solved; projected ones never. */
   const movable = (id: string) => {
@@ -585,7 +587,8 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
   const takes = (t: ModifyTool | "mirror", items: DrawingItem[], item: DrawingItem): boolean => {
     const v = view();
     const kind = kindOf(item);
-    if (!v || !kind) return false;
+    // The modify tools take lines, arcs and circles, and Offset what a chain is made of.
+    if (!v || !kind || kind === "curve") return false;
     const first = items[0] && idOf(items[0]);
     const projected = item.kind === "curve" && !!v.d.curves[item.id]?.projected;
     if (t === "trim") return item.kind === "curve" && !projected;
@@ -648,7 +651,7 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     const accept = (item: DrawingItem) => {
       if (isModify(t)) return takes(t, items, item);
       if (!kindOf(item)) return false;
-      if (t === "dimension") return canPick(items, item);
+      if (t === "dimension") return kindOf(item) !== "curve" && canPick(items, item);
       return !items.some((i) => i.kind !== "constraint" && item.kind !== "constraint" && i.id === item.id) && RULES[t as ConstrainTool].accepts(items.map(kindOf) as Kind[], kindOf(item)!);
     };
     return itemNear(v.d, v.at, p.at, p.tol, accept);

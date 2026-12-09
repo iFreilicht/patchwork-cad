@@ -122,3 +122,26 @@ test("seating an endpoint tangency turns the line about the point it shares with
   expect(t.points["f"]![0]).toBeCloseTo(5, 12);
   expect(t.points["f"]![1]).toBeCloseTo(Math.hypot(4, 3), 12);
 });
+
+/** A projected ellipse about (10, 5), semi-axes 6 and 3, and a spline from (0, 0) to (10, 0), as a sketch makes them. */
+const PROJECTED: Drawing = {
+  points: { "e.center": [10, 5], "s.start": [0, 0], "s.end": [10, 0], p: [30, 30] },
+  curves: {
+    e: { kind: "curve", points: ["e.center"], start: [16, 5], segment: { kind: "arc", center: [10, 5], u: [6, 0], v: [0, 3], from: 0, to: 2 * Math.PI }, projected: true },
+    s: { kind: "curve", points: ["s.start", "s.end"], start: [0, 0], segment: { kind: "spline", poles: [[0, 0], [3, 6], [7, 6], [10, 0]], knots: [0, 1], multiplicities: [4, 4], degree: 3, to: [10, 0] }, projected: true },
+  },
+  constraints: [],
+};
+const PROJECTED_AT: Positions = { points: PROJECTED.points, radii: {} };
+
+test("a point snaps to a projected ellipse or spline, which writes `on`, and a new `on` seats it by them", () => {
+  const near = snapAt(PROJECTED, PROJECTED_AT, [10.2, 8.1], 0.5);
+  expect(near.on).toBe("e");
+  expect(Math.abs(Math.hypot((near.at[0] - 10) / 6, (near.at[1] - 5) / 3) - 1)).toBeLessThan(5e-3);
+  expect(snapAt(PROJECTED, PROJECTED_AT, [5.1, 4.9], 0.5).on).toBe("s");
+  const seatedOn = (p: P2, curve: string) => seat({ ...PROJECTED, points: { ...PROJECTED.points, p } }, { points: { ...PROJECTED.points, p }, radii: {} }, { kind: "on", refs: ["p", curve] }, () => true).points["p"]!;
+  const onEllipse = seatedOn([17, 8], "e");
+  expect(Math.abs(Math.hypot((onEllipse[0] - 10) / 6, (onEllipse[1] - 5) / 3) - 1)).toBeLessThan(5e-3);
+  expect(seatedOn([5, 9], "s")[1]).toBeCloseTo(4.5, 1);
+});
+

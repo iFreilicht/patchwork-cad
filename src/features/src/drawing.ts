@@ -5,11 +5,11 @@
  * their sketch projects onto its plane, stay where they are projected. No kernel code: the editor
  * solves drags with it on the page.
  */
-import type { SketchPrimitive } from "@salusoft89/planegcs";
+import type { SketchParam, SketchPrimitive } from "@salusoft89/planegcs";
 import { GcsWrapper } from "@salusoft89/planegcs/dist/sketch/gcs_wrapper.js";
 import { Algorithm, DebugMode, SolveStatus } from "@salusoft89/planegcs/dist/planegcs_dist/enums.js";
 import type { GcsSystem } from "@salusoft89/planegcs/dist/planegcs_dist/gcs_system.js";
-import { sampleCurve, type Curve as PathCurve, type Path, type Point as SketchPoint } from "./curves.ts";
+import { distanceToEllipse, ellipseOf, nearestOnSpline, runOnEllipse, sampleCurve, splineDomain, type Curve as PathCurve, type Ellipse, type Path, type Point as SketchPoint } from "./curves.ts";
 import type { Profile } from "./feature.ts";
 
 export type Point = [number, number];
@@ -30,8 +30,8 @@ export type DrawingCurve =
   /** An edge of a body (`project()`), which its sketch projects onto its plane when it builds, into one of the others. */
   | { kind: "project"; points: string[]; body: unknown; edge: unknown; construction?: boolean; projected?: never }
   /**
-   * A projected edge that is none of them, e.g. an ellipse or a spline from `start`, or an edge seen
-   * end on, which has no `segment`: only its points can be constrained to.
+   * A projected edge that is none of them: an ellipse or an elliptical arc (an `arc` segment), a B-spline (a `spline`
+   * one) from `start`, or an edge seen end on, which has no `segment` and is a point (research/28, "Projected geometry").
    */
   | { kind: "curve"; points: string[]; start?: Point; segment?: PathCurve; construction?: boolean; projected: true };
 
@@ -253,6 +253,33 @@ function withSolver<T>(f: (w: GcsWrapper) => T): T {
 
 type Kind = "point" | "line" | "arc" | "circle" | "curve";
 
+// Projected curves that are none of line, arc and circle.
+
+/** What a curve is called in a message: a projected `curve` is an ellipse, an elliptical arc, a B-spline or a point. */
+function shapeName(c: DrawingCurve): string {
+  if (c.kind !== "curve") return c.kind === "project" ? "edge" : c.kind;
+  if (!c.segment) return "point";
+  if (c.segment.kind === "arc") return Math.abs(c.segment.to - c.segment.from) >= 2 * Math.PI - 1e-9 ? "ellipse" : "elliptical arc";
+  return c.segment.kind === "spline" ? "B-spline" : c.segment.kind;
+}
+
+/** The ellipse of a projected ellipse or elliptical arc: the solver takes the arc as its whole ellipse, as it takes a projected arc as its circle. */
+const ellipseOfCurve = (c: DrawingCurve): Ellipse | undefined => (c.kind === "curve" && c.segment?.kind === "arc" ? ellipseOf(c.segment) : undefined);
+
+const splineOfCurve = (c: DrawingCurve) => (c.kind === "curve" && c.segment?.kind === "spline" ? c.segment : undefined);
+
+/**
+ * A B-spline's parameter as the solver has it: from 0, and as long as four times its control polygon, so that a step along
+ * it costs as little as a step of a point, and a point put on the spline from beside it moves to its nearest point, rather
+ * than the parameter running on (an unscaled one ran far and failed to).
+ */
+function solverParameter(c: Extract<PathCurve, { kind: "spline" }>): (t: number) => number {
+  const [t0, t1] = splineDomain(c);
+  const length = c.poles.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - c.poles[i]![0], p[1] - c.poles[i]![1]), 0);
+  const scale = length > 0 && t1 > t0 ? (4 * length) / (t1 - t0) : 1;
+  return (t) => (t - t0) * scale;
+}
+
 /** An offset's refs as pairs: each copy with its original. */
 export const offsetPairs = (c: DrawingConstraint): [string, string][] => Array.from({ length: Math.floor(c.refs.length / 2) }, (_, i) => [c.refs[2 * i]!, c.refs[2 * i + 1]!]);
 
@@ -399,10 +426,12 @@ function senseOf(d: Drawing, c: DrawingConstraint): number {
 /** The ends of a line or an arc: where a tangency can join it to another curve. */
 const endsOf = (c: DrawingCurve): string[] => (c.kind === "line" ? c.points : c.kind === "arc" ? [c.points[1], c.points[2]] : []);
 
-/** The direction a curve runs in at its point `p`, as written or at `w`: a line from its first point, an arc counterclockwise. */
+/** The direction a curve runs in at its point `p`, as written or at `w`: a line from its first point, an arc or an ellipse counterclockwise. */
 function runAt(d: Drawing, id: string, p: string, w: Positions = writtenOf(d)): Point {
   const c = d.curves[id]!;
   if (c.kind === "line") return direction(d, id, w);
+  const ellipse = ellipseOfCurve(c);
+  if (ellipse) return runOnEllipse(ellipse, w.points[p]!);
   const r = sub(w.points[p]!, w.points[c.points[0]!]!);
   return [-r[1], r[0]];
 }
@@ -412,6 +441,12 @@ function meeting(d: Drawing, a: string, b: string): string | undefined {
   const onIt = (x: string) => d.constraints.flatMap((o) => (o.kind === "on" && o.refs[1] === x && o.refs[0] !== undefined ? [o.refs[0]] : []));
   const through = (x: string) => [...endsOf(d.curves[x]!), ...onIt(x)];
   return endsOf(d.curves[a]!).find((p) => through(b).includes(p)) ?? endsOf(d.curves[b]!).find((p) => through(a).includes(p));
+}
+
+/** Where an ellipse and another curve meet, for a tangency there: as `meeting`, or a point that is on both (`on`). */
+function meetingAt(d: Drawing, a: string, b: string): string | undefined {
+  const onIt = (x: string) => d.constraints.flatMap((o) => (o.kind === "on" && o.refs[1] === x && o.refs[0] !== undefined ? [o.refs[0]] : []));
+  return meeting(d, a, b) ?? onIt(a).find((p) => onIt(b).includes(p));
 }
 
 /**
@@ -511,18 +546,40 @@ function encodeOffset(d: Drawing, kinds: Map<string, Kind>, i: number, value: nu
   return out;
 }
 
+/**
+ * Tangency of a line, a circle or an arc to a projected curve that is none of them (`k` are the kinds of the constraint's
+ * refs): a line to an ellipse anywhere, `tangent_le`, or any of them where they meet, as a tangency of other curves is.
+ * PlaneGCS has no other: a B-spline only has a line tangent at a knot, and holds no tangency by `angle_via_point`.
+ */
+function tangentToProjected(d: Drawing, i: number, k: Kind[], fail: (why: string) => never): SketchPrimitive[] {
+  const c = d.constraints[i]!;
+  const [a, b] = c.refs as [string, string];
+  const [x, y] = k[0] === "curve" ? [a, b] : [b, a];
+  if (k[0] === "curve" && k[1] === "curve") return fail("PlaneGCS has no tangency between two ellipses or splines");
+  if (!ellipseOfCurve(d.curves[x]!)) return fail(splineOfCurve(d.curves[x]!) ? "PlaneGCS has no tangency to a B-spline, only a line at one of its knots" : shapeName(d.curves[x]!) === "point" ? "an edge seen end on is a point, which nothing is tangent to" : "nothing is tangent to it");
+  const shared = meetingAt(d, a, b);
+  if (shared) {
+    // Tangent where they meet, the same way or opposite ways as they run there as written, as of other curves.
+    const same = dot(runAt(d, a, shared), runAt(d, b, shared)) >= 0;
+    return [{ id: `#${i}`, type: "angle_via_point", crv1_id: a, crv2_id: b, p_id: shared, angle: same ? 0 : Math.PI }];
+  }
+  if (d.curves[y]!.kind === "line") return [{ id: `#${i}`, type: "tangent_le", l_id: y, e_id: x }];
+  return fail("PlaneGCS has no tangency between an ellipse and a circle or an arc, except at a point that is on both: put a point on the ellipse and on the circle or arc");
+}
+
 /** The solver's primitives for constraint `i`, with its value `value` in place of the written one, e.g. a step towards it. */
 function encode(d: Drawing, kinds: Map<string, Kind>, i: number, value: number | undefined): SketchPrimitive[] {
   const c = d.constraints[i]!;
   const id = `#${i}`;
   const k = c.refs.map((r) => kinds.get(r)!);
   const fail = (why: string): never => {
-    throw new DrawingError(`${fmt(c)}: ${why}`);
+    // Which of its curves are projected ones that are none of line, arc and circle.
+    const odd = c.refs.filter((_, j) => k[j] === "curve").map((r) => `${JSON.stringify(r)} is a projected ${shapeName(d.curves[r]!)}`);
+    throw new DrawingError(`${fmt(c)}: ${why}${odd.length ? `; ${odd.join(", ")}` : ""}`);
   };
   const arity = (n: number) => c.refs.length !== n && fail(`expected ${n === 1 ? "one id" : `${n} ids`}, got ${c.refs.length}`);
   const curve = (r: string) => d.curves[r]!;
   const w = writtenOf(d);
-  if (k.includes("curve")) fail("a projected curve other than a line, an arc or a circle can only be constrained to by its points");
   switch (c.kind) {
     case "offset":
       return encodeOffset(d, kinds, i, value!, fail);
@@ -580,6 +637,7 @@ function encode(d: Drawing, kinds: Map<string, Kind>, i: number, value: number |
       const [a, b] = c.refs as [string, string];
       if (k[0] === "point" || k[1] === "point") fail("expected two curves");
       if (k[0] === "line" && k[1] === "line") fail("two lines are tangent only when they are collinear");
+      if (k.includes("curve")) return tangentToProjected(d, i, k as Kind[], fail);
       const shared = meeting(d, a, b);
       if (shared) {
         // Tangent where they meet, the same way or opposite ways as they run there as written: exact (research/28, "Failures, explained").
@@ -597,6 +655,12 @@ function encode(d: Drawing, kinds: Map<string, Kind>, i: number, value: number |
       if (k[0] !== "point" || k[1] === "point") fail("expected a point and a curve");
       if (k[1] === "line") return [{ id, type: "point_on_line_pl", p_id: p, l_id: on }];
       if (k[1] === "circle") return [{ id, type: "point_on_circle", p_id: p, c_id: on }];
+      if (k[1] === "curve") {
+        // On the whole ellipse, as on the whole circle of an arc; the parameter along a B-spline is the solver's own unknown, from where the point is.
+        if (ellipseOfCurve(curve(on))) return [{ id, type: "point_on_ellipse", p_id: p, e_id: on }];
+        if (splineOfCurve(curve(on))) return [{ id, type: "point_on_bspline", p_id: p, b_id: on, pointparam: `#u${i}` }];
+        return fail(shapeName(curve(on)) === "point" ? "an edge seen end on is a point: merge the points" : "a point can't be put on it");
+      }
       return [{ id, type: "point_on_arc", p_id: p, a_id: on }];
     }
     case "midpoint": {
@@ -755,13 +819,52 @@ interface Solve {
 const indexOfId = (id: string) => (/^#\d/.test(id) ? parseInt(id.slice(1), 10) : -1);
 const indicesOf = (ids: Iterable<string>) => [...new Set([...ids].map(indexOfId).filter((i) => i >= 0))].sort((a, b) => a - b);
 
-/** The solver's primitives for part `part` at positions `at`, with dimension values `values` by constraint index, without the pieces in `skip`. */
-function primitivesOf(d: Drawing, kinds: Map<string, Kind>, part: Part, at: Positions, values: Map<number, number>, skip: ReadonlySet<string>, extra: SketchPrimitive[]): SketchPrimitive[] {
-  const out: SketchPrimitive[] = [];
+/**
+ * Where points put on a projected ellipse or B-spline start, if not where they are written. A point on the segment between an
+ * ellipse's foci is where PlaneGCS can't move it from: the sum of its distances to the foci, which a point on the ellipse is
+ * constrained by, is the same all along it, so that it has no slope. It starts a little across the ellipse instead, and
+ * finds it on either side. A point put on a B-spline starts at the spline's point nearest it, as a point put on a line is
+ * seated on it: PlaneGCS doesn't bound the parameter along a spline, and from beside the spline's end it runs on past it,
+ * off the curve it has.
+ */
+function startsOf(d: Drawing, part: Part, at: Positions, skip: ReadonlySet<string>): Map<string, Point> {
+  const out = new Map<string, Point>();
   const fixed = projectedPoints(d);
-  for (const p of part.points) out.push({ id: p, type: "point", x: at.points[p]![0], y: at.points[p]![1], fixed: fixed.has(p) });
+  for (const i of part.constraints) {
+    const c = d.constraints[i]!;
+    const [p, on] = c.kind === "on" ? (c.refs as [string, string]) : [];
+    if (p === undefined || on === undefined || skip.has(`#${i}`) || fixed.has(p) || !Object.hasOwn(at.points, p)) continue;
+    const [ellipse, spline] = [ellipseOfCurve(d.curves[on]!), splineOfCurve(d.curves[on]!)];
+    if (spline) {
+      out.set(p, nearestOnSpline(spline, at.points[p]!).at);
+      continue;
+    }
+    if (!ellipse) continue;
+    const [x, y] = [at.points[p]![0] - ellipse.center[0], at.points[p]![1] - ellipse.center[1]];
+    const [cos, sin] = [Math.cos(ellipse.angle), Math.sin(ellipse.angle)];
+    const [along, across] = [x * cos + y * sin, -x * sin + y * cos];
+    const nudge = 1e-6 * ellipse.a;
+    if (Math.abs(across) >= nudge || Math.abs(along) > Math.sqrt((ellipse.a - ellipse.b) * (ellipse.a + ellipse.b))) continue;
+    const to = across < 0 ? -nudge : nudge;
+    out.set(p, [ellipse.center[0] + along * cos - to * sin, ellipse.center[1] + along * sin + to * cos]);
+  }
+  return out;
+}
+
+/** The solver's primitives for part `part` at positions `at`, with dimension values `values` by constraint index, without the pieces in `skip`. */
+function primitivesOf(d: Drawing, kinds: Map<string, Kind>, part: Part, at: Positions, values: Map<number, number>, skip: ReadonlySet<string>, extra: SketchPrimitive[]): (SketchPrimitive | SketchParam)[] {
+  const out: (SketchPrimitive | SketchParam)[] = [];
+  const fixed = projectedPoints(d);
+  const starts = startsOf(d, part, at, skip);
+  // Projected ellipses and B-splines that a constraint of the part refers to.
+  const used = new Set(part.constraints.flatMap((i) => d.constraints[i]!.refs));
+  for (const p of part.points) {
+    const [x, y] = starts.get(p) ?? at.points[p]!;
+    out.push({ id: p, type: "point", x, y, fixed: fixed.has(p) });
+  }
   for (const id of part.curves) {
     const c = d.curves[id]!;
+    if (c.kind === "curve" && used.has(id)) out.push(...projectedGeometry(id, c));
     if (c.kind === "line") out.push({ id, type: "line", p1_id: c.points[0], p2_id: c.points[1] });
     else if (c.kind === "circle") out.push({ id, type: "circle", c_id: c.points[0], radius: own(at.radii, id) ?? c.radius });
     else if (c.kind === "arc" && c.projected) out.push({ id, type: "circle", c_id: c.points[0], radius: radiusAt(d, id, at) });
@@ -774,8 +877,40 @@ function primitivesOf(d: Drawing, kinds: Map<string, Kind>, part: Part, at: Posi
       if (!skip.has(`#rules:${id}`)) out.push({ id: `#rules:${id}`, type: "arc_rules", a_id: id });
     }
   }
-  for (const i of part.constraints) out.push(...encode(d, kinds, i, values.get(i) ?? d.constraints[i]!.value).filter((x) => !skip.has(x.id)));
+  for (const i of part.constraints) {
+    const made = encode(d, kinds, i, values.get(i) ?? d.constraints[i]!.value).filter((x) => !skip.has(x.id));
+    // The parameter along a B-spline where a point is put on it is unknown, starting where the point is nearest.
+    for (const x of made) {
+      if (x.type !== "point_on_bspline") continue;
+      const spline = splineOfCurve(d.curves[x.b_id]!)!;
+      out.push({ type: "param", name: String(x.pointparam), value: solverParameter(spline)(nearestOnSpline(spline, starts.get(x.p_id) ?? at.points[x.p_id]!).t) });
+    }
+    out.push(...made);
+  }
   return [...out, ...extra];
+}
+
+/**
+ * The solver's primitives for projected curve `id` that is an ellipse or a B-spline, all fixed: points of its own, which carry
+ * the ellipse's centre and focus or the spline's poles, and the curve on them. Ids start with `#`, which a drawing's own don't.
+ */
+function projectedGeometry(id: string, c: Extract<DrawingCurve, { kind: "curve" }>): SketchPrimitive[] {
+  const ellipse = ellipseOfCurve(c);
+  if (ellipse) {
+    // The ellipse is its centre, one focus and the minor radius.
+    const focus = Math.sqrt((ellipse.a - ellipse.b) * (ellipse.a + ellipse.b));
+    return [
+      { id: `#c:${id}`, type: "point", x: ellipse.center[0], y: ellipse.center[1], fixed: true },
+      { id: `#f:${id}`, type: "point", x: ellipse.center[0] + focus * Math.cos(ellipse.angle), y: ellipse.center[1] + focus * Math.sin(ellipse.angle), fixed: true },
+      { id, type: "ellipse", c_id: `#c:${id}`, focus1_id: `#f:${id}`, radmin: ellipse.b },
+    ];
+  }
+  const spline = splineOfCurve(c);
+  if (!spline) return [];
+  return [
+    ...spline.poles.map((p, j): SketchPrimitive => ({ id: `#p${j}:${id}`, type: "point", x: p[0], y: p[1], fixed: true })),
+    { id, type: "bspline", pole_ids: spline.poles.map((_, j) => `#p${j}:${id}`), weights: spline.poles.map((_, j) => spline.weights?.[j] ?? 1), knots: spline.knots.map(solverParameter(spline)), mult: spline.multiplicities, degree: spline.degree, periodic: false },
+  ];
 }
 
 /** Solves part `part` from positions `at`. */
@@ -783,7 +918,8 @@ function solvePart(d: Drawing, kinds: Map<string, Kind>, part: Part, at: Positio
   // About its first point: PlaneGCS's diagnosis judges by the numbers, and a part far from the origin would have redundant constraints
   // it doesn't name, and steps it doesn't take.
   const [ox, oy] = at.points[part.points[0]!] ?? [0, 0];
-  const prims = primitivesOf(d, kinds, part, at, options.values ?? new Map(), options.skip ?? new Set(), options.extra ?? []).map((x): SketchPrimitive => {
+  const prims = primitivesOf(d, kinds, part, at, options.values ?? new Map(), options.skip ?? new Set(), options.extra ?? []).map((x): SketchPrimitive | SketchParam => {
+    if (x.type === "param") return x;
     if (x.type === "point") return { ...x, x: Number(x.x) - ox, y: Number(x.y) - oy };
     if (x.type === "coordinate_x") return { ...x, x: Number(x.x) - ox };
     if (x.type === "coordinate_y") return { ...x, y: Number(x.y) - oy };
@@ -794,19 +930,31 @@ function solvePart(d: Drawing, kinds: Map<string, Kind>, part: Part, at: Positio
   fromStart();
   return withSolver((w) => {
     w.clear_data();
-    w.push_primitives_and_params(prims);
-    // A projected circle's or arc's radius is fixed, as its points are: its param is set so after it is pushed.
+    for (const x of prims) {
+      if (x.type === "param") {
+        w.push_sketch_param(x.name, x.value, false);
+        continue;
+      }
+      // The first constraint on a B-spline makes it for the solver, with four parameters of its own, where it starts and ends, which nothing uses: fixed, not counted among the freedom.
+      const first = x.type === "point_on_bspline" && !w.bspline_gcs_cache.has(x.b_id);
+      const before = w.gcs.params_size();
+      w.push_primitive(x);
+      if (first) for (let j = before; j < before + 4; j++) w.gcs.set_p_param(j, w.gcs.get_p_param(j), true);
+    }
+    // A projected circle's, arc's or ellipse's radius is fixed, as its points are: its param is set so after it is pushed.
     const index = (w as unknown as { p_param_index: Map<string, number> }).p_param_index;
     for (const id of part.curves) {
       const c = d.curves[id]!;
       if (c.projected && (c.kind === "circle" || c.kind === "arc")) w.gcs.set_p_param(index.get(id)!, radiusAt(d, id, at), true);
+      const ellipse = index.has(id) ? ellipseOfCurve(c) : undefined;
+      if (ellipse) w.gcs.set_p_param(index.get(id)!, ellipse.b, true);
     }
     const status = w.solve(options.algorithm ?? Algorithm.DogLeg);
     w.apply_solution();
     const points: Record<string, Point> = { ...at.points };
     const radii: Record<string, number> = { ...at.radii };
     for (const p of w.sketch_index.get_primitives()) {
-      if (p.type === "point") points[p.id] = [p.x + ox, p.y + oy];
+      if (p.type === "point" && Object.hasOwn(at.points, p.id)) points[p.id] = [p.x + ox, p.y + oy];
       else if (p.type === "circle" && d.curves[p.id]!.kind === "circle") radii[p.id] = p.radius;
     }
     return {
@@ -883,11 +1031,23 @@ function residual(d: Drawing, kinds: Map<string, Kind>, i: number, at: Positions
       return Math.abs(size(c.refs[0]!) - size(c.refs[1]!));
     case "tangent": {
       const [a, b] = c.refs as [string, string];
-      const shared = meeting(d, a, b);
+      const shared = k.includes("curve") ? meetingAt(d, a, b) : meeting(d, a, b);
       if (shared) {
         const same = dot(runAt(d, a, shared), runAt(d, b, shared)) >= 0;
         const [t1, t2] = [runAt(d, a, shared, at), runAt(d, b, shared, at)];
         return turn(Math.atan2(cross(t1, t2), dot(t1, t2)) - (same ? 0 : Math.PI)) * scale;
+      }
+      if (k.includes("curve")) {
+        // A line tangent to an ellipse is as far from its centre as the ellipse reaches across it.
+        const [l, o] = k[0] === "line" ? [a, b] : [b, a];
+        const ellipse = ellipseOfCurve(curve(o));
+        if (k.includes("line") && ellipse) {
+          const run = direction(d, l, at);
+          const turned = angleOf(run) - ellipse.angle;
+          const reach = Math.hypot(ellipse.a * Math.sin(turned), ellipse.b * Math.cos(turned));
+          return Math.abs(Math.abs(cross(run, sub(ellipse.center, P(curve(l).points[0]!)))) / (len(run) || 1) - reach);
+        }
+        return Infinity;
       }
       if (k[0] === "line" || k[1] === "line") {
         const [l, o] = k[0] === "line" ? [a, b] : [b, a];
@@ -898,6 +1058,11 @@ function residual(d: Drawing, kinds: Map<string, Kind>, i: number, at: Positions
     }
     case "on": {
       const [p, o] = c.refs as [string, string];
+      if (k[1] === "curve") {
+        const [ellipse, spline] = [ellipseOfCurve(curve(o)), splineOfCurve(curve(o))];
+        // Of a spline, the part of it between its ends: a point that the solver put on its extension past an end is off it.
+        return ellipse ? distanceToEllipse(ellipse, P(p)) : spline ? nearestOnSpline(spline, P(p)).distance : Infinity;
+      }
       return k[1] === "line" ? Math.abs(sideOf(d, p, o, at)) : Math.abs(dist(P(p), P(center(o))) - radius(o));
     }
     case "midpoint": {

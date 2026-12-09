@@ -6,6 +6,7 @@
  * is written as positions, which the build solves from.
  */
 import { curveAt, type Drawing, type DrawingConstraint, type Positions } from "@patchwork-cad/features/drawing";
+import { nearestOn } from "./inference.ts";
 import { isPlace, type P2 } from "./sketchGeometry.ts";
 
 const sub = (a: P2, b: P2): P2 => [a[0] - b[0], a[1] - b[1]];
@@ -119,7 +120,12 @@ export function seat(d: Drawing, at: Positions, c: DrawingConstraint, movable: (
         const [p, l] = Object.hasOwn(d.points, a) ? [a, b] : [b, a];
         if (!movable(p) || !curve(l)) break;
         const g = curveAt(d, l, at);
-        if (g.kind === "curve") break;
+        if (g.kind === "curve") {
+          // A projected ellipse or spline: to its nearest point, as drawn (a polyline close to it), which the solver then puts on it exactly.
+          const near = nearestOn(d, l, at, pt(p)!);
+          if (near) out.points[p] = near.at;
+          break;
+        }
         if (g.kind === "line") {
           const u = unit(sub(g.to as P2, g.from as P2));
           out.points[p] = add(g.from as P2, mul(u, dot(sub(pt(p)!, g.from as P2), u)));

@@ -75,6 +75,92 @@ function splineAt(c: Extract<Curve, { kind: "spline" }>, flat: readonly number[]
   return [x / w, y / w];
 }
 
+/** An ellipse by its axes: semi-axes `a` ≥ `b`, the major one running in direction `angle` (radians) from `center`. */
+export interface Ellipse {
+  center: Point;
+  a: number;
+  b: number;
+  angle: number;
+}
+
+/**
+ * The axes of the ellipse of elliptical arc `c`, `center + u cos t + v sin t`, whose `u` and `v` are conjugate semi-diameters:
+ * the sum of their squares is a² + b², and the area of their parallelogram is ab.
+ */
+export function ellipseOf(c: Extract<Curve, { kind: "arc" }>): Ellipse {
+  const [[ux, uy], [vx, vy]] = [c.u, c.v];
+  const [sxx, syy, sxy] = [ux * ux + vx * vx, uy * uy + vy * vy, ux * uy + vx * vy];
+  // The directions that u uᵀ + v vᵀ stretches most: the major axis.
+  const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const [sum, area] = [sxx + syy, Math.abs(ux * vy - uy * vx)];
+  const [plus, minus] = [Math.sqrt(sum + 2 * area), Math.sqrt(Math.max(0, sum - 2 * area))];
+  return { center: c.center, a: (plus + minus) / 2, b: (plus - minus) / 2, angle };
+}
+
+/** Where `p` is relative to ellipse `e` on its own axes: along the major one, and across it. */
+export function onEllipseAxes(e: Ellipse, p: Point): Point {
+  const [x, y] = [p[0] - e.center[0], p[1] - e.center[1]];
+  const [cos, sin] = [Math.cos(e.angle), Math.sin(e.angle)];
+  return [x * cos + y * sin, -x * sin + y * cos];
+}
+
+/** How far `p` is from ellipse `e`, to first order: exact in the limit, as near as the solver gets it, and the minor semi-axis at the centre, where the ellipse's own equation has no slope. */
+export function distanceToEllipse(e: Ellipse, p: Point): number {
+  const [x, y] = onEllipseAxes(e, p);
+  const g = (x * x) / (e.a * e.a) + (y * y) / (e.b * e.b) - 1;
+  const slope = Math.hypot((2 * x) / (e.a * e.a), (2 * y) / (e.b * e.b));
+  return slope > 0 ? Math.abs(g) / slope : e.b;
+}
+
+/** The direction ellipse `e` runs in counterclockwise at `p`, on or near it; not a unit vector. */
+export function runOnEllipse(e: Ellipse, p: Point): Point {
+  const [x, y] = onEllipseAxes(e, p);
+  const [tx, ty] = [(-e.a * y) / e.b, (e.b * x) / e.a];
+  const [cos, sin] = [Math.cos(e.angle), Math.sin(e.angle)];
+  return [tx * cos - ty * sin, tx * sin + ty * cos];
+}
+
+type Spline = Extract<Curve, { kind: "spline" }>;
+
+/** The parameters a B-spline is defined for, from its first knot to its last. */
+export const splineDomain = (c: Spline): [number, number] => [c.knots[0]!, c.knots[c.knots.length - 1]!];
+
+/** A B-spline's point at parameter `t` of its domain. */
+export const splinePoint = (c: Spline, t: number): Point =>
+  splineAt(
+    c,
+    c.knots.flatMap((k, i) => Array.from({ length: c.multiplicities[i]! }, () => k)),
+    t,
+  );
+
+/**
+ * The point of B-spline `c` nearest `p`, within its domain, with its parameter and how far it is: sampled in each span between
+ * knots, where the curve may turn sharply, then each sample nearer than its neighbours narrowed down.
+ */
+export function nearestOnSpline(c: Spline, p: Point): { t: number; at: Point; distance: number } {
+  const flat = c.knots.flatMap((k, i) => Array.from({ length: c.multiplicities[i]! }, () => k));
+  const dist = (t: number) => len2(sub2(splineAt(c, flat, t), p));
+  const ts = c.knots.slice(1).flatMap((k, i) => Array.from({ length: 32 }, (_, j) => c.knots[i]! + ((k - c.knots[i]!) * j) / 32));
+  ts.push(c.knots[c.knots.length - 1]!);
+  const ds = ts.map(dist);
+  let best = { t: ts[0]!, distance: Infinity };
+  for (let i = 0; i < ts.length; i++) {
+    if ((i > 0 && ds[i]! > ds[i - 1]!) || (i < ts.length - 1 && ds[i]! > ds[i + 1]!)) continue;
+    // Golden section between the neighbours.
+    let [lo, hi] = [ts[Math.max(0, i - 1)]!, ts[Math.min(ts.length - 1, i + 1)]!];
+    const phi = (Math.sqrt(5) - 1) / 2;
+    for (let n = 0; n < 80 && hi - lo > 1e-14 * (1 + Math.abs(hi)); n++) {
+      const [x1, x2] = [hi - phi * (hi - lo), lo + phi * (hi - lo)];
+      if (dist(x1) <= dist(x2)) hi = x2;
+      else lo = x1;
+    }
+    const middle = (lo + hi) / 2;
+    const [t, distance] = dist(middle) < ds[i]! ? [middle, dist(middle)] : [ts[i]!, ds[i]!];
+    if (distance < best.distance) best = { t, distance };
+  }
+  return { t: best.t, at: splineAt(c, flat, best.t), distance: best.distance };
+}
+
 /** Points along a curve after `from`, its end last: enough that the polyline is within about `tolerance` of it. */
 export function sampleCurve(from: Point, c: Curve, tolerance: number): Point[] {
   if (c.kind === "line") return [c.to];

@@ -8,7 +8,7 @@
  */
 import { CAD_MODULES, createModel, editorView, modelSource, palette, pickNear, setModelSource, timelineEntry } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
-import { at, built, clickAt, dblclickAt, escape, item, moveTo, overlay, status, useTool } from "../sketch.ts";
+import { at, built, clickAt, dblclickAt, escape, item, moveTo, overlay, pointIn, status, useTool } from "../sketch.ts";
 import { bootToFrame, pressMod } from "../ui.ts";
 
 test.use({ siteModules: CAD_MODULES });
@@ -253,6 +253,50 @@ test("Project links the model's edges into a sketch, which follow it and can be 
   await chip.getByRole("button", { name: "remove" }).click();
   await expect(timelineEntry(page, "sketch2")).toHaveAttribute("data-status", "ok", { timeout: 30_000 });
   expect(await modelSource(page)).not.toContain("edge1:");
+  expect(errors).toEqual([]);
+});
+
+/** A cylinder and an empty sketch on a plane tilted about X, where the cylinder's top circle is an ellipse of semi-axes 5 and 2.5 about (0, 5.196). */
+const TILTED = `import { sketch, plane, anglePlane, axis, cylinder, drawing } from "@patchwork-cad/features";
+export default function main() {
+  const cylinder1 = cylinder({ radius: 5, height: 6 });
+  const sketch2 = sketch({ plane: anglePlane({ axis: axis("X"), angle: 60, plane: plane("XY") }), profile: drawing() });
+  return { cylinder1, sketch2 };
+}
+`;
+
+test("a point snapped or made coincident onto a projected ellipse is solved onto it", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await sketching(page, TILTED, "sketch2");
+  await useTool(page, "Create", "Project");
+  await pickNear(page, "edge", [0, 0, 6], "cylinder1");
+  await built(page, /edge1: project\(cylinder1, edge\(/);
+  await escape(page);
+
+  // Positions are written back to a few digits.
+  const offEllipse = ([x, y]: [number, number]) => Math.abs(Math.hypot(x / 5, (y - 6 * Math.sin(Math.PI / 3)) / 2.5) - 1);
+  // A line's end snapped onto the ellipse is put on it.
+  await useTool(page, "Create", "Line");
+  await clickAt(page, [8, 2]);
+  await clickAt(page, [5.05, 5.25]);
+  let source = await built(page, /on\("p\d", "edge1"\)/);
+  await escape(page);
+  await expect(timelineEntry(page, "sketch2")).toHaveAttribute("data-status", "ok", { timeout: 30_000 });
+  const snapped = /on\("(p\d)", "edge1"\)/.exec(source)![1]!;
+  expect(offEllipse(pointIn(source, snapped))).toBeLessThan(1e-4);
+
+  // A point made coincident with it, by the tool that puts a point on a curve.
+  await useTool(page, "Create", "Point");
+  await clickAt(page, [9, 8]);
+  source = await built(page, /p3: \[/);
+  await escape(page);
+  await useTool(page, "Constraints", "Coincident");
+  await clickAt(page, [9, 8]);
+  await clickAt(page, [0, 2.7]);
+  source = await built(page, /on\("p3", "edge1"\)/);
+  await expect(timelineEntry(page, "sketch2")).toHaveAttribute("data-status", "ok", { timeout: 30_000 });
+  expect(offEllipse(pointIn(source, "p3"))).toBeLessThan(1e-4);
   expect(errors).toEqual([]);
 });
 
