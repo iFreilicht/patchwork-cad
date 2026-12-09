@@ -1,9 +1,10 @@
 import { createSignal, For, Show } from "solid-js";
 import { schemas } from "@patchwork-cad/features/schema";
+import { CadIcon } from "../icons.tsx";
 import { ROLES, type Role } from "./inserts.ts";
 import { Menu, type MenuItem } from "./Menu.tsx";
 import type { Editor, ToolbarType } from "./state.ts";
-import { CONSTRAIN_TOOLS, DRAW_TOOLS, MODIFY_TOOLS, TOOL_LABELS, type SketchTools, type Tool } from "./sketchTools.ts";
+import { CONSTRAIN_TOOLS, DRAW_TOOLS, MODIFY_TOOLS, TOOL_ICONS, TOOL_LABELS, type SketchTools, type Tool } from "./sketchTools.ts";
 
 /**
  * The toolbar's groups, as Fusion's Solid tab has them: what makes bodies, what changes them, planes and axes to place them by, what comes from documents, what places parts;
@@ -72,7 +73,7 @@ const groupLabel = (g: Group) => (g === "Sketch" ? "Create" : g === "SketchModif
 export function Toolbar(props: { editor: Editor; sketching: string | undefined; onFinishSketch: () => void; tools?: SketchTools; codeOpen: boolean; onToggleCode: () => void; browserOpen: boolean; onToggleBrowser: () => void; featureNames: boolean; onToggleFeatureNames: () => void; onInsert: (role: Role["id"] | undefined) => void }) {
   let bar!: HTMLDivElement;
   const [open, setOpen] = createSignal<{ group: Group; at: { x: number; y: number }; button: HTMLButtonElement }>();
-  const toolItem = (t: Tool): MenuItem => ({ label: TOOL_LABELS[t], ...(TOOL_KEYS[t] ? { detail: TOOL_KEYS[t] } : {}), run: () => props.tools?.setTool(t) });
+  const toolItem = (t: Tool): MenuItem => ({ label: TOOL_LABELS[t], icon: TOOL_ICONS[t], ...(TOOL_KEYS[t] ? { detail: TOOL_KEYS[t] } : {}), run: () => props.tools?.setTool(t) });
   const items = (group: Group): MenuItem[] =>
     group === "Sketch"
       ? [...DRAW_TOOLS, "mirror" as const, "project" as const, "dimension" as const].map(toolItem)
@@ -112,6 +113,7 @@ export function Toolbar(props: { editor: Editor; sketching: string | undefined; 
       </For>
       <Show when={props.sketching !== undefined}>
         <button class="cad-editor__button cad-editor__button--primary" onClick={() => props.onFinishSketch()}>
+          <CadIcon name="finish" />
           Finish Sketch
         </button>
       </Show>

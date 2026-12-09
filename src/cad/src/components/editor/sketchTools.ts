@@ -53,6 +53,36 @@ export const TOOL_LABELS: Record<Tool, string> = {
   fix: "Fix/Unfix",
 };
 
+/** The tools' icons, by their names in the editor's icons (`src/cad/icons/README.md`), after SolidCraft's for Fusion's Sketch tab; a constraint's `c_midpoint` is the triangle its glyph in the view is. */
+export const TOOL_ICONS: Record<Tool, string> = {
+  line: "line",
+  rectangle: "rect",
+  centerRectangle: "rect_center",
+  circle: "circle",
+  arc: "arc3",
+  centerArc: "arc_center",
+  tangentArc: "arc_tangent",
+  point: "point",
+  mirror: "sketch_mirror",
+  project: "project",
+  dimension: "dimension",
+  fillet: "sketch_fillet",
+  trim: "trim",
+  extend: "extend",
+  offset: "offset",
+  coincident: "c_coincident",
+  horizontalVertical: "c_hv",
+  parallel: "c_parallel",
+  perpendicular: "c_perpendicular",
+  tangent: "c_tangent",
+  equal: "c_equal",
+  midpoint: "c_midpoint",
+  concentric: "c_concentric",
+  collinear: "c_collinear",
+  symmetric: "c_symmetry",
+  fix: "c_fix",
+};
+
 export const DRAW_TOOLS: readonly DrawTool[] = ["line", "rectangle", "centerRectangle", "circle", "arc", "centerArc", "tangentArc", "point"];
 export const CONSTRAIN_TOOLS: readonly ConstrainTool[] = ["coincident", "horizontalVertical", "parallel", "perpendicular", "tangent", "equal", "midpoint", "concentric", "collinear", "symmetric", "fix"];
 export const MODIFY_TOOLS: readonly ModifyTool[] = ["fillet", "trim", "extend", "offset"];

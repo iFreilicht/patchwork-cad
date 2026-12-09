@@ -55,6 +55,19 @@
   --cad-icon-a3: color-mix(in oklch, #057f45 85%, var(--cad-model-fg));
 }
 
+/* The sketch's constraints in red, construction in orange, as in SolidCraft. */
+.cad-icon[data-accent="constraint"] {
+  --cad-icon-a1: color-mix(in oklch, #c1685f 35%, var(--cad-model-bg));
+  --cad-icon-a2: color-mix(in oklch, #c1685f 90%, var(--cad-model-fg));
+  --cad-icon-a3: color-mix(in oklch, #ca473d 85%, var(--cad-model-fg));
+}
+
+.cad-icon[data-accent="construction"] {
+  --cad-icon-a1: color-mix(in oklch, #b8741f 35%, var(--cad-model-bg));
+  --cad-icon-a2: color-mix(in oklch, #b8741f 90%, var(--cad-model-fg));
+  --cad-icon-a3: color-mix(in oklch, #9c5600 85%, var(--cad-model-fg));
+}
+
 .cad-model {
   /* For popovers, e.g. a face's comments in the viewer. */
   position: relative;
@@ -2201,6 +2214,13 @@
 .cad-editor__button--primary {
   border-color: var(--cad-model-accent-text);
   color: var(--cad-model-accent-text);
+}
+
+/* A tool's icon before its label, e.g. Finish Sketch. */
+.cad-editor__toolbar .cad-editor__button--primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .cad-editor__dimensions {

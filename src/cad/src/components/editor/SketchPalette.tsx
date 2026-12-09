@@ -8,6 +8,7 @@ import { For, Show } from "solid-js";
 import { constraintLabel, isDimension } from "@patchwork-cad/features/drawing";
 import type { DrawingItem } from "../../model/drawing.ts";
 import type { FeatureEntry } from "../../model/timeline.ts";
+import { CadIcon } from "../icons.tsx";
 import { DimensionValue, PointFields, ProjectionRefs } from "./DrawingFields.tsx";
 import type { Editor } from "./state.ts";
 
@@ -45,6 +46,7 @@ export function SketchPalette(props: { editor: Editor; entry: FeatureEntry; sele
         <div class="cad-editor__field" data-option="construction">
           <label class="cad-editor__check" title="X">
             <input type="checkbox" checked={props.construction} disabled={disabled()} onChange={() => props.onToggleConstruction()} />
+            <CadIcon name="construction" />
             <span>Construction</span>
           </label>
         </div>

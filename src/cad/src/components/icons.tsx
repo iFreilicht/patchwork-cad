@@ -1,6 +1,6 @@
 import { Dynamic } from "solid-js/web";
 import { createRoot, type JSX } from "solid-js";
-import { iconContent, SKETCH } from "./cadIcons.ts";
+import { ACCENTS, iconContent } from "./cadIcons.ts";
 
 /**
  * The few lucide icons (https://lucide.dev, ISC) the editor shows for documents and pins: datatypes name
@@ -117,7 +117,7 @@ export function CadIcon(props: { name: string; size?: number }) {
     <svg
       class="cad-icon"
       data-icon={props.name}
-      data-accent={SKETCH.has(props.name) ? "sketch" : undefined}
+      data-accent={ACCENTS.get(props.name)}
       width={props.size ?? 16}
       height={props.size ?? 16}
       viewBox="0 0 64 64"
