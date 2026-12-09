@@ -3,8 +3,8 @@ import { expect, test } from "vitest";
 import { analyze } from "../src/model/analyze.ts";
 import { addEdits, constructionEdits, coordinateEdit, deleteEdits, drawingCode, freshId, idsOf, itemAt, itemSpan, labelEdit, mergeEdits, positionEdits, sampleDrawing, valueEdit } from "../src/model/drawing.ts";
 import { applyToText } from "../src/model/splice.ts";
-import { dimensionOf, type P2 } from "../src/components/editor/sketchGeometry.ts";
-import { angle, distance, horizontalDistance, line, type Drawing } from "@patchwork-cad/features/drawing";
+import { dimensionOf, extensionArc, type P2 } from "../src/components/editor/sketchGeometry.ts";
+import { angle, arc, circleCurve, diameter, distance, horizontalDistance, line, radius, type Drawing } from "@patchwork-cad/features/drawing";
 
 const SOURCE = `import { sketch, plane, drawing, line, circle, fix, horizontal, distance, diameter } from "@patchwork-cad/features";
 export default function main({ w }) {
@@ -109,6 +109,53 @@ test("an angle's arc is joined to a line it lies beyond by a line on from the li
   expect(extensions(["front", "right"], [43, 4], [40, 0])).toEqual([[[40, 0], [round(45 + ext), 0]]]);
   // Short of a line that starts farther out than the arc: from its nearer end inwards, a little past the arc.
   expect(extensions(["front", "far"], [63, 4], [60, 0])).toEqual([[[40, 0], [round(65 + ext), 0]], [[60, 10], [60, round(5 - ext)]]]);
+});
+
+test("an extension arc runs along an arc's circle from its nearer end to where a dimension's line meets it, none on the arc", () => {
+  const deg = (x: number) => (x * Math.PI) / 180;
+  const run = (t: number) => extensionArc(deg(90), deg(180), deg(t))?.map((x) => Number((x / deg(1)).toFixed(6)) + 0);
+  // An arc from 90 to 180 degrees: on it, at its ends, or a whole turn on.
+  expect(run(135)).toBeUndefined();
+  expect(run(180)).toBeUndefined();
+  expect(run(90 + 360)).toBeUndefined();
+  // Off it: from the end it is nearer to, on round to there.
+  expect(run(40)).toEqual([90, 40]);
+  expect(run(-80)).toEqual([180, 280]);
+  expect(run(-80 + 720)).toEqual([180, 280]);
+});
+
+test("a radius or diameter dimension's arrow is joined to the arc's circle where its line meets the circle off the arc", () => {
+  // A fillet of 5 about the origin, from 90 to 180 degrees, a three-quarter arc from 0 to 270 degrees, and a circle.
+  const points: Record<string, P2> = { c: [0, 0], f: [0, 5], t: [-5, 0], e: [5, 0], s: [0, -5] };
+  const at = { points, radii: { hole: 5 } };
+  const curves = { fillet: arc("c", "f", "t"), wide: arc("c", "e", "s"), hole: circleCurve("c", 5) };
+  const toward = (deg: number, r = 8): P2 => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)];
+  const shape = (c: Drawing["constraints"][number]) => dimensionOf({ points, curves, constraints: [c] }, 0, at, 5, false, 6)!;
+  const round = (p: P2): P2 => [Number(p[0].toFixed(6)) + 0, Number(p[1].toFixed(6)) + 0];
+  /** The lines after the dimension's own, its extension arcs, which all lie on the circle: the first's start and the last's end. */
+  const extension = (c: Drawing["constraints"][number]) => {
+    const lines = shape(c).lines.slice(1);
+    for (const [p, q] of lines) for (const x of [p, q]) expect(Math.hypot(x[0], x[1])).toBeCloseTo(5, 9);
+    return lines.length ? [round(lines[0]![0]), round(lines.at(-1)![1])] : [];
+  };
+  // On the arc's span, or on a circle, which has no ends: the line only, with no extension arc.
+  expect(extension(radius("fillet", { at: toward(135) }))).toEqual([]);
+  expect(extension(radius("wide", { at: toward(45) }))).toEqual([]);
+  expect(extension(diameter("wide", { at: toward(45) }))).toEqual([]);
+  expect(extension(radius("hole", { at: toward(-45) }))).toEqual([]);
+  expect(extension(diameter("hole", { at: toward(-45) }))).toEqual([]);
+  expect(shape(radius("fillet", { at: toward(135) })).lines).toHaveLength(1);
+  // Off it: from the nearer end of the arc to where the arrow is.
+  expect(extension(radius("fillet", { at: toward(40) }))).toEqual([[0, 5], round(toward(40, 5))]);
+  expect(extension(radius("fillet", { at: toward(-80) }))).toEqual([[-5, 0], round(toward(-80, 5))]);
+  expect(extension(radius("wide", { at: toward(-45) }))).toEqual([[0, -5], round(toward(-45, 5))]);
+  // A diameter's arrows are on the circle at both ends of its line: each of them off the arc has an extension arc.
+  expect(extension(diameter("fillet", { at: toward(-50) }))).toEqual([[-5, 0], round(toward(-50, 5))]);
+  expect(extension(diameter("fillet", { at: toward(140) }))).toEqual([[0, 5], round(toward(-40, 5))]);
+  const both = shape(diameter("fillet", { at: toward(20) })).lines.slice(1);
+  expect(round(both[0]![0])).toEqual([0, 5]);
+  expect(round(both.at(-1)![1])).toEqual(round(toward(200, 5)));
+  expect(both.some(([, q]) => round(q).join() === round(toward(20, 5)).join())).toBe(true);
 });
 
 /** A sketch whose profile is `profile`, written at the usual depth. */

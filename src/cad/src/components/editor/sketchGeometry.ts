@@ -37,6 +37,13 @@ const len = (a: P2) => Math.hypot(a[0], a[1]);
 const unit = (a: P2): P2 => mul(a, 1 / (len(a) || 1));
 const perp = (a: P2): P2 => [-a[1], a[0]];
 const mid = (a: P2, b: P2): P2 => mul(add(a, b), 0.5);
+/** The segments of a polyline. */
+const chain = (pts: P2[]): [P2, P2][] => pts.slice(1).map((p, i) => [pts[i]!, p]);
+/** Points along the circle about `center` from angle `from` to `to`, either way round. */
+const arcPoints = (center: P2, r: number, from: number, to: number): P2[] => {
+  const n = Math.max(4, Math.ceil(Math.abs(to - from) / (Math.PI / 24)));
+  return Array.from({ length: n + 1 }, (_, i) => add(center, mul([Math.cos(from + ((to - from) * i) / n), Math.sin(from + ((to - from) * i) / n)], r)));
+};
 
 /** Whether `p` is a place on the plane: two finite numbers. A drawing being written can have points that aren't, or curves on points it hasn't. */
 export const isPlace = (p: unknown): p is P2 => Array.isArray(p) && p.length === 2 && p.every((x) => typeof x === "number" && Number.isFinite(x));
@@ -190,6 +197,19 @@ function linear(a: P2, b: P2, n: P2, label: P2, ext: number): Pick<DimensionShap
   return { lines, arrows: [[A, B], [B, A]], label };
 }
 
+/**
+ * Where a dimension's line meets the circle of an arc running anticlockwise from angle `start` to `end` at angle `t`:
+ * the angles from the arc's nearer end to there, which the extension arc runs along; undefined where `t` is on the arc.
+ */
+export function extensionArc(start: number, end: number, t: number): [number, number] | undefined {
+  const full = 2 * Math.PI;
+  const tol = 1e-9;
+  const a = (((t - start) % full) + full) % full;
+  const [past, before] = [a - (end - start), full - a];
+  if (past <= tol || before <= tol) return undefined;
+  return past <= before ? [end, end + past] : [start, start - before];
+}
+
 /** The lines of dimension `index` at positions `at`, its label at its `at` or where it goes without one; undefined if it can't be drawn. */
 export function dimensionOf(d: Drawing, index: number, at: Positions, value: number | undefined, expression: boolean, standoff: number): DimensionShape | undefined {
   const shape = shapeOf(d, index, at, value, expression, standoff);
@@ -234,9 +254,18 @@ function shapeOf(d: Drawing, index: number, at: Positions, value: number | undef
       const rim = add(g.center, mul(dir, g.radius));
       const label = given ?? add(g.center, mul(dir, g.radius + standoff * 0.5));
       const far = add(g.center, mul(dir, Math.max(g.radius, len(sub(label, g.center)))));
-      if (c.kind === "radius") return { ...base, lines: [[g.center, far]], arrows: [[rim, g.center]], label };
+      // Where the line meets the circle off the arc's span, the circle runs on to it from the arc's nearer end, as an angle's arc does.
+      const reach: [P2, P2][] = [];
+      if (g.kind === "arc" && g.radius > 0 && len(dir) > 1e-12) {
+        const t = Math.atan2(dir[1], dir[0]);
+        for (const touch of c.kind === "radius" ? [t] : [t, t + Math.PI]) {
+          const run = extensionArc(g.start, g.end, touch);
+          if (run) reach.push(...chain(arcPoints(g.center, g.radius, ...run)));
+        }
+      }
+      if (c.kind === "radius") return { ...base, lines: [[g.center, far], ...reach], arrows: [[rim, g.center]], label };
       const other = sub(g.center, mul(dir, g.radius));
-      return { ...base, lines: [[other, far]], arrows: [[rim, g.center], [other, g.center]], label };
+      return { ...base, lines: [[other, far], ...reach], arrows: [[rim, g.center], [other, g.center]], label };
     }
     // An offset's: from its first copy to its original, along their normal.
     if (c.kind === "offset") {
@@ -267,12 +296,9 @@ function shapeOf(d: Drawing, index: number, at: Positions, value: number | undef
       let sweep = Math.atan2(d2[1], d2[0]) - a1;
       while (sweep > Math.PI) sweep -= 2 * Math.PI;
       while (sweep < -Math.PI) sweep += 2 * Math.PI;
-      const arcOf = (from: number, to: number) => {
-        const n = Math.max(4, Math.ceil(Math.abs(to - from) / (Math.PI / 24)));
-        return Array.from({ length: n + 1 }, (_, i) => add(center, mul([Math.cos(from + ((to - from) * i) / n), Math.sin(from + ((to - from) * i) / n)], r)));
-      };
+      const arcOf = (from: number, to: number) => arcPoints(center, r, from, to);
       const arc = arcOf(a1, a1 + sweep);
-      const lines = arc.slice(1).map((p, i) => [arc[i]!, p] as [P2, P2]);
+      const lines = chain(arc);
       // A leg whose arc's end lies off its line has a line on from the line's nearer end to a little past the arc, as a linear dimension's.
       for (const l of [l1, l2]) {
         if (len(sub(l.to, l.from)) < 1e-12) continue;
@@ -290,7 +316,7 @@ function shapeOf(d: Drawing, index: number, at: Positions, value: number | undef
         while (t < -Math.PI + Math.abs(sweep) / 2) t += 2 * Math.PI;
         while (t > Math.PI + Math.abs(sweep) / 2) t -= 2 * Math.PI;
         const beyond = t < 0 ? arcOf(a1, a1 + t * s) : t > Math.abs(sweep) ? arcOf(a1 + sweep, a1 + t * s) : [];
-        lines.push(...beyond.slice(1).map((p, i) => [beyond[i]!, p] as [P2, P2]));
+        lines.push(...chain(beyond));
       }
       return { ...base, lines, arrows: [[arc[0]!, arc[1]!], [arc.at(-1)!, arc.at(-2)!]], label: given ?? add(center, mul([Math.cos(a1 + sweep / 2), Math.sin(a1 + sweep / 2)], r)) };
     }
