@@ -37,6 +37,12 @@ export async function clickAt(page: Page, p: [number, number]): Promise<void> {
   await page.mouse.click(s.x, s.y);
 }
 
+/** A double click at a point of the plane. */
+export async function dblclickAt(page: Page, p: [number, number]): Promise<void> {
+  const s = await moveTo(page, p);
+  await page.mouse.dblclick(s.x, s.y);
+}
+
 export async function useTool(page: Page, group: "Create" | "Modify" | "Constraints", label: string): Promise<void> {
   const toolbar = page.locator(".cad-editor__toolbar");
   await toolbar.getByRole("button", { name: group, exact: true }).click();

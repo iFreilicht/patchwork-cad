@@ -10,7 +10,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { analyze } from "../src/model/analyze.ts";
 import { changeEdits, deleteEdits, drawingCode, type Change } from "../src/model/drawing.ts";
 import { applyToText } from "../src/model/splice.ts";
-import { chainThrough, cornerAt, detach, extend, fillet, mirrorItem, offsetChain, trim, type Planned } from "../src/components/editor/modify.ts";
+import { chainThrough, cornerAt, detach, extend, fillet, mirrorItem, offsetChain, removeCurves, trim, type Planned } from "../src/components/editor/modify.ts";
 import type { P2 } from "../src/components/editor/sketchGeometry.ts";
 
 beforeAll(async () => {
@@ -286,6 +286,137 @@ describe("offset", () => {
     const hole = model(["m: [0, 0]"], ['hole: circle("m", 5)'], ['fix("hole")']);
     const ring = solved(planned(hole, (d, at) => offsetChain(d, at, "hole", [8, 0])));
     expect(ring.s.radii["circle1"]).toBeCloseTo(8, 8);
+  });
+});
+
+describe("chains", () => {
+  const through = (source: string, id: string) => {
+    const d = evaluated(source);
+    const { links, closed } = chainThrough(d, written(d), id);
+    return { ids: links.map((l) => l.id), reversed: links.filter((l) => l.reversed).map((l) => l.id), closed };
+  };
+
+  test("a closed chain runs round from the curve, whichever it is", () => {
+    const rect = model(RECT_POINTS, RECT_CURVES, RECT);
+    expect(through(rect, "front")).toEqual({ ids: ["front", "right", "back", "left"], reversed: [], closed: true });
+    expect(through(rect, "back")).toEqual({ ids: ["back", "left", "front", "right"], reversed: [], closed: true });
+  });
+
+  test("a curve drawn the other way round is run backwards", () => {
+    const source = model(["a: [0, 0]", "b: [10, 0]", "c: [10, 6]"], ['first: line("a", "b")', 'second: line("c", "b")'], []);
+    expect(through(source, "first")).toEqual({ ids: ["first", "second"], reversed: ["second"], closed: false });
+    // It runs on from the curve it starts at, the other way round from the other one.
+    expect(through(source, "second")).toEqual({ ids: ["second", "first"], reversed: ["first"], closed: false });
+  });
+
+  test("an open chain goes up to where none or several go on", () => {
+    const points = ["a: [0, 0]", "b: [10, 0]", "c: [10, 6]", "d: [20, 6]", "e: [10, -6]", "f: [-5, 0]"];
+    const source = model(points, ['ab: line("a", "b")', 'bc: line("b", "c")', 'cd: line("c", "d")', 'be: line("b", "e")', 'fa: line("f", "a")']);
+    // Three lines meet at b: the chain stops there, on both sides.
+    expect(through(source, "ab").ids).toEqual(["fa", "ab"]);
+    expect(through(source, "bc").ids).toEqual(["bc", "cd"]);
+    expect(through(source, "be").ids).toEqual(["be"]);
+    expect(through(source, "cd").closed).toBe(false);
+  });
+
+  test("arcs and lines chain, a circle or a lone line is a chain of its own", () => {
+    const slot = model(
+      ["c1: [0, 0]", "c2: [20, 0]", "s1: [0, -5]", "s2: [20, -5]", "e2: [20, 5]", "e1: [0, 5]", "m: [40, 0]", "x: [50, 0]", "y: [50, 9]"],
+      ['bottom: line("s1", "s2")', 'right: arc("c2", "s2", "e2")', 'top: line("e2", "e1")', 'left: arc("c1", "e1", "s1")', 'hole: circle("m", 2)', 'lone: line("x", "y")'],
+    );
+    expect(through(slot, "top")).toEqual({ ids: ["top", "left", "bottom", "right"], reversed: [], closed: true });
+    expect(through(slot, "hole")).toEqual({ ids: ["hole"], reversed: [], closed: true });
+    expect(through(slot, "lone")).toEqual({ ids: ["lone"], reversed: [], closed: false });
+  });
+
+  test("construction curves chain with construction curves only", () => {
+    const source = model(["a: [0, 0]", "b: [10, 0]", "c: [10, 6]", "d: [20, 6]"], ['ab: line("a", "b")', 'bc: line("b", "c", { construction: true })', 'cd: line("c", "d", { construction: true })']);
+    expect(through(source, "ab").ids).toEqual(["ab"]);
+    expect(through(source, "bc").ids).toEqual(["bc", "cd"]);
+  });
+
+  test("projected curves chain where their ends lie together, drawn ones by the points they share", () => {
+    const point = (x: number, y: number): library.Point => [x, y];
+    const d: library.Drawing = {
+      points: { "edge1.start": point(0, 0), "edge1.end": point(10, 0), "edge2.start": point(10, 0), "edge2.end": point(10, 5), p: point(10, 5), q: point(14, 8), r: point(10.5, 5), s: point(20, 20) },
+      curves: {
+        edge1: { kind: "line", points: ["edge1.start", "edge1.end"], projected: true },
+        edge2: { kind: "line", points: ["edge2.start", "edge2.end"], projected: true },
+        up: library.line("p", "q"),
+        near: library.line("r", "s"),
+      },
+      constraints: [],
+    };
+    const ids = (id: string) => chainThrough(d, written(d), id).links.map((l) => l.id);
+    // Along the projected edges and on to the drawn line from the corner where one is, not to one that only lies near it.
+    expect(ids("edge1")).toEqual(["edge1", "edge2", "up"]);
+    expect(ids("near")).toEqual(["near"]);
+    // A projected point that has no place, e.g. of a broken reference, joins nothing.
+    const broken = { ...d, points: { ...d.points, "edge2.start": undefined as never } };
+    expect(chainThrough(broken, written(broken), "edge1").links.map((l) => l.id)).toEqual(["edge1"]);
+  });
+});
+
+describe("removing a chain", () => {
+  const rect = model([...RECT_POINTS, "m: [50, 10]", "n: [60, 10]", "t: [20, 30]"], [...RECT_CURVES, 'hole: circle("m", 3)', 'tail: line("m", "n")', 'post: line("c", "t")'], [...RECT, 'horizontal("tail")', 'equal("front", "back")', 'tangent("hole", "tail")']);
+
+  test("takes the curves, the points nothing else uses and the constraints on them, in one change", () => {
+    const d = evaluated(rect);
+    const code = codeOf(rect);
+    const source = applyToText(rect, changeEdits(code, rect, removeCurves(d, written(d), code, ["front", "right", "back", "left"]))!);
+    for (const gone of ["front:", "right:", "back:", "left:", "a:", "b:", "o:", "fix(", "equal(", 'horizontal("front")', "distance("]) expect(source).not.toContain(gone);
+    // The corner where the post joins goes on being the post's, as does what is not in the chain.
+    expect(source).toContain('post: line("c", "t")');
+    expect(source).toContain("c: [0, 20]");
+    expect(source).toContain('hole: circle("m", 3)');
+    expect(source).toContain('horizontal("tail")');
+    expect(source).toContain('tangent("hole", "tail")');
+  });
+
+  test("equals deleting its curves one after the other, and an offset loses the pairs of the curves that go", () => {
+    const copies = model(
+      ["a: [0, 0]", "b: [10, 0]", "c: [10, 5]", "p: [0, 2]", "q: [8, 2]", "r: [8, 5]"],
+      ['front: line("a", "b")', 'right: line("b", "c")', 'f: line("p", "q")', 'g: line("q", "r")'],
+      ['offset({ f: "front", g: "right" }, 2, { at: [1, 1] })'],
+    );
+    const d = evaluated(copies);
+    const code = codeOf(copies);
+    const both = applyToText(copies, changeEdits(code, copies, removeCurves(d, written(d), code, ["front", "right"]))!);
+    expect(both).not.toContain("offset(");
+    expect(both).toContain('f: line("p", "q")');
+    const one = applyToText(copies, changeEdits(code, copies, removeCurves(d, written(d), code, ["front"]))!);
+    expect(one).toContain('offset({ g: "right" }, 2');
+  });
+
+  test("projected curves of it go as a removed projection does, what is drawn on their points staying", () => {
+    const point = (x: number, y: number): library.Point => [x, y];
+    const source = model(["p: [10, 8]", "q: [16, 8]"], ['edge1: project(body1, ref.edge)', 'edge2: project(body1, ref.other)', 'up: line("edge2.end", "p")', 'side: line("p", "q")'], ['vertical("up")', 'horizontal("edge1")', 'distance("edge2.end", "p", 8)', 'horizontal("side")']);
+    const d: library.Drawing = {
+      points: { p: point(10, 8), q: point(16, 8), "edge1.start": point(0, 0), "edge1.end": point(10, 0), "edge2.start": point(10, 0), "edge2.end": point(10, 0) },
+      curves: {
+        edge1: { kind: "line", points: ["edge1.start", "edge1.end"], projected: true },
+        edge2: { kind: "line", points: ["edge2.start", "edge2.end"], projected: true },
+        up: library.line("edge2.end", "p"),
+        side: library.line("p", "q"),
+      },
+      constraints: [library.vertical("up"), library.horizontal("edge1"), library.distance("edge2.end", "p", 8), library.horizontal("side")],
+    };
+    const code = codeOf(source);
+    // The chain: both edges and the line up from the corner, which is one with the first one's end. The line up goes with them.
+    const out = applyToText(source, changeEdits(code, source, removeCurves(d, written(d), code, ["edge1", "edge2", "up"]))!);
+    expect(out).not.toContain("edge");
+    expect(out).not.toContain("up:");
+    expect(out).not.toContain("vertical(");
+    // What is beside stays, and so does a dimension from the projection's end, on a point of its own.
+    expect(out).toContain('side: line("p", "q")');
+    expect(out).toContain('horizontal("side")');
+    expect(out).toContain('distance("p1", "p", 8)');
+    expect(out).toContain("p1: [10, 0]");
+    // Without the line up, it stays too, on that point.
+    const kept = applyToText(source, changeEdits(code, source, removeCurves(d, written(d), code, ["edge1", "edge2"]))!);
+    expect(kept).not.toContain("edge");
+    expect(kept).toContain('up: line("p1", "p")');
+    expect(kept).toContain('distance("p1", "p", 8)');
   });
 });
 

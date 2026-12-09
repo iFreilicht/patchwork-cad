@@ -6,7 +6,7 @@
  * written, rounded to 1e-4, as one change, and the model builds. Finish Sketch returns to the camera
  * from before.
  */
-import { createEffect, createMemo, createSignal, on, untrack, type Accessor } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, on, untrack, type Accessor } from "solid-js";
 import { drag, type Drawing, type Positions, type Pull } from "@patchwork-cad/features/drawing";
 import type { ShownDrawing } from "../../kernel/protocol.ts";
 import { drawingCode, idArguments, itemAt, itemKey, itemSpan, labelEdit, labelOf, positionEdits, type DrawingCode, type DrawingItem } from "../../model/drawing.ts";
@@ -14,6 +14,7 @@ import type { Span } from "../../model/analyze.ts";
 import type { CameraState } from "../../types.ts";
 import type { Model } from "../createModel.ts";
 import type { ViewerApi } from "../Viewer.tsx";
+import { chainThrough } from "./modify.ts";
 import { isPlace, onPlane, shownExtent, type P2 } from "./sketchGeometry.ts";
 import { loadSolver, solverReady } from "./solver.ts";
 import type { Editor } from "./state.ts";
@@ -26,17 +27,25 @@ export interface SketchMode {
   code: Accessor<DrawingCode | undefined>;
   /** Where its points are drawn: as a drag puts them, or as solved, or as written. */
   positions: Accessor<Positions | undefined>;
+  /** The selected item; of a selected chain, the curve that was double-clicked. */
   selected: Accessor<DrawingItem | undefined>;
+  /** The curves of the selected chain, the selected curve among them; none unless a chain of several is selected. */
+  chain: Accessor<readonly string[]>;
+  /** The curves that are selected: the chain, else the selected curve. */
+  curves: Accessor<readonly string[]>;
   hovered: Accessor<DrawingItem | undefined>;
   select(item: DrawingItem | undefined): void;
+  /** Selects curve `id` with the chain of lines and arcs it is in (research/28, "The sketch mode"). */
+  selectChain(id: string): void;
   hover(item: DrawingItem | undefined): void;
   onDrag(item: DrawingItem, from: P2, to: P2, done: boolean): void;
   /** Ends a drag without writing it: what it moved goes back. */
   cancelDrag(): void;
   /** Whether a dimension's value is written as an expression. */
   expression(index: number): boolean;
-  /** The code of the selected item and of the hovered one, which the code pane marks. */
+  /** The code of the selected item and of the hovered one, which the code pane marks; of a chain, each curve's. */
   selectedSpan: Accessor<Span | undefined>;
+  selectedSpans: Accessor<Span[]>;
   hoveredSpan: Accessor<Span | undefined>;
   /** Selects the item the code pane's cursor is in; says whether it is in the drawing. */
   cursorAt(offset: number): boolean;
@@ -70,6 +79,7 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
     return entry?.kind === "feature" && a ? drawingCode(entry.call, a) : undefined;
   });
   const [selected, setSelectedItem] = createSignal<DrawingItem>();
+  const [chain, setChain] = createSignal<readonly string[]>([]);
   /** The selected constraint by its key and how many with that key come before it, which says which it is when the list changes. */
   let selectedKey: { key: string; nth: number } | undefined;
   const keyAt = (index: number) => {
@@ -78,11 +88,14 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
     return key === undefined ? undefined : { key, nth: all!.slice(0, index).filter((c) => c.key === key).length };
   };
   const [focusing, setFocusing] = createSignal<number>();
-  const setSelected = (item: DrawingItem | undefined) => {
-    selectedKey = item?.kind === "constraint" ? keyAt(item.index) : undefined;
-    if (item?.kind !== "constraint" || item.index !== focusing()) setFocusing(undefined);
-    setSelectedItem(item);
-  };
+  const setSelected = (item: DrawingItem | undefined) =>
+    batch(() => {
+      selectedKey = item?.kind === "constraint" ? keyAt(item.index) : undefined;
+      if (item?.kind !== "constraint" || item.index !== focusing()) setFocusing(undefined);
+      // Selecting anything, a curve of the chain too, is no chain.
+      setChain([]);
+      setSelectedItem(item);
+    });
   const [hovered, setHovered] = createSignal<DrawingItem>();
   const [codeHovered, setCodeHovered] = createSignal<DrawingItem>();
   const [solveMs, setSolveMs] = createSignal<number[]>([]);
@@ -135,7 +148,14 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
     on(code, (c) => {
       const s = untrack(selected);
       if (!s || !c) return;
-      if (s.kind !== "constraint") return itemSpan(c, s) ? undefined : setSelected(undefined);
+      if (s.kind !== "constraint") {
+        if (!itemSpan(c, s)) return setSelected(undefined);
+        // A chain loses the curves that are gone; one that is one no more is the selected curve.
+        const ids = untrack(chain);
+        const kept = ids.filter((id) => c.curves.has(id));
+        if (kept.length !== ids.length) setChain(kept.length > 1 ? kept : []);
+        return;
+      }
       const k = selectedKey;
       const all = c.constraints ?? [];
       const same = k ? all.flatMap((x, i) => (x.key === k.key ? [i] : [])) : [];
@@ -284,6 +304,26 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
     const c = code();
     return item && c ? itemSpan(c, item) : undefined;
   };
+  const curves = () => {
+    const s = selected();
+    return chain().length ? chain() : s?.kind === "curve" ? [s.id] : [];
+  };
+  const selectChain = (id: string) => {
+    const s = shown();
+    const at = positions();
+    if (!s || !at || !s.drawing.curves[id]) return;
+    let ids: string[];
+    try {
+      ids = chainThrough(s.drawing, at, id).links.map((l) => l.id);
+    } catch {
+      ids = [];
+    }
+    batch(() => {
+      setSelected({ kind: "curve", id });
+      // A chain of one is the curve, as a click selects it.
+      if (ids.length > 1) setChain(ids);
+    });
+  };
   const expression = (index: number) => {
     const call = code()?.constraints?.[index]?.call;
     const c = shown()?.drawing.constraints[index];
@@ -307,8 +347,11 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
     code,
     positions,
     selected,
+    chain,
+    curves,
     hovered: () => hovered() ?? codeHovered(),
     select: setSelected,
+    selectChain,
     hover: setHovered,
     onDrag,
     cancelDrag() {
@@ -317,6 +360,7 @@ export function createSketchMode(o: { editor: Editor; model: Model; viewer: () =
     },
     expression,
     selectedSpan: () => spanOf(selected()),
+    selectedSpans: () => (chain().length ? chain().flatMap((id) => spanOf({ kind: "curve", id }) ?? []) : [spanOf(selected())].flatMap((x) => x ?? [])),
     hoveredSpan: () => spanOf(hovered()),
     cursorAt(offset) {
       const c = code();

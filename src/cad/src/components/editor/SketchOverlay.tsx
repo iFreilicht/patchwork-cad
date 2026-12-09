@@ -21,9 +21,13 @@ export interface SketchOverlayProps {
   /** Whether a dimension's value is an expression rather than a number, which its label marks. */
   expression(index: number): boolean;
   selected: DrawingItem | undefined;
+  /** The curves of the selected chain, drawn selected with it. */
+  chain?: readonly string[];
   hovered: DrawingItem | undefined;
   onHover(item: DrawingItem | undefined): void;
   onSelect(item: DrawingItem): void;
+  /** A double click on a curve with no tool in use, which selects the chain it is in. */
+  onSelectChain?(id: string): void;
   /** A double click on a dimension's label, which edits its value. */
   onEdit?(item: DrawingItem): void;
   /** A drag of a point, a curve or a dimension's label, where it started and where it is, on the plane; `done` when released. */
@@ -86,8 +90,8 @@ export function SketchOverlay(props: SketchOverlayProps) {
   const projected = createMemo(() => new Set([...projectedPoints(d()), ...Object.entries(d().curves).flatMap(([id, c]) => (c.projected ? [id] : []))]));
   const state = (id: string) => (conflicting().has(id) ? "conflicting" : projected().has(id) ? "projected" : !solved() || free().has(id) ? "free" : "fixed");
   const is = (item: DrawingItem, which: DrawingItem | undefined) => !!which && itemKey(which) === itemKey(item);
-  /** Selected, or picked by a tool. */
-  const chosen = (item: DrawingItem) => is(item, props.selected) || !!props.tool?.preview?.picked.some((p) => is(item, p));
+  /** Selected, in the selected chain, or picked by a tool. */
+  const chosen = (item: DrawingItem) => is(item, props.selected) || (item.kind === "curve" && !!props.chain?.includes(item.id)) || !!props.tool?.preview?.picked.some((p) => is(item, p));
 
   // ---------- pointer ----------
 
@@ -255,6 +259,12 @@ export function SketchOverlay(props: SketchOverlayProps) {
     onPointerLeave: () => props.onHover(undefined),
   });
 
+  /** A double click on a curve selects its chain; with a tool in use it is two clicks of the tool's, and with Shift, Ctrl or ⌘ held, the view's. */
+  const chainAt = (e: MouseEvent, id: string) => {
+    if (props.tool || e.shiftKey || e.ctrlKey || e.metaKey) return;
+    props.onSelectChain?.(id);
+  };
+
   // ---------- what is drawn ----------
 
   const curves = createMemo(() =>
@@ -340,7 +350,7 @@ export function SketchOverlay(props: SketchOverlayProps) {
               <g class={`cad-sketch__curve cad-sketch__curve--${state(c().id)}`} classList={{ "cad-sketch__curve--construction": c().construction, "cad-sketch__curve--selected": chosen(item()), "cad-sketch__curve--hovered": is(item(), props.hovered) || related().has(c().id) }} data-item={itemKey(item())}>
                 <path class="cad-sketch__halo" d={d()} />
                 <path class="cad-sketch__stroke" d={d()} />
-                <path class="cad-sketch__hit" d={d()} {...handlers(item, true)} />
+                <path class="cad-sketch__hit" d={d()} {...handlers(item, true)} onDblClick={(e) => chainAt(e, c().id)} />
               </g>
             );
           }}

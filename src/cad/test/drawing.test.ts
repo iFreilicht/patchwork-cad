@@ -221,6 +221,21 @@ test("deleting takes what goes with it: a curve its points nothing else uses, a 
   expect(remains(applyToText(PLATE, deleteEdits(code, { kind: "constraint", index: 5 }))).constraints).toHaveLength(5);
 });
 
+test("deleting several items at once also takes the points their curves share, as deleting a chain does", () => {
+  const code = codeOf(PLATE);
+  const remains = (source: string) => {
+    const c = codeOf(source);
+    return { points: [...c.points.keys()], curves: [...c.curves.keys()], constraints: c.constraints?.map((x) => x.key) };
+  };
+  // One after the other, a side's ends stay for the next; together, those nothing else uses go with them.
+  const chain = ["front", "right", "back", "left"].map((id): { kind: "curve"; id: string } => ({ kind: "curve", id }));
+  expect(remains(applyToText(PLATE, deleteEdits(code, chain)))).toEqual({ points: ["m"], curves: ["hole"], constraints: ['diameter("hole")'] });
+  // Two sides meeting at a corner leave the other ends, which the other sides use.
+  expect(remains(applyToText(PLATE, deleteEdits(code, [{ kind: "curve", id: "right" }, { kind: "curve", id: "back" }]))).points).toEqual(["o", "a", "c", "m"]);
+  // Of mixed items, each takes what it takes.
+  expect(remains(applyToText(PLATE, deleteEdits(code, [{ kind: "curve", id: "hole" }, { kind: "constraint", index: 0 }]))).constraints).toEqual(['horizontal("front")', 'horizontal("back")', 'distance("o", "a")']);
+});
+
 test("merging points makes the uses of one the other's, and drops relations of the two alone", () => {
   const source = PLATE.replace('distance("m", "back", 12),', 'distance("m", "back", 12),\n        horizontal("c", "m"),');
   const a = analyze(source);

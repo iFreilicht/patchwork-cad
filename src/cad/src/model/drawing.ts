@@ -371,22 +371,23 @@ function removeItems(items: readonly { start: number; end: number }[], remove: (
 const refsOf = (code: DrawingCode, index: number): string[] => code.constraints?.[index]?.refs ?? [];
 
 /**
- * What deleting an item takes with it: a point its curves, a curve the points nothing else uses, and either the
+ * What deleting items takes with them: a point its curves, a curve the points nothing else uses, and either the
  * constraints on what goes; an offset only its pairs on what goes (`unpaired`), unless none is left. A projection's
  * point is its curve's.
  */
-export function deletion(code: DrawingCode, item: DrawingItem): { points: Set<string>; curves: Set<string>; constraints: Set<number>; unpaired: { index: number; copy: string }[] } {
-  if (item.kind === "point") {
-    const projection = projectionOf(code, item.id);
-    if (projection !== undefined) item = { kind: "curve", id: projection };
-  }
+export function deletion(code: DrawingCode, items: DrawingItem | readonly DrawingItem[]): { points: Set<string>; curves: Set<string>; constraints: Set<number>; unpaired: { index: number; copy: string }[] } {
+  const all = "kind" in items ? [items] : items;
+  const named = all.map((item): DrawingItem => {
+    const projection = item.kind === "point" ? projectionOf(code, item.id) : undefined;
+    return projection !== undefined ? { kind: "curve", id: projection } : item;
+  });
   const curvePoints = new Map([...code.curves].map(([id, c]) => [id, stringArgs(c.call).map((a) => a.value)]));
   // A projection's points are those named by it that something uses.
   const used = [...curvePoints.values(), ...(code.constraints ?? []).map((c) => c.refs)].flat();
   for (const id of code.projections) curvePoints.set(id, [...new Set(used.filter((p) => projectionOf(code, p) === id))]);
-  const points = new Set<string>(item.kind === "point" ? [item.id] : []);
-  const curves = new Set<string>(item.kind === "curve" ? [item.id] : []);
-  const constraints = new Set<number>(item.kind === "constraint" ? [item.index] : []);
+  const points = new Set<string>(named.flatMap((item) => (item.kind === "point" ? [item.id] : [])));
+  const curves = new Set<string>(named.flatMap((item) => (item.kind === "curve" ? [item.id] : [])));
+  const constraints = new Set<number>(named.flatMap((item) => (item.kind === "constraint" ? [item.index] : [])));
   for (const id of curves) if (code.projections.has(id)) for (const p of curvePoints.get(id) ?? []) points.add(p);
   for (const [id, ps] of curvePoints) if (!code.projections.has(id) && ps.some((p) => points.has(p))) curves.add(id);
   for (const id of curves) for (const p of curvePoints.get(id) ?? []) if (code.points.has(p) && ![...curvePoints].some(([other, ps]) => !curves.has(other) && ps.includes(p))) points.add(p);
@@ -403,9 +404,9 @@ export function deletion(code: DrawingCode, item: DrawingItem): { points: Set<st
   return { points, curves, constraints, unpaired };
 }
 
-/** The edits that delete an item with what goes with it (`deletion`). */
-export function deleteEdits(code: DrawingCode, item: DrawingItem): Edit[] {
-  const gone = deletion(code, item);
+/** The edits that delete items with what goes with them (`deletion`). */
+export function deleteEdits(code: DrawingCode, items: DrawingItem | readonly DrawingItem[]): Edit[] {
+  const gone = deletion(code, items);
   return changeEdits(code, "", { remove: { points: [...gone.points], curves: [...gone.curves], constraints: [...gone.constraints] }, unpair: gone.unpaired }) ?? [];
 }
 

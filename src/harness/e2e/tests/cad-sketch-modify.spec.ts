@@ -2,11 +2,13 @@
  * Projecting and modifying in the sketch mode (research/28, "Projected geometry" and "Modifying"):
  * Project writes the edge picked in the view, or the edges of the face, as linked curves, which
  * follow the model and can be drawn from; Trim, Extend, Fillet, Offset and Mirror change the
- * drawing's code, a fillet's radius and an offset's distance typed next; each is one undo step.
+ * drawing's code, a fillet's radius and an offset's distance typed next; each is one undo step. A
+ * double click on a curve selects the chain it is in, which Delete, X, Fix, Horizontal/Vertical and
+ * Offset take as one.
  */
 import { CAD_MODULES, createModel, editorView, modelSource, palette, pickNear, setModelSource, timelineEntry } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
-import { at, built, clickAt, escape, item, moveTo, overlay, status, useTool } from "../sketch.ts";
+import { at, built, clickAt, dblclickAt, escape, item, moveTo, overlay, status, useTool } from "../sketch.ts";
 import { bootToFrame, pressMod } from "../ui.ts";
 
 test.use({ siteModules: CAD_MODULES });
@@ -46,6 +48,44 @@ export default function main() {
         horizontal("back"),
         vertical("left"),
         vertical("right"),
+      ],
+    }),
+  });
+  return sketch1;
+}
+`;
+
+/** A skewed quadrilateral and a circle in it, and lines meeting at g: ef and fg run on, up to where gh and gi go off. */
+const CHAINS = `import { sketch, plane, drawing, line, circle, fix } from "@patchwork-cad/features";
+export default function main() {
+  const sketch1 = sketch({
+    plane: plane("XY"),
+    profile: drawing({
+      points: {
+        a: [0, 0],
+        b: [10, 1],
+        c: [11, 9],
+        d: [-1, 8],
+        e: [-9, 2],
+        f: [-9, -4],
+        g: [-3, -4],
+        h: [-3, -8],
+        i: [2, -4],
+        m: [5, 4],
+      },
+      curves: {
+        bottom: line("a", "b"),
+        right: line("b", "c"),
+        top: line("c", "d"),
+        left: line("d", "a"),
+        ef: line("e", "f"),
+        fg: line("f", "g"),
+        gh: line("g", "h"),
+        gi: line("g", "i"),
+        hole: circle("m", 1.5),
+      },
+      constraints: [
+        fix("a"),
       ],
     }),
   });
@@ -213,5 +253,119 @@ test("Project links the model's edges into a sketch, which follow it and can be 
   await chip.getByRole("button", { name: "remove" }).click();
   await expect(timelineEntry(page, "sketch2")).toHaveAttribute("data-status", "ok", { timeout: 30_000 });
   expect(await modelSource(page)).not.toContain("edge1:");
+  expect(errors).toEqual([]);
+});
+
+test("a double click selects the chain a curve is in, which Delete, X, Fix, Horizontal/Vertical and Offset take as one", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await sketching(page, CHAINS, "sketch1");
+  const selected = overlay(page).locator(".cad-sketch__curve--selected");
+  const isSelected = (ids: string[]) => expect.poll(() => selected.evaluateAll((els) => els.map((el) => el.getAttribute("data-item")).sort())).toEqual(ids.map((id) => `curve:${id}`).sort());
+  const undo = async () => {
+    await page.locator(".cad-editor__stage").focus();
+    await pressMod(page, "z");
+  };
+  const quad = ["bottom", "right", "top", "left"];
+
+  // A click selects the curve, a double click its chain, lines end to end up to where several go on; a click on one of them, that one.
+  await clickAt(page, [5, 0.5]);
+  await isSelected(["bottom"]);
+  await dblclickAt(page, [5, 0.5]);
+  await isSelected(quad);
+  await clickAt(page, [10.5, 5]);
+  await isSelected(["right"]);
+  await dblclickAt(page, [-9, -1]);
+  await isSelected(["ef", "fg"]);
+  await dblclickAt(page, [-3, -6]);
+  await isSelected(["gh"]);
+  // A circle is a chain of its own.
+  await dblclickAt(page, [6.5, 4]);
+  await isSelected(["hole"]);
+  // The empty view clears it.
+  await clickAt(page, [-6, 6]);
+  await isSelected([]);
+
+  // X makes every curve of the chain a construction curve, or one no more, as the palette's Construction does.
+  const construction = palette(page).getByRole("checkbox", { name: "Construction" });
+  await dblclickAt(page, [5, 0.5]);
+  await page.keyboard.press("x");
+  let source = await built(page, /bottom: line\("a", "b", \{ construction: true \}\)/);
+  expect(source.match(/construction: true/g)).toHaveLength(4);
+  for (const id of quad) await expect(item(page, `curve:${id}`)).toHaveClass(/cad-sketch__curve--construction/);
+  await isSelected(quad);
+  await expect(construction).toBeChecked();
+  await construction.click();
+  source = await built(page, /^(?![\s\S]*construction: true)/);
+  for (const id of quad) await expect(item(page, `curve:${id}`)).not.toHaveClass(/cad-sketch__curve--construction/);
+  await page.keyboard.press("Escape");
+  await isSelected([]);
+
+  // Horizontal/Vertical takes each of its lines, one change, one undo step.
+  await dblclickAt(page, [5, 0.5]);
+  await useTool(page, "Constraints", "Horizontal/Vertical");
+  source = await built(page, 'vertical("left")');
+  for (const c of ['horizontal("bottom")', 'vertical("right")', 'horizontal("top")']) expect(source).toContain(c);
+  await expect(timelineEntry(page, "sketch1")).toHaveAttribute("data-status", "ok");
+  await escape(page);
+  await undo();
+  source = await built(page, /^(?![\s\S]*(horizontal|vertical)\()/);
+  expect(source).toContain("b: [10, 1]");
+
+  // Fix goes on both curves of a chain, and off them where both are fixed.
+  await dblclickAt(page, [-9, -1]);
+  await useTool(page, "Constraints", "Fix/Unfix");
+  source = await built(page, 'fix("fg")');
+  expect(source).toContain('fix("ef")');
+  await escape(page);
+  await dblclickAt(page, [-9, -1]);
+  await useTool(page, "Constraints", "Fix/Unfix");
+  source = await built(page, /^(?![\s\S]*fix\("ef"\))/);
+  expect(source).not.toContain('fix("fg")');
+  expect(source).toContain('fix("a")');
+  await escape(page);
+
+  // Delete takes the chain with its points and constraints, and one undo brings it all back.
+  await dblclickAt(page, [5, 0.5]);
+  await page.keyboard.press("Delete");
+  source = await built(page, /^(?![\s\S]*\bbottom:)/);
+  expect(source).not.toMatch(/\b(right|top|left):/);
+  expect(source).not.toMatch(/\b[abcd]: \[/);
+  expect(source).not.toContain('fix("a")');
+  expect(source).toContain('ef: line("e", "f")');
+  expect(source).toContain('hole: circle("m", 1.5)');
+  await isSelected([]);
+  await undo();
+  source = await built(page, 'bottom: line("a", "b")');
+  for (const c of ['right: line("b", "c")', 'top: line("c", "d")', 'left: line("d", "a")', "a: [0, 0]", "d: [-1, 8]", 'fix("a")']) expect(source).toContain(c);
+
+  // Offset takes a selected curve as its first pick, and copies its chain.
+  await clickAt(page, [-3, -6]);
+  await useTool(page, "Modify", "Offset");
+  await expect(status(page)).toContainText("click where the offset passes");
+  await escape(page);
+  await dblclickAt(page, [5, 0.5]);
+  await useTool(page, "Modify", "Offset");
+  await expect(status(page)).toContainText("click where the offset passes");
+  await isSelected(quad);
+  await moveTo(page, [5, -2]);
+  await expect(overlay(page).locator(".cad-sketch__preview-curve")).toHaveCount(4);
+  await clickAt(page, [5, -2]);
+  source = await built(page, /offset\(\{ \w+: "bottom", \w+: "right", \w+: "top", \w+: "left" \}, /);
+  await expect(palette(page).getByRole("textbox", { name: /^offset\(/ })).toBeFocused();
+  await page.keyboard.type("2");
+  await page.keyboard.press("Enter");
+  await built(page, /offset\(\{[^}]+\}, 2, \{ at: \[/);
+  await expect(timelineEntry(page, "sketch1")).toHaveAttribute("data-status", "ok");
+  await escape(page);
+
+  // A tool in use takes clicks as its own: a double click is two of them, and picks no chain.
+  await useTool(page, "Constraints", "Parallel");
+  await dblclickAt(page, [-9, -1]);
+  await isSelected(["ef"]);
+  await expect(editorView(page)).toHaveAttribute("data-sketch-tool", "parallel");
+  await clickAt(page, [-3, -6]);
+  await built(page, 'parallel("ef", "gh")');
+  await escape(page);
   expect(errors).toEqual([]);
 });

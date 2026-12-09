@@ -1031,9 +1031,11 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
               positions={s().positions}
               expression={sketchMode.expression}
               selected={sketchMode.selected()}
+              chain={sketchMode.chain()}
               hovered={sketchTools.tool() ? sketchTools.hovered() : sketchMode.hovered()}
               onHover={sketchMode.hover}
               onSelect={sketchMode.select}
+              onSelectChain={sketchMode.selectChain}
               onEdit={(item) => {
                 sketchMode.select(item);
                 sketchMode.focusValue();
@@ -1111,7 +1113,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
             focus={codeFocus()}
             onFocusDone={() => setCodeFocus(undefined)}
             past={pastMarker()}
-            related={[...relatedCode(), ...(sketchMode.selectedSpan() ? [{ ...sketchMode.selectedSpan()!, relation: "self" as const, link: "hard" as const }] : [])]}
+            related={[...relatedCode(), ...sketchMode.selectedSpans().map((span) => ({ ...span, relation: "self" as const, link: "hard" as const }))]}
             reveal={reveal()}
             onHover={(offset) => {
               editor.setCodeHover(offset);

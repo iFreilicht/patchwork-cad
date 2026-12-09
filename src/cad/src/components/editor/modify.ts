@@ -5,7 +5,7 @@
  * their ids, which name the faces they sweep.
  */
 import { curveAt, offsetPairs, projectedPoints, type CurveGeometry, type Drawing, type DrawingCurve, type Positions } from "@patchwork-cad/features/drawing";
-import { freshId, printNumber, printPoint, type Change } from "../../model/drawing.ts";
+import { deletion, freshId, printNumber, printPoint, type Change, type DrawingCode } from "../../model/drawing.ts";
 import { curvePoints, isPlace, standoffOf, type P2 } from "./sketchGeometry.ts";
 
 export interface Plan {
@@ -468,21 +468,23 @@ export function fillet(d: Drawing, at: Positions, a: string, b: string, r: numbe
 // ---------- offset ----------
 
 /** A curve of a chain, and whether the chain runs it backwards. */
-interface Link {
+export interface Link {
   id: string;
   reversed: boolean;
 }
 
 /**
  * The chain of lines and arcs through curve `id`: those that meet end to end, one after another, up
- * to where none or several go on. Projected curves meet where their ends lie together.
+ * to where none or several go on, all construction curves or none. Projected curves meet where
+ * their ends lie together. A circle, or a curve that is none of these, is a chain of its own.
+ * Offset copies the chain; a double click selects it (research/28, "The sketch mode").
  */
 export function chainThrough(d: Drawing, at: Positions, id: string): { links: Link[]; closed: boolean } {
   const construction = !!d.curves[id]!.construction;
   const chained = Object.entries(d.curves).filter(([, c]) => (c.kind === "line" || c.kind === "arc") && !!c.construction === construction);
   if (!chained.some(([other]) => other === id)) return { links: [{ id, reversed: false }], closed: true };
   const fixed = projectedPoints(d);
-  const joined = (a: string, b: string) => a === b || ((fixed.has(a) || fixed.has(b)) && len(sub(at.points[a]! as P2, at.points[b]! as P2)) <= TOL);
+  const joined = (a: string, b: string) => a === b || ((fixed.has(a) || fixed.has(b)) && isPlace(at.points[a]) && isPlace(at.points[b]) && len(sub(at.points[a]! as P2, at.points[b]! as P2)) <= TOL);
   const next = (from: Link, point: string): Link | undefined => {
     const there = chained.flatMap(([other, c]): Link[] => {
       if (other === from.id) return [];
@@ -673,12 +675,14 @@ export function mirrorItem(d: Drawing, at: Positions, axis: string, item: { kind
 // ---------- removing a projection ----------
 
 /**
- * Removes projected curve `id`: curves and constraints on its points stay, on points of their own
- * where the projection's were; constraints on the curve itself go.
+ * Removes projected curves `ids`: curves and constraints on their points stay, on points of their
+ * own where the projections' were; constraints on the curves themselves go. `also` is what goes in
+ * the same change, curves and constraints, which isn't left on a point.
  */
-export function detach(d: Drawing, at: Positions, id: string): Change {
-  const curve = d.curves[id]!;
-  const ids = idsOf(d);
+export function detach(d: Drawing, at: Positions, ids: string | readonly string[], also: { curves?: ReadonlySet<string>; constraints?: ReadonlySet<number> } = {}): Change {
+  const removed = new Set(typeof ids === "string" ? [ids] : ids);
+  const goneCurves = new Set([...removed, ...(also.curves ?? [])]);
+  const taken = idsOf(d);
   const points: Record<string, P2> = {};
   const rewire: { curve: string; from: string; to: string }[] = [];
   const rename: { index: number; from: string; to: string }[] = [];
@@ -686,19 +690,35 @@ export function detach(d: Drawing, at: Positions, id: string): Change {
   const constraints: number[] = [];
   d.constraints.forEach((c, index) => {
     if (c.kind === "offset") {
-      const lost = offsetPairs(c).filter(([copy, original]) => copy === id || original === id);
+      const lost = offsetPairs(c).filter(([copy, original]) => goneCurves.has(copy) || goneCurves.has(original));
       if (lost.length && lost.length === c.refs.length / 2) constraints.push(index);
       else unpair.push(...lost.map(([copy]) => ({ index, copy })));
-    } else if (c.refs.includes(id)) constraints.push(index);
+    } else if (c.refs.some((r) => goneCurves.has(r)) || also.constraints?.has(index)) constraints.push(index);
   });
-  for (const point of curve.points as string[]) {
-    const curves = Object.entries(d.curves).filter(([other, c]) => other !== id && (c.points as string[]).includes(point));
-    const on = d.constraints.flatMap((c, i) => (!constraints.includes(i) && c.refs.includes(point) ? [i] : []));
-    if (!curves.length && !on.length) continue;
-    const own = freshId(ids, "p");
-    points[own] = at.points[point]! as P2;
-    for (const [other] of curves) rewire.push({ curve: other, from: point, to: own });
-    for (const index of on) rename.push({ index, from: point, to: own });
+  for (const id of removed) {
+    for (const point of d.curves[id]!.points as string[]) {
+      const curves = Object.entries(d.curves).filter(([other, c]) => !goneCurves.has(other) && (c.points as string[]).includes(point));
+      const on = d.constraints.flatMap((c, i) => (!constraints.includes(i) && c.refs.includes(point) ? [i] : []));
+      if (!curves.length && !on.length) continue;
+      const own = freshId(taken, "p");
+      points[own] = at.points[point]! as P2;
+      for (const [other] of curves) rewire.push({ curve: other, from: point, to: own });
+      for (const index of on) rename.push({ index, from: point, to: own });
+    }
   }
-  return { add: { points }, rewire, rename, unpair, remove: { curves: [id], constraints } };
+  return { add: { points }, rewire, rename, unpair, remove: { curves: [...removed], constraints } };
+}
+
+/**
+ * Removes curves `ids`, a chain's, in one change: what deleting them takes, and for the projected
+ * ones what removing a projection takes, which leaves what is drawn on their points.
+ */
+export function removeCurves(d: Drawing, at: Positions, code: DrawingCode, ids: readonly string[]): Change {
+  const projected = ids.filter((id) => code.projections.has(id));
+  const gone = deletion(code, ids.filter((id) => !code.projections.has(id)).map((id) => ({ kind: "curve", id })));
+  if (!projected.length) return { remove: { points: [...gone.points], curves: [...gone.curves], constraints: [...gone.constraints] }, unpair: gone.unpaired };
+  const detached = detach(d, at, projected, gone);
+  const constraints = new Set([...gone.constraints, ...(detached.remove?.constraints ?? [])]);
+  const unpair = new Map([...gone.unpaired, ...(detached.unpair ?? [])].map((x) => [`${x.index}:${x.copy}`, x]));
+  return { ...detached, unpair: [...unpair.values()], remove: { points: [...gone.points], curves: [...gone.curves, ...projected], constraints: [...constraints] } };
 }

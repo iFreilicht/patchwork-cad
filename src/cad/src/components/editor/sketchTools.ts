@@ -12,7 +12,7 @@ import { addEdits, changeEdits, constructionEdits, deleteEdits, drawingCode, fre
 import type { Analysis } from "../../model/analyze.ts";
 import { callingBy, libraryNames, usedFunctions, type Edit } from "../../model/splice.ts";
 import { alignAt, circleThrough, itemNear, runningOut, snapAt, snapGlyphs, SNAP_GLYPHS, tangentArc, type Alignment, type Snap } from "./inference.ts";
-import { cornerAt, cornerOf, detach, extend, fillet, filletRadius, mirrorItem, offsetChain, printCurve, trim, type Planned } from "./modify.ts";
+import { chainThrough, cornerAt, cornerOf, detach, extend, fillet, filletRadius, mirrorItem, offsetChain, printCurve, removeCurves, trim, type Planned } from "./modify.ts";
 import { seat } from "./seat.ts";
 import { curvePoints, dimensionOf, standoffOf, type DimensionShape, type P2 } from "./sketchGeometry.ts";
 import type { SketchMode } from "./sketchMode.ts";
@@ -155,13 +155,20 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     batch(() => {
       reset();
       setToolSignal(t);
-      // A selected item is the first pick of a constraining tool that takes it, and a selected line Mirror's line; other tools start without a selection.
+      // A selected item is the first pick of a constraining tool that takes it, a selected line Mirror's line, a selected curve Offset's, which takes its chain; other tools start without a selection.
       const s = mode.selected();
+      // Fix and Horizontal/Vertical, which take one pick, take each curve of a selected chain that they can.
+      const each = (t === "fix" || t === "horizontalVertical") && mode.chain().length ? mode.chain().map((id): DrawingItem => ({ kind: "curve", id })).filter((i) => kindOf(i) && RULES[t].accepts([], kindOf(i)!)) : [];
       if (t === "mirror") {
         if (s && kindOf(s) === "line") setPicked([s]);
         mode.select(undefined);
-      } else if (t && !CONSTRAIN_TOOLS.includes(t as ConstrainTool)) mode.select(undefined);
-      else if (t && s && s.kind !== "constraint" && kindOf(s) && RULES[t as ConstrainTool].accepts([], kindOf(s)!)) {
+      } else if (t && !CONSTRAIN_TOOLS.includes(t as ConstrainTool)) {
+        if (t === "offset" && s?.kind === "curve" && takes("offset", [], s)) setPicked([s]);
+        mode.select(undefined);
+      } else if ((t === "fix" || t === "horizontalVertical") && each.length) {
+        mode.select(undefined);
+        constrainEach(t, each);
+      } else if (t && s && s.kind !== "constraint" && kindOf(s) && RULES[t as ConstrainTool].accepts([], kindOf(s)!)) {
         setPicked([s]);
         mode.select(undefined);
         if (RULES[t as ConstrainTool].complete([kindOf(s)!])) constrain(t as ConstrainTool, [s]);
@@ -474,6 +481,37 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     write((code, _, __, source) => ({ add: { constraints: [`${c.kind}(${c.refs.map(q).join(", ")})`] }, edits: positionEdits(code, source, seated.points, seated.radii) }));
   };
 
+  /** Writes what Fix or Horizontal/Vertical, which take one pick, make of each of `items`, a chain's curves, as one change. Fix goes where all are fixed. */
+  const constrainEach = (t: "fix" | "horizontalVertical", items: DrawingItem[]) => {
+    const v = view();
+    if (!v) return;
+    const existing = mode.code()?.constraints ?? [];
+    const where = (key: string) => existing.findIndex((c) => c.key === key);
+    // A projected curve is fixed already.
+    const ids = items.map(idOf).filter((id) => !v.d.curves[id]?.projected);
+    if (t === "fix") {
+      const keys = ids.map((id) => `fix(${q(id)})`);
+      const present = keys.map(where);
+      if (present.every((i) => i >= 0)) return void write((code) => ({ edits: changeEdits(code, "", { remove: { constraints: present } }) ?? [] }));
+      return void write(() => ({ add: { constraints: keys.filter((_, i) => present[i]! < 0) } }));
+    }
+    // Each line that has neither, made horizontal or vertical by how it runs, seated from where the lines before it were put.
+    let at = v.at;
+    const points: Record<string, P2> = {};
+    const constraints: string[] = [];
+    for (const id of ids) {
+      const curve = v.d.curves[id];
+      if (curve?.kind !== "line" || where(`horizontal(${q(id)})`) >= 0 || where(`vertical(${q(id)})`) >= 0) continue;
+      const [a, b] = curve.points.map((p) => at.points[p]!);
+      const kind = Math.abs(b![0] - a![0]) >= Math.abs(b![1] - a![1]) ? "horizontal" : "vertical";
+      const seated = seat(v.d, at, { kind, refs: [id] }, movable);
+      Object.assign(points, seated.points);
+      at = { points: { ...at.points, ...seated.points }, radii: at.radii };
+      constraints.push(`${kind}(${q(id)})`);
+    }
+    if (constraints.length) write((code, _, __, source) => ({ add: { constraints }, edits: positionEdits(code, source, points, {}) }));
+  };
+
   // ---------- dimensioning ----------
 
   /** The dimension of the picks with its label at `label`, without its value; undefined until they make one. */
@@ -691,6 +729,19 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     constrain(ct, next);
   };
 
+  /** What the picks mark: Offset's first, with the chain it copies. */
+  const marked = (): DrawingItem[] => {
+    const items = picked();
+    const v = view();
+    const first = items[0];
+    if (tool() !== "offset" || first?.kind !== "curve" || !v?.d.curves[first.id]) return items;
+    try {
+      return chainThrough(v.d, v.at, first.id).links.map((l): DrawingItem => ({ kind: "curve", id: l.id }));
+    } catch {
+      return items;
+    }
+  };
+
   /** What the tool would make, dashed while it draws construction curves. */
   const preview = (): Preview | undefined => {
     const out = toolPreview();
@@ -715,7 +766,7 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
       }),
       points: Object.values(p0.points),
       cursor: undefined,
-      picked: picked(),
+      picked: marked(),
       dimension: undefined,
       written: 0,
     };
@@ -913,9 +964,17 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     deleteSelected() {
       const s = mode.selected();
       if (!s) return false;
-      // A projection that the build made goes without what is drawn on it; one that is broken with it.
       const v = view();
       const code = mode.code();
+      // A chain goes in one change; its projected curves, as built, without what is drawn on them.
+      const chain = mode.chain();
+      if (chain.length && code) {
+        const built = chain.some((id) => code.projections.has(id)) && v && current() && chain.every((id) => v.d.curves[id]);
+        const ok = built ? modify((c) => removeCurves(v.d, v.at, c, chain)) : write((c) => ({ edits: deleteEdits(c, chain.map((id): DrawingItem => ({ kind: "curve", id }))) }));
+        if (ok) mode.select(undefined);
+        return ok;
+      }
+      // A projection that the build made goes without what is drawn on it; one that is broken with it.
       const projection = s.kind === "curve" ? (code?.projections.has(s.id) ? s.id : undefined) : s.kind === "point" && code ? projectionOf(code, s.id) : undefined;
       const ok = projection !== undefined && v?.d.curves[projection] && current() ? modify(() => detach(v.d, v.at, projection)) : write((c) => ({ edits: deleteEdits(c, s) }));
       if (ok) mode.select(undefined);
@@ -928,7 +987,11 @@ export function createSketchTools(o: { editor: Editor; mode: SketchMode; checkpo
     },
     toggleConstruction() {
       const s = mode.selected();
-      if (s?.kind === "curve") return write((code) => ({ edits: constructionEdits(code, s.id) }));
+      if (s?.kind === "curve") {
+        // A chain's curves all become what the one selected isn't.
+        const now = !!view()?.d.curves[s.id]?.construction;
+        return write((code) => ({ edits: mode.curves().flatMap((id) => (!!view()?.d.curves[id]?.construction === now ? constructionEdits(code, id) : [])) }));
+      }
       if (s) return false;
       setDrawConstruction(!drawConstruction());
       return true;
