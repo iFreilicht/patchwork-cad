@@ -120,8 +120,11 @@ test("Trim, Extend, Fillet, Offset and Mirror change the drawing", async ({ page
   await expect(overlay(page).locator(".cad-sketch__preview-curve")).toHaveCount(5);
   await clickAt(page, [-7, 1]);
   source = await built(page, /offset\(\{ \w+: "left", /);
-  const distance = palette(page).getByRole("textbox", { name: /^offset\(/ });
+  // One field for the distance, labelled with the first copy, not the call's pairs.
+  const distance = palette(page).getByRole("textbox", { name: /^offset\("\w+"(, …)?\)$/ });
   await expect(distance).toBeFocused();
+  await expect(palette(page).locator('[data-option="selected"] code')).toHaveText(/^offset\("\w+", …\)$/);
+  await expect(palette(page).locator('[data-option="selected"]')).not.toContainText('"left"');
   await page.keyboard.type("0.5");
   await page.keyboard.press("Enter");
   await built(page, /offset\(\{[^}]+\}, 0\.5, \{ at: \[/);

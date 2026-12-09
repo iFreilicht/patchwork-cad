@@ -5,7 +5,7 @@
  * view, a point's position or a dimension's value to edit; and Finish Sketch.
  */
 import { For, Show } from "solid-js";
-import { constraintCode, isDimension } from "@patchwork-cad/features/drawing";
+import { constraintLabel, isDimension } from "@patchwork-cad/features/drawing";
 import type { DrawingItem } from "../../model/drawing.ts";
 import type { FeatureEntry } from "../../model/timeline.ts";
 import { DimensionValue, PointFields, ProjectionRefs } from "./DrawingFields.tsx";
@@ -76,7 +76,7 @@ export function SketchPalette(props: { editor: Editor; entry: FeatureEntry; sele
               {(c) => (
                 <>
                   <span>
-                    <code>{constraintCode(c())}</code>
+                    <code>{constraintLabel(c())}</code>
                     <Show when={statusOf() && statusOf() !== "ok"}> {statusOf()}</Show>
                   </span>
                   <Show when={isDimension(c()) && s().kind === "constraint" && s()} keyed>

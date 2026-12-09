@@ -4,7 +4,7 @@
  * palette has for what is selected in the view (SketchPalette.tsx).
  */
 import { For, Show } from "solid-js";
-import { constraintCode, isDimension } from "@patchwork-cad/features/drawing";
+import { constraintCode, constraintLabel, isDimension } from "@patchwork-cad/features/drawing";
 import { coordinateEdit, deleteEdits, drawingCode, idArguments, valueEdit } from "../../model/drawing.ts";
 import { ensureImports, usedFunctions } from "../../model/splice.ts";
 import type { FeatureEntry } from "../../model/timeline.ts";
@@ -64,7 +64,7 @@ export function DimensionValue(props: { editor: Editor; entry: FeatureEntry; ind
   };
   const solved = () => props.entry.trace?.drawing?.solution?.constraints[props.index]?.value;
   // Empty, it is driven: shown with its value as solved.
-  return <ExpressionInput label={constraintCode(constraint() ?? { kind: "distance", refs: [] })} value={value()} placeholder={solved() === undefined ? "" : `(${+solved()!.toFixed(3)})`} allowEmpty disabled={props.disabled || !same()} focus={!!props.focus} onFocused={() => props.onFocused?.()} onLeave={props.onLeave} onCommit={(t) => same() && editDrawing(props.editor, props.entry.name, t, (c) => valueEdit(c, props.index, refs(), t, driven()))} />;
+  return <ExpressionInput label={constraintLabel(constraint() ?? { kind: "distance", refs: [] })} value={value()} placeholder={solved() === undefined ? "" : `(${+solved()!.toFixed(3)})`} allowEmpty disabled={props.disabled || !same()} focus={!!props.focus} onFocused={() => props.onFocused?.()} onLeave={props.onLeave} onCommit={(t) => same() && editDrawing(props.editor, props.entry.name, t, (c) => valueEdit(c, props.index, refs(), t, driven()))} />;
 }
 
 /**
@@ -119,7 +119,7 @@ export function DrawingFields(props: { editor: Editor; entry: FeatureEntry; disa
         <For each={dimensions()}>
           {(index) => (
             <label class="cad-editor__subfield">
-              <code>{constraintCode(drawing()?.constraints[index] ?? { kind: "distance", refs: [] })}</code>
+              <code>{constraintLabel(drawing()?.constraints[index] ?? { kind: "distance", refs: [] })}</code>
               <DimensionValue editor={props.editor} entry={props.entry} index={index} disabled={props.disabled} />
             </label>
           )}

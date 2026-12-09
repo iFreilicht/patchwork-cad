@@ -3,7 +3,7 @@
  * library from their positions as written, compared with their exact solutions on the branch drawn.
  */
 import { beforeAll, describe, expect, test } from "vitest";
-import { angle, arc, branchChanges, collinear, diameter, distance, drag, equal, fix, freedom, horizontal, horizontalDistance, line, midpoint, on, parallel, perpendicular, radius, solveDrawing, solverBroken, symmetric, tangent, vertical, verticalDistance, circleCurve as circle, type Drawing, type DrawingConstraint, type Point, type Solution } from "../src/drawing.ts";
+import { angle, arc, branchChanges, collinear, constraintCode, constraintLabel, diameter, distance, drag, equal, fix, freedom, horizontal, horizontalDistance, line, midpoint, offset, on, parallel, perpendicular, radius, solveDrawing, solverBroken, symmetric, tangent, vertical, verticalDistance, circleCurve as circle, type Drawing, type DrawingConstraint, type Point, type Solution } from "../src/drawing.ts";
 import { loadGCS } from "./oc.ts";
 
 beforeAll(loadGCS);
@@ -151,6 +151,15 @@ describe("solving", () => {
       seen.add(JSON.stringify(solveDrawing(d)));
     }
     expect(seen.size).toBe(1);
+  });
+});
+
+describe("labels", () => {
+  test("a dimension's label is its code, an offset's its first copy, however many curves it has", () => {
+    expect(constraintLabel(distance("o", "a"))).toBe(constraintCode(distance("o", "a")));
+    expect(constraintLabel(offset({ inner: "front" }, 2))).toBe('offset("inner")');
+    expect(constraintLabel(offset({ inner1: "front", inner2: "right", inner3: "back" }, 2))).toBe('offset("inner1", …)');
+    expect(constraintCode(offset({ inner1: "front", inner2: "right" }, 2))).toBe('offset({ "inner1": "front", "inner2": "right" })');
   });
 });
 

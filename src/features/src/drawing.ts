@@ -262,6 +262,9 @@ const fmt = (c: DrawingConstraint) =>
 /** A constraint as code without its value, e.g. `distance("o", "a")`: what diagnoses and the editor name it by. */
 export const constraintCode = fmt;
 
+/** A constraint's code with an offset's first copy only, e.g. `offset("inner1", …)`: what labels a dimension's field, where an offset's code is as long as it has curves. */
+export const constraintLabel = (c: DrawingConstraint) => (c.kind === "offset" ? `offset(${c.refs.length ? JSON.stringify(c.refs[0]) : ""}${c.refs.length > 2 ? ", …" : ""})` : fmt(c));
+
 /** A solved coordinate on a grid of 1e-9, far finer than OCCT's 1e-7 and coarser than PlaneGCS's noise; never -0. */
 const rounded = (x: number) => Math.round(x * 1e9) / 1e9 + 0;
 
