@@ -19,8 +19,8 @@ beforeAll(async () => {
 });
 
 /** A model of one sketch with this profile, in a function of parameters, importing the profile's own function only. */
-const model = (profile: string, imports = "sketch, plane, rect") => `import { ${imports} } from "@patchwork-cad/features";
-export default function main({ x, w, d, r, corner }) {
+const model = (profile: string, imports = "sketch, plane, rect", params = "x, w, d, r, corner") => `import { ${imports} } from "@patchwork-cad/features";
+export default function main({ ${params} }) {
   const sketch1 = sketch({
     plane: plane("XY"),
     profile: ${profile},
@@ -30,8 +30,8 @@ export default function main({ x, w, d, r, corner }) {
 `;
 
 /** What the dialog writes where the profile is: the model's code afterwards. */
-function converted(profile: string, imports?: string): string {
-  const source = model(profile, imports);
+function converted(profile: string, imports?: string, params?: string): string {
+  const source = model(profile, imports, params);
   const a = analyze(source);
   return applyToText(source, drawingEdits(a.calls.find((c) => c.type === "sketch")!, a, source));
 }
@@ -41,9 +41,11 @@ function evaluated(source: string, params: Record<string, unknown> = {}): librar
   const a = analyze(source);
   const code = drawingCode(a.calls.find((c) => c.type === "sketch")!, a);
   expect(code).toBeDefined();
-  const names = { ...library, circle: library.circleCurve };
+  // As the module binds them: the library's functions by the names they are imported as, which `main`'s parameters hide.
+  const imports = [...a.imports].map(([local, imported]) => [local, imported === "circle" ? library.circleCurve : (library as Record<string, unknown>)[imported]] as const);
   const values = { x: 0, w: 0, d: 0, r: 0, corner: [0, 0], ...params };
-  return new Function(...Object.keys(values), ...Object.keys(names), `return ${source.slice(code!.call.start, code!.call.end)};`)(...Object.values(values), ...Object.values(names)) as library.Drawing;
+  const inside = new Function(...imports.map(([local]) => local), `return function (${Object.keys(values).join(", ")}) { return ${source.slice(code!.call.start, code!.call.end)}; };`)(...imports.map(([, f]) => f)) as (...args: unknown[]) => library.Drawing;
+  return inside(...Object.values(values));
 }
 
 /** The drawing solved, which must work without redundant or conflicting constraints. */
@@ -66,7 +68,7 @@ describe("a rectangle", () => {
     const after = converted("rect({ from: [2, 3], to: [22, 13] })");
     expect(after).toContain("    profile: drawing({\n      points: {\n        o: [2, 3],\n");
     expect(after).toContain("      ],\n    }),\n  });");
-    expect(after).toMatch(/import \{[^}]*\bdrawing\b[^}]*\bline\b[^}]*\} from "@patchwork-cad\/features"/);
+    expect(after).toContain('import { sketch, plane, rect, line, fix, horizontal, vertical, distance, drawing } from "@patchwork-cad/features";');
     const code = drawingCode(analyze(after).calls.find((c) => c.type === "sketch")!, analyze(after))!;
     expect([...code.points.keys()]).toEqual(["o", "a", "b", "c"]);
     expect([...code.curves.keys()]).toEqual(["front", "right", "back", "left"]);
@@ -149,6 +151,38 @@ describe("points", () => {
     expect(library.loosePoints({ ...d, solution: s })).toEqual({ o: [0, 0], a: [21, 5] });
     expect(after).not.toContain("curves");
     expect(after).not.toContain("constraints");
+  });
+});
+
+describe("a name the model binds otherwise", () => {
+  test("a parameter radius doesn't hide the function the converted circle calls: it is imported as radius_", () => {
+    const after = converted("circle({ center: [0, 0], radius })", "sketch, plane, circle", "radius");
+    expect(after).toContain('import { sketch, plane, circle, fix, radius as radius_, drawing } from "@patchwork-cad/features";');
+    expect(after).toContain('radius_("c", radius),');
+    expect(after).toContain('c: circle("o", radius),');
+    expect(solved(after, { radius: 7 }).s.radii["c"]).toBeCloseTo(7, 9);
+  });
+
+  test("parameters distance and line hide neither a converted rectangle's dimensions nor its sides", () => {
+    const after = converted("rect({ from: [0, 0], to: [distance, line] })", "sketch, plane, rect", "distance, line");
+    expect(after).toContain('import { sketch, plane, rect, line as line_, fix, horizontal, vertical, distance as distance_, drawing } from "@patchwork-cad/features";');
+    expect(after).toContain('distance_("o", "a", distance)');
+    expect(after).toContain('front: line_("o", "a")');
+    expect(lines(after, { distance: 6, line: 2 })["right"]).toEqual([[6, 0], [6, 2]]);
+  });
+
+  test("a new drawing, which a profile that isn't converted becomes, calls them by the same names", () => {
+    const after = converted('text("Text", { size: 10 })', "sketch, plane, text", "distance, fix");
+    expect(after).toContain('distance_("o", "a", 40, { at: [20, -6] })');
+    expect(after).toContain('fix_("o")');
+    solved(after, { distance: 1, fix: 1 });
+  });
+
+  test("a function imported under another name keeps it, and nothing is imported twice", () => {
+    const after = converted("circle({ center: [0, 0], radius: 3 })", "sketch, plane, circle, radius as rad", "radius");
+    expect(after).toContain('rad("c", 3),');
+    expect(after).not.toContain("radius_");
+    solved(after, { radius: 1 });
   });
 });
 

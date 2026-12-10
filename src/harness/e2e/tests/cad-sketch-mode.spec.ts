@@ -398,9 +398,10 @@ test("the sketch mode looks at an edited sketch's drawing, and at the face a new
   expect(await framed(page, top)).toBe(true);
 });
 
-/** A rectangle and a circle, each extruded. */
+/** A rectangle and a circle whose radius is a parameter named like the library's function that dimensions it, each extruded. */
 const RECT_AND_CIRCLE = `import { sketch, plane, rect, circle, extrude } from "@patchwork-cad/features";
-export default function main() {
+export const defaultParams = { radius: 6 };
+export default function main({ radius }) {
   const sketch1 = sketch({
     plane: plane("XY"),
     profile: rect({ from: [10, 5], to: [50, 35] }),
@@ -408,7 +409,7 @@ export default function main() {
   const block = extrude({ sketch: sketch1, distance: 8 });
   const sketch2 = sketch({
     plane: plane("XY"),
-    profile: circle({ center: [80, 20], radius: 6 }),
+    profile: circle({ center: [80, 20], radius }),
   });
   const pin = extrude({ sketch: sketch2, distance: 12 });
   return { block, pin };
@@ -444,7 +445,7 @@ test("a rectangle or a circle becomes a drawing that keeps its shape, from the d
   await expect(status(page)).toContainText("Fully constrained");
   await finishSketch(page);
 
-  // Edit in sketch converts the circle and enters the mode on it, where it is fixed at its centre, its radius dimensioned.
+  // Edit in sketch converts the circle and enters the mode on it, where it is fixed at its centre, its radius dimensioned: by `radius as radius_`, as the parameter `radius` hides the function.
   await timelineEntry(page, "sketch2").click();
   await expect(footer).toHaveText(["Edit code", "Edit in sketch", "Delete"]);
   await dialog(page).getByRole("button", { name: "Edit in sketch" }).click();
@@ -453,8 +454,9 @@ test("a rectangle or a circle becomes a drawing that keeps its shape, from the d
   await expect(status(page)).toContainText("Fully constrained");
   const converted = await modelSource(page);
   expect(converted).toContain("o: [80, 20],");
-  expect(converted).toContain('c: circle("o", 6),');
-  expect(converted).toContain('radius("c", 6),');
+  expect(converted).toContain('c: circle("o", radius),');
+  expect(converted).toContain('radius_("c", radius),');
+  expect(converted).toContain("radius as radius_");
   await finishSketch(page);
   await expect(timelineEntry(page, "pin")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
   await expect(page.locator(".cad-model__warning")).toHaveCount(0);

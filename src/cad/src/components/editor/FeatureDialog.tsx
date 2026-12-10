@@ -7,7 +7,7 @@ import { paramRole } from "../../model/deps.ts";
 import { at, calleeName, keys, span, stringValue, type Step } from "../../model/nodes.ts";
 import { convertedProfile, drawingEdits } from "../../model/drawing.ts";
 import { DrawingFields } from "./DrawingFields.tsx";
-import { addToReturn, elements, ensureImports, removeElement, removeProp, removeProps, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions, type Edit } from "../../model/splice.ts";
+import { addToReturn, elements, ensureImports, importedCode, removeElement, removeProp, removeProps, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions, type Edit } from "../../model/splice.ts";
 import { sketchVariable } from "./regions.ts";
 import { operationEdits } from "./operation.ts";
 import type { FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
@@ -910,7 +910,11 @@ function ProfileField(props: FieldProps) {
     </label>
   );
   const replaceProfile = (code: string) =>
-    props.editor.editOpen((call, analysis, source) => (code === PROFILES["drawing"] ? drawingEdits(call, analysis, source, props.name) : [...setProp(call, props.name, code), ...ensureImports(analysis, usedFunctions(code))]));
+    props.editor.editOpen((call, analysis, source) => {
+      if (code === PROFILES["drawing"]) return drawingEdits(call, analysis, source, props.name);
+      const imported = importedCode(analysis, code);
+      return [...setProp(call, props.name, imported.code), ...imported.edits];
+    });
   const segments = () => keys(node());
   return (
     <div class="cad-editor__profile">

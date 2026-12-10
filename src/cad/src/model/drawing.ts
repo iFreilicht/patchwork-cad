@@ -6,7 +6,7 @@
 import type { ArrayExpression, CallExpression, Expression, ObjectExpression, Property, SpreadElement } from "acorn";
 import { propertyKey, type Analysis, type FeatureCall, type Span } from "./analyze.ts";
 import { calleeName } from "./nodes.ts";
-import { ensureImports, indentOf, setProp, usedFunctions, type Edit } from "./splice.ts";
+import { indentOf, libraryNames, setProp, type Edit } from "./splice.ts";
 
 /** An item of a drawing: a point or curve by id, or a constraint by its index in the list. */
 export type DrawingItem = { kind: "point" | "curve"; id: string } | { kind: "constraint"; index: number };
@@ -206,6 +206,10 @@ export function coordinateEdit(code: DrawingCode, id: string, k: number, text: s
   return element ? [{ start: element.start, end: element.end, text }] : [];
 }
 
+/** The name a library function is called by in generated code: its own, unless the model binds that otherwise (`libraryNames`). */
+type Library = (name: string) => string;
+const own: Library = (name) => name;
+
 /** A drawing's sections as code: each point, curve and constraint as `id: code` or `code`; an empty section isn't written. */
 interface Written {
   points?: readonly (readonly [string, string])[];
@@ -214,7 +218,7 @@ interface Written {
 }
 
 /** A drawing's code with each point, curve and constraint on a line of its own, so that concurrent edits of different ones merge (research/28). */
-function writeDrawing(indent: string, { points = [], curves = [], constraints = [] }: Written): string {
+function writeDrawing(indent: string, { points = [], curves = [], constraints = [] }: Written, f: Library): string {
   const i1 = `${indent}  `;
   const i2 = `${indent}    `;
   const section = (name: Section, items: readonly string[]) => {
@@ -222,20 +226,20 @@ function writeDrawing(indent: string, { points = [], curves = [], constraints = 
     return items.length ? [`${i1}${name}: ${open}`, ...items.map((item) => `${i2}${item},`), `${i1}${close},`] : [];
   };
   const lines = [...section("points", points.map(([id, p]) => `${printKey(id)}: ${p}`)), ...section("curves", curves.map(([id, c]) => `${printKey(id)}: ${c}`)), ...section("constraints", constraints)];
-  return lines.length ? ["drawing({", ...lines, `${indent}})`].join("\n") : "drawing()";
+  return lines.length ? [`${f("drawing")}({`, ...lines, `${indent}})`].join("\n") : `${f("drawing")}()`;
 }
 
 /** A new drawing's code, a dimensioned rectangle, each point, curve and constraint on its own line. */
-export function sampleDrawing(indent: string): string {
-  return writeDrawing(indent, {
-    points: [["o", "[0, 0]"], ["a", "[40, 0]"], ["b", "[40, 24]"], ["c", "[0, 24]"]],
-    curves: [["front", 'line("o", "a")'], ["right", 'line("a", "b")'], ["back", 'line("b", "c")'], ["left", 'line("c", "o")']],
-    constraints: ['fix("o")', 'horizontal("front")', 'horizontal("back")', 'vertical("left")', 'vertical("right")', 'distance("o", "a", 40, { at: [20, -6] })', 'distance("a", "b", 24, { at: [46, 12] })'],
-  });
+export function sampleDrawing(indent: string, f: Library = own): string {
+  const { curves, constraints } = rectangle(f);
+  return writeDrawing(indent, { points: [["o", "[0, 0]"], ["a", "[40, 0]"], ["b", "[40, 24]"], ["c", "[0, 24]"]], curves, constraints: [...constraints, `${f("distance")}("o", "a", 40, { at: [20, -6] })`, `${f("distance")}("a", "b", 24, { at: [46, 12] })`] }, f);
 }
 
-/** The profiles that "Edit in sketch" converts into a drawing (research/28, "Existing profiles"). */
-export const CONVERTIBLE = ["rect", "circle", "polygon", "points"] as const;
+/** The curves and constraints that make a rectangle on points `o`, `a`, `b`, `c`, but for its two dimensions. */
+const rectangle = (f: Library) => ({
+  curves: [["front", `${f("line")}("o", "a")`], ["right", `${f("line")}("a", "b")`], ["back", `${f("line")}("b", "c")`], ["left", `${f("line")}("c", "o")`]] as const,
+  constraints: [`${f("fix")}("o")`, `${f("horizontal")}("front")`, `${f("horizontal")}("back")`, `${f("vertical")}("left")`, `${f("vertical")}("right")`],
+});
 
 /**
  * The `drawing(…)` that a `rect`, `circle`, `polygon` or `points` profile converts into, or
@@ -245,7 +249,7 @@ export const CONVERTIBLE = ["rect", "circle", "polygon", "points"] as const;
  * by dimensions, `distance("o", "a", x1 - x0)`; the points of a polygon and of `points` are free,
  * which is what they are.
  */
-export function convertedProfile(profile: Expression | undefined, source: string, indent: string): string | undefined {
+export function convertedProfile(profile: Expression | undefined, source: string, indent: string, f: Library = own): string | undefined {
   const name = calleeName(profile);
   const arg = profile?.type === "CallExpression" ? profile.arguments[0] : undefined;
   if (!name || arg?.type !== "ObjectExpression" || profile?.type !== "CallExpression" || profile.arguments.length !== 1) return undefined;
@@ -264,13 +268,14 @@ export function convertedProfile(profile: Expression | undefined, source: string
   // Only plain properties: a spread or a computed key has no id to keep.
   const plain = arg.properties.every((p) => p.type === "Property" && !p.computed && propertyKey(p) !== undefined);
   if (name === "rect") {
-    const [f, t] = [place(property("from")), place(property("to"))];
-    if (!f || !t) return undefined;
+    const [from, to] = [place(property("from")), place(property("to"))];
+    if (!from || !to) return undefined;
+    const { curves, constraints } = rectangle(f);
     return writeDrawing(indent, {
-      points: [["o", `[${f[0]!.code}, ${f[1]!.code}]`], ["a", `[${t[0]!.code}, ${f[1]!.code}]`], ["b", `[${t[0]!.code}, ${t[1]!.code}]`], ["c", `[${f[0]!.code}, ${t[1]!.code}]`]],
-      curves: [["front", 'line("o", "a")'], ["right", 'line("a", "b")'], ["back", 'line("b", "c")'], ["left", 'line("c", "o")']],
-      constraints: ['fix("o")', 'horizontal("front")', 'horizontal("back")', 'vertical("left")', 'vertical("right")', `distance("o", "a", ${sub(t[0]!, f[0]!)})`, `distance("a", "b", ${sub(t[1]!, f[1]!)})`],
-    });
+      points: [["o", `[${from[0]!.code}, ${from[1]!.code}]`], ["a", `[${to[0]!.code}, ${from[1]!.code}]`], ["b", `[${to[0]!.code}, ${to[1]!.code}]`], ["c", `[${from[0]!.code}, ${to[1]!.code}]`]],
+      curves,
+      constraints: [...constraints, `${f("distance")}("o", "a", ${sub(to[0]!, from[0]!)})`, `${f("distance")}("a", "b", ${sub(to[1]!, from[1]!)})`],
+    }, f);
   }
   if (name === "circle") {
     const [center, radius, id] = [place(property("center")), property("radius"), property("id")];
@@ -280,21 +285,21 @@ export function convertedProfile(profile: Expression | undefined, source: string
     const point = JSON.stringify(middle);
     return writeDrawing(indent, {
       points: [[middle, `[${center[0]!.code}, ${center[1]!.code}]`]],
-      curves: [[given, `circle(${point}, ${text(radius)})`]],
-      constraints: [`fix(${point})`, `radius(${JSON.stringify(given)}, ${text(radius)})`],
-    });
+      curves: [[given, `${f("circle")}(${point}, ${text(radius)})`]],
+      constraints: [`${f("fix")}(${point})`, `${f("radius")}(${JSON.stringify(given)}, ${text(radius)})`],
+    }, f);
   }
   if (!plain || (name !== "polygon" && name !== "points")) return undefined;
   const entries = arg.properties.map((p) => [propertyKey(p)!, text((p as Property).value)] as const);
-  if (name === "points") return entries.length ? writeDrawing(indent, { points: entries }) : undefined;
+  if (name === "points") return entries.length ? writeDrawing(indent, { points: entries }, f) : undefined;
   if (entries.length < 3) return undefined;
   // The segments keep their ids, which a point can't share: a segment runs from its point to the next one's.
   const taken = new Set(entries.map(([id]) => id));
   const at = entries.map(() => freshId(taken, "p"));
   return writeDrawing(indent, {
     points: entries.map(([, p], i) => [at[i]!, p] as const),
-    curves: entries.map(([id], i) => [id, `line(${JSON.stringify(at[i])}, ${JSON.stringify(at[(i + 1) % at.length])})`] as const),
-  });
+    curves: entries.map(([id], i) => [id, `${f("line")}(${JSON.stringify(at[i])}, ${JSON.stringify(at[(i + 1) % at.length])})`] as const),
+  }, f);
 }
 
 /** The edits that make a sketch's profile a drawing: the rectangle, circle, polygon or points it is as they are, else a new one (research/28, "Existing profiles"). */
@@ -302,8 +307,12 @@ export function drawingEdits(call: FeatureCall, analysis: Analysis, source: stri
   const profile = call.props?.find((p) => p.key === param)?.node;
   // Its lines go where the property that holds it is written, as the code around it is.
   const indent = indentOf(source, profile?.start ?? call.span.start);
-  const text = convertedProfile(profile, source, indent) ?? sampleDrawing(indent);
-  return [...setProp(call, param, text), ...ensureImports(analysis, usedFunctions(text))];
+  // Called by the names the model has for the library's functions: a parameter `radius` takes `radius`'s.
+  const written = (f: Library) => convertedProfile(profile, source, indent, f) ?? sampleDrawing(indent, f);
+  const used = new Set<string>();
+  written((name) => (used.add(name), name));
+  const names = libraryNames(analysis, [...used]);
+  return [...setProp(call, param, written((name) => names.local.get(name) ?? name)), ...names.edits];
 }
 
 /** An expression's code as an operand: parenthesized unless it is a name, a number or a member of one. */

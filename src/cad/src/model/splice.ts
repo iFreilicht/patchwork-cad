@@ -185,6 +185,16 @@ export function libraryNames(analysis: Analysis, names: readonly string[]): { lo
 export const callingBy = (code: string, local: ReadonlyMap<string, string>): string =>
   [...local].reduce((text, [name, alias]) => (alias === name ? text : text.replace(new RegExp(`(^|[^.\\w$])${name}(?=\\s*\\()`, "g"), `$1${alias}`)), code);
 
+/**
+ * Code the editor generated, calling the library by the names the model has for its functions
+ * (`libraryNames`), and the import it needs: a parameter `radius` of `main` doesn't make a generated
+ * `radius(…)` call it. Not for code that holds what a user wrote, whose calls are its own.
+ */
+export function importedCode(analysis: Analysis, code: string): { code: string; edits: Edit[] } {
+  const names = libraryNames(analysis, usedFunctions(code));
+  return { code: callingBy(code, names.local), edits: names.edits };
+}
+
 /** Library functions a piece of generated code calls, so that they can be imported. */
 export const usedFunctions = (code: string): string[] => [
   ...["sketch", "extrude", "revolve", "sweep", "loft", "fillet", "chamfer", "shell", "draft", "offsetFace", "combine", "move", "rotate", "mirror", "split", "hole", "thread", "rib", "emboss", "linearPattern", "circularPattern", "instancePattern", "offsetPlane", "anglePlane", "pointsPlane", "pointsAxis", "planesAxis", "decal", "plane", "rect", "circle", "polygon", "polyline", "svg", "edge", "any", "ref"].filter((f) => new RegExp(`(^|[^.\\w$])${f}\\b`).test(code)),
@@ -281,9 +291,10 @@ export function setReturned(returned: { node: Expression; outputs: Out[] }, outs
 /** Inserts `const name = code;` as the last feature of `main`, before its `return`, which changes by `effect`; `declared` is what it declares if not `name` alone, e.g. `{ above, below }`, `name` being the first. */
 export function insertFeature(source: string, analysis: Analysis, name: string, code: string, effect: InsertEffect, declared = name): Edit[] {
   if (!analysis.main) return [];
-  const edits: Edit[] = [...ensureImports(analysis, usedFunctions(code))];
+  const imported = importedCode(analysis, code);
+  const edits: Edit[] = [...imported.edits];
   const ret = analysis.main.statements.at(-1);
-  const statement = `const ${declared} = ${code};`;
+  const statement = `const ${declared} = ${imported.code};`;
   if (ret?.type === "ReturnStatement") {
     edits.push({ start: ret.start, end: ret.start, text: `${statement}\n${indentOf(source, ret.start)}` });
     const returned = returnedOutputs(analysis);
@@ -460,7 +471,8 @@ export function insertStatementAt(source: string, analysis: Analysis, tl: Timeli
       ? [{ start: close, end: close, text: `${indent}return ${printReturn(shows.map((name) => ({ key: undefined, name })))};\n` }]
       : [];
   // The return's edit first: where both are at the closing brace, the statement goes before it.
-  return [...ensureImports(analysis, usedFunctions(text)), ...shown, { start: at, end: at, text: `${indent}${text}\n` }];
+  const imported = importedCode(analysis, text);
+  return [...imported.edits, ...shown, { start: at, end: at, text: `${indent}${imported.code}\n` }];
 }
 
 /** Where code goes that is inserted before entry `position`: the start of its line, or of the return's line at the end. */
@@ -492,7 +504,8 @@ export function insertFeatureAt(source: string, analysis: Analysis, tl: Timeline
   const at = insertionPoint(source, analysis, tl, position);
   if (at === undefined) return [];
   const g = graph(analysis, tl);
-  const edits: Edit[] = [...ensureImports(analysis, usedFunctions(code)), { start: at, end: at, text: `${indentOf(source, tl.entries[position]!.span.start)}const ${declared} = ${code};\n` }];
+  const imported = importedCode(analysis, code);
+  const edits: Edit[] = [...imported.edits, { start: at, end: at, text: `${indentOf(source, tl.entries[position]!.span.start)}const ${declared} = ${imported.code};\n` }];
   const returned = returnedOutputs(analysis);
   if (effect.consumes) {
     // A feature in a chain of bodies doesn't use a sketch, so there is none to hide.

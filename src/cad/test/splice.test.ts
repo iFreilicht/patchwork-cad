@@ -191,6 +191,23 @@ test("generated code imports the library functions it calls, `text` only where i
   expect(usedFunctions("move({ body: b, x: step * 2 })")).toEqual(["move"]);
 });
 
+test("generated code calls the library by the names the model has for it: a parameter scale doesn't hide scale()", () => {
+  const source = `import { sketch, plane, circle, extrude } from "@patchwork-cad/features";
+export const defaultParams = { scale: 2 };
+export default function main({ scale }) {
+  const sketch1 = sketch({ plane: plane("XY"), profile: circle({ center: [0, 0], radius: scale }) });
+  const extrude1 = extrude({ sketch: sketch1, distance: 4 });
+  return { extrude1 };
+}
+`;
+  const out = edit(source, (a) => insertFeature(source, a, "scale1", "scale({ body: extrude1, factor: 2 })", { shows: true, consumes: "extrude1" }));
+  expect(out).toContain("const scale1 = scale_({ body: extrude1, factor: 2 });");
+  expect(out).toContain('import { sketch, plane, circle, extrude, scale as scale_ } from "@patchwork-cad/features";');
+  // Where nothing hides it, it is called by its own name.
+  const free = edit(source.replace("{ scale }", "{ size }").replace("radius: scale", "radius: size"), (a) => insertFeature(source, a, "scale1", "scale({ body: extrude1, factor: 2 })", { shows: true, consumes: "extrude1" }));
+  expect(free).toContain("const scale1 = scale({ body: extrude1, factor: 2 });");
+});
+
 test("a library function the model binds otherwise, e.g. a parameter angle, is imported and called by another name", () => {
   const source = `import { sketch, plane, drawing, line, radius as r } from "@patchwork-cad/features";
 export const defaultParams = { angle: 30, line_: 1 };
