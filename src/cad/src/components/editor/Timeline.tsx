@@ -127,6 +127,9 @@ function ScriptItem(props: { entry: ScriptEntry; states: BuildStates | undefined
 /** Pixels a pointer moves before a press on an entry becomes a drag. */
 const DRAG_THRESHOLD = 5;
 
+/** Pixels a wheel that reports lines scrolls by per line. */
+const LINE_PIXELS = 16;
+
 /** The marker's drawing (an SVG of the head and stem) in pixels per SVG unit; its stem is 2 units wide. */
 const MARKER_SCALE = 1.5;
 const MARKER_SIZE = { width: 8 * MARKER_SCALE, height: 23.333 * MARKER_SCALE };
@@ -541,6 +544,15 @@ export function Timeline(props: {
     event.preventDefault();
   };
 
+  /** A wheel's vertical turn scrolls the timeline sideways; a sideways one, e.g. a touchpad's, already does. */
+  const wheelSideways = (event: WheelEvent) => {
+    if (!nav || event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX) || nav.scrollWidth <= nav.clientWidth) return;
+    // Lines and pages, as a mouse wheel reports them in Firefox, are not pixels.
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? LINE_PIXELS : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? nav.clientWidth : 1;
+    event.preventDefault();
+    nav.scrollLeft += event.deltaY * unit;
+  };
+
   const markerKeys: Record<string, (at: number) => number> = {
     ArrowLeft: (at) => Math.max(0, at - 1),
     ArrowRight: (at) => Math.min(count() + 1, at + 1),
@@ -663,6 +675,7 @@ export function Timeline(props: {
         ref={(el) => {
           nav = el;
           el.addEventListener("click", swallowClick, true);
+          el.addEventListener("wheel", wheelSideways, { passive: false });
         }}
       >
         {/* By position: entries are new objects after every change, and their buttons should stay. */}

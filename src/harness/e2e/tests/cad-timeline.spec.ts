@@ -224,6 +224,30 @@ test("a drop line shows where an entry goes, on either side of the marker", asyn
   await expect(page.locator(".cad-model__notice")).toHaveText("chamfer1 can't move before notch, which it uses.");
 });
 
+test("the wheel over the timeline scrolls it sideways", async ({ users }) => {
+  const [a] = await users(1);
+  if (!a) throw new Error("users(1) returned no user");
+  const { page } = a;
+  await page.setViewportSize({ width: 600, height: 560 });
+  await openM1(page);
+  const nav = page.locator(".cad-editor__timeline");
+  const scrollLeft = () => nav.evaluate((el) => el.scrollLeft);
+  expect(await nav.evaluate((el) => el.scrollWidth > el.clientWidth), "the timeline overflows").toBe(true);
+  expect(await scrollLeft()).toBe(0);
+
+  const box = (await nav.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 120);
+  await expect.poll(scrollLeft).toBeGreaterThan(0);
+  const right = await scrollLeft();
+  await page.mouse.wheel(0, -60);
+  await expect.poll(scrollLeft).toBeLessThan(right);
+  // A touchpad's sideways scroll is left to the browser.
+  const before = await scrollLeft();
+  await page.mouse.wheel(40, 0);
+  await expect.poll(scrollLeft).toBeGreaterThan(before);
+});
+
 test("the marker's drawing is anchored to its slot and reaches the timeline's top edge", async ({ users }) => {
   const [a] = await users(1);
   if (!a) throw new Error("users(1) returned no user");
