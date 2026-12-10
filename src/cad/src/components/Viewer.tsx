@@ -17,6 +17,7 @@ import { regionDirection, ViewCube, type Region } from "./ViewCube.ts";
 import { iconElement } from "./icons.tsx";
 import { createDecalImages, decalGeometry } from "./decals.ts";
 import { DOCUMENT_FRAME, DOCUMENT_PX, measureFramesAsLaidOut, presetCamera, scaleCamera, storedCamera } from "./documentCanvases.ts";
+import { takeViewportInput } from "./viewportInput.ts";
 import type { DocumentCamera } from "../types.ts";
 
 export type EntityKind = "face" | "edge";
@@ -473,6 +474,8 @@ export function Viewer(props: ViewerProps) {
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     const controls = new OrbitControls<THREE.PerspectiveCamera | THREE.OrthographicCamera>(camera, renderer.domElement);
+    // Over what is drawn on the view too, which its parent holds (the editor's stage, the viewer's or an embed's).
+    onCleanup(takeViewportInput({ root: container.parentElement ?? container, canvas, controls }));
 
     // Bodies in a grey between the background and the text, lit from the camera, so that the shading
     // follows it and edges in the text colour read on every face (research/14-edge-contrast.md).
