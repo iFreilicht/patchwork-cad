@@ -397,3 +397,65 @@ test("the sketch mode looks at an edited sketch's drawing, and at the face a new
   await expect(viewer).toHaveAttribute("data-turning", "false");
   expect(await framed(page, top)).toBe(true);
 });
+
+/** A rectangle and a circle, each extruded. */
+const RECT_AND_CIRCLE = `import { sketch, plane, rect, circle, extrude } from "@patchwork-cad/features";
+export default function main() {
+  const sketch1 = sketch({
+    plane: plane("XY"),
+    profile: rect({ from: [10, 5], to: [50, 35] }),
+  });
+  const block = extrude({ sketch: sketch1, distance: 8 });
+  const sketch2 = sketch({
+    plane: plane("XY"),
+    profile: circle({ center: [80, 20], radius: 6 }),
+  });
+  const pin = extrude({ sketch: sketch2, distance: 12 });
+  return { block, pin };
+}
+`;
+
+test("a rectangle or a circle becomes a drawing that keeps its shape, from the dialog's profile kind or its Edit in sketch, and is edited in the sketch mode", async ({ page }) => {
+  await bootToFrame(page);
+  await createModel(page);
+  await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
+  await setModelSource(page, RECT_AND_CIRCLE, "replace");
+  await expect(timelineEntry(page, "pin")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+  const footer = dialog(page).locator(".cad-editor__dialog-footer").getByRole("button");
+
+  // A drawing chosen as the rectangle's profile is that rectangle, not a new one: its corners, its sides' names and its dimensions.
+  await timelineEntry(page, "sketch1").click();
+  await expect(footer).toHaveText(["Edit code", "Edit in sketch", "Delete"]);
+  await chooseField(page, "Profile kind", "drawing");
+  await expect.poll(() => modelSource(page)).toContain('distance("a", "b", 30)');
+  const source = await modelSource(page);
+  expect(source).toContain("o: [10, 5],");
+  expect(source).toContain("b: [50, 35],");
+  expect(source).toContain('front: line("o", "a"),');
+  expect(source).toContain('distance("o", "a", 40),');
+  expect(source).toMatch(/import \{[^}]*\bdrawing\b[^}]*\} from "@patchwork-cad\/features"/);
+  await expect(footer).toHaveText(["Edit code", "Edit Sketch", "Delete"]);
+  await expect(timelineEntry(page, "block")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+  await dialog(page).getByRole("button", { name: "Edit Sketch" }).click();
+  await expect(editorView(page)).toHaveAttribute("data-sketching", "sketch1");
+  await expect(item(page, "curve:front")).toHaveClass(/cad-sketch__curve--fixed/, { timeout: 30_000 });
+  await expect(item(page, "constraint:5").locator("text")).toHaveText("40");
+  await expect(item(page, "constraint:6").locator("text")).toHaveText("30");
+  await expect(status(page)).toContainText("Fully constrained");
+  await finishSketch(page);
+
+  // Edit in sketch converts the circle and enters the mode on it, where it is fixed at its centre, its radius dimensioned.
+  await timelineEntry(page, "sketch2").click();
+  await expect(footer).toHaveText(["Edit code", "Edit in sketch", "Delete"]);
+  await dialog(page).getByRole("button", { name: "Edit in sketch" }).click();
+  await expect(editorView(page)).toHaveAttribute("data-sketching", "sketch2");
+  await expect(item(page, "curve:c")).toHaveClass(/cad-sketch__curve--fixed/, { timeout: 30_000 });
+  await expect(status(page)).toContainText("Fully constrained");
+  const converted = await modelSource(page);
+  expect(converted).toContain("o: [80, 20],");
+  expect(converted).toContain('c: circle("o", 6),');
+  expect(converted).toContain('radius("c", 6),');
+  await finishSketch(page);
+  await expect(timelineEntry(page, "pin")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
+  await expect(page.locator(".cad-model__warning")).toHaveCount(0);
+});

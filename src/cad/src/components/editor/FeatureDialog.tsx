@@ -5,9 +5,9 @@ import type { RefDiagnostic } from "@patchwork-cad/features/runtime";
 import { propertyKey, type Analysis, type FeatureCall } from "../../model/analyze.ts";
 import { paramRole } from "../../model/deps.ts";
 import { at, calleeName, keys, span, stringValue, type Step } from "../../model/nodes.ts";
-import { sampleDrawing } from "../../model/drawing.ts";
+import { convertedProfile, drawingEdits } from "../../model/drawing.ts";
 import { DrawingFields } from "./DrawingFields.tsx";
-import { addToReturn, elements, ensureImports, indentOf, removeElement, removeProp, removeProps, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions, type Edit } from "../../model/splice.ts";
+import { addToReturn, elements, ensureImports, removeElement, removeProp, removeProps, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions, type Edit } from "../../model/splice.ts";
 import { sketchVariable } from "./regions.ts";
 import { operationEdits } from "./operation.ts";
 import type { FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
@@ -893,6 +893,11 @@ const PROFILES: Record<string, string> = {
   drawing: "drawing()",
 };
 
+/** "Edit in sketch": the sketch's profile becomes a drawing, which the sketch mode then edits. */
+function editInSketch(editor: Editor, sketch: string): void {
+  if (editor.editOpen((call, analysis, source) => drawingEdits(call, analysis, source))) editor.setSketching(sketch);
+}
+
 /** The sketch's profile: rectangle, circle or polygon, each value an expression. */
 function ProfileField(props: FieldProps) {
   const node = () => propNode(props.entry.call, props.name);
@@ -905,10 +910,7 @@ function ProfileField(props: FieldProps) {
     </label>
   );
   const replaceProfile = (code: string) =>
-    props.editor.editOpen((call, analysis, source) => {
-      const text = code === PROFILES["drawing"] ? sampleDrawing(indentOf(source, call.span.start)) : code;
-      return [...setProp(call, props.name, text), ...ensureImports(analysis, usedFunctions(text))];
-    });
+    props.editor.editOpen((call, analysis, source) => (code === PROFILES["drawing"] ? drawingEdits(call, analysis, source, props.name) : [...setProp(call, props.name, code), ...ensureImports(analysis, usedFunctions(code))]));
   const segments = () => keys(node());
   return (
     <div class="cad-editor__profile">
@@ -1427,6 +1429,11 @@ export function FeatureDialog(props: { editor: Editor; entry: FeatureEntry; onEd
         <Show when={props.entry.type === "sketch" && calleeName(propNode(props.entry.call, "profile")) === "drawing"}>
           <button class="cad-editor__button" disabled={disabled() || !props.entry.trace} onClick={() => props.editor.setSketching(props.entry.name)}>
             Edit Sketch
+          </button>
+        </Show>
+        <Show when={props.entry.type === "sketch" && convertedProfile(propNode(props.entry.call, "profile"), props.editor.source(), "")}>
+          <button class="cad-editor__button" disabled={disabled()} title="Convert the profile to a drawing that keeps its shape and its segments' names, and edit it in the sketch mode" onClick={() => editInSketch(props.editor, props.entry.name)}>
+            Edit in sketch
           </button>
         </Show>
         <EditDocuments editor={props.editor} documents={props.documents} />

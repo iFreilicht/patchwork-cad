@@ -5,7 +5,8 @@
  */
 import type { ArrayExpression, CallExpression, Expression, ObjectExpression, Property, SpreadElement } from "acorn";
 import { propertyKey, type Analysis, type FeatureCall, type Span } from "./analyze.ts";
-import { indentOf, type Edit } from "./splice.ts";
+import { calleeName } from "./nodes.ts";
+import { ensureImports, indentOf, setProp, usedFunctions, type Edit } from "./splice.ts";
 
 /** An item of a drawing: a point or curve by id, or a constraint by its index in the list. */
 export type DrawingItem = { kind: "point" | "curve"; id: string } | { kind: "constraint"; index: number };
@@ -136,6 +137,10 @@ export function itemAt(code: DrawingCode, offset: number): DrawingItem | undefin
   return undefined;
 }
 
+/** The number a number literal, possibly negated, is. */
+const literal = (e: Expression | SpreadElement | null | undefined): number | undefined =>
+  e?.type === "Literal" && typeof e.value === "number" ? e.value : e?.type === "UnaryExpression" && e.operator === "-" && e.argument.type === "Literal" && typeof e.argument.value === "number" ? -e.argument.value : undefined;
+
 /** A coordinate as the editor writes it: to 1e-4, without trailing zeros (research/28, "Dragging"). */
 export const printNumber = (x: number): string => String(Math.round(x * 1e4) / 1e4 + 0);
 
@@ -146,7 +151,6 @@ export const printNumber = (x: number): string => String(Math.round(x * 1e4) / 1
  */
 export function positionEdits(code: DrawingCode, source: string, points: Readonly<Record<string, readonly number[]>>, radii: Readonly<Record<string, number>>): Edit[] {
   const edits: Edit[] = [];
-  const literal = (e: Expression | SpreadElement | null | undefined) => e?.type === "Literal" && typeof e.value === "number" ? e.value : e?.type === "UnaryExpression" && e.operator === "-" && e.argument.type === "Literal" && typeof e.argument.value === "number" ? -e.argument.value : undefined;
   for (const [id, p] of Object.entries(points)) {
     const written = code.points.get(id);
     if (!written || written.node.type !== "ArrayExpression") continue;
@@ -202,36 +206,108 @@ export function coordinateEdit(code: DrawingCode, id: string, k: number, text: s
   return element ? [{ start: element.start, end: element.end, text }] : [];
 }
 
-/** A new drawing's code, a dimensioned rectangle, each point, curve and constraint on its own line, so that concurrent edits of different ones merge (research/28). */
-export function sampleDrawing(indent: string): string {
+/** A drawing's sections as code: each point, curve and constraint as `id: code` or `code`; an empty section isn't written. */
+interface Written {
+  points?: readonly (readonly [string, string])[];
+  curves?: readonly (readonly [string, string])[];
+  constraints?: readonly string[];
+}
+
+/** A drawing's code with each point, curve and constraint on a line of its own, so that concurrent edits of different ones merge (research/28). */
+function writeDrawing(indent: string, { points = [], curves = [], constraints = [] }: Written): string {
   const i1 = `${indent}  `;
   const i2 = `${indent}    `;
-  return [
-    "drawing({",
-    `${i1}points: {`,
-    `${i2}o: [0, 0],`,
-    `${i2}a: [40, 0],`,
-    `${i2}b: [40, 24],`,
-    `${i2}c: [0, 24],`,
-    `${i1}},`,
-    `${i1}curves: {`,
-    `${i2}front: line("o", "a"),`,
-    `${i2}right: line("a", "b"),`,
-    `${i2}back: line("b", "c"),`,
-    `${i2}left: line("c", "o"),`,
-    `${i1}},`,
-    `${i1}constraints: [`,
-    `${i2}fix("o"),`,
-    `${i2}horizontal("front"),`,
-    `${i2}horizontal("back"),`,
-    `${i2}vertical("left"),`,
-    `${i2}vertical("right"),`,
-    `${i2}distance("o", "a", 40, { at: [20, -6] }),`,
-    `${i2}distance("a", "b", 24, { at: [46, 12] }),`,
-    `${i1}],`,
-    `${indent}})`,
-  ].join("\n");
+  const section = (name: Section, items: readonly string[]) => {
+    const [open, close] = name === "constraints" ? ["[", "]"] : ["{", "}"];
+    return items.length ? [`${i1}${name}: ${open}`, ...items.map((item) => `${i2}${item},`), `${i1}${close},`] : [];
+  };
+  const lines = [...section("points", points.map(([id, p]) => `${printKey(id)}: ${p}`)), ...section("curves", curves.map(([id, c]) => `${printKey(id)}: ${c}`)), ...section("constraints", constraints)];
+  return lines.length ? ["drawing({", ...lines, `${indent}})`].join("\n") : "drawing()";
 }
+
+/** A new drawing's code, a dimensioned rectangle, each point, curve and constraint on its own line. */
+export function sampleDrawing(indent: string): string {
+  return writeDrawing(indent, {
+    points: [["o", "[0, 0]"], ["a", "[40, 0]"], ["b", "[40, 24]"], ["c", "[0, 24]"]],
+    curves: [["front", 'line("o", "a")'], ["right", 'line("a", "b")'], ["back", 'line("b", "c")'], ["left", 'line("c", "o")']],
+    constraints: ['fix("o")', 'horizontal("front")', 'horizontal("back")', 'vertical("left")', 'vertical("right")', 'distance("o", "a", 40, { at: [20, -6] })', 'distance("a", "b", 24, { at: [46, 12] })'],
+  });
+}
+
+/** The profiles that "Edit in sketch" converts into a drawing (research/28, "Existing profiles"). */
+export const CONVERTIBLE = ["rect", "circle", "polygon", "points"] as const;
+
+/**
+ * The `drawing(…)` that a `rect`, `circle`, `polygon` or `points` profile converts into, or
+ * undefined where it isn't one of them or isn't written as an object literal. Its segments keep
+ * their ids, so that faces keep their names, and every value its expression, so that it follows
+ * the parameters it did. A rectangle and a circle are fixed at their places and keep their sizes
+ * by dimensions, `distance("o", "a", x1 - x0)`; the points of a polygon and of `points` are free,
+ * which is what they are.
+ */
+export function convertedProfile(profile: Expression | undefined, source: string, indent: string): string | undefined {
+  const name = calleeName(profile);
+  const arg = profile?.type === "CallExpression" ? profile.arguments[0] : undefined;
+  if (!name || arg?.type !== "ObjectExpression" || profile?.type !== "CallExpression" || profile.arguments.length !== 1) return undefined;
+  const text = (e: { start: number; end: number }) => source.slice(e.start, e.end);
+  // A place's coordinates: its elements if written as `[x, y]`, else the expression indexed.
+  const place = (e: Expression | undefined): { code: string; value: number | undefined }[] | undefined => {
+    if (!e) return undefined;
+    if (e.type !== "ArrayExpression") return [0, 1].map((k) => ({ code: `${paren(text(e))}[${k}]`, value: undefined }));
+    const [x, y] = e.elements;
+    return e.elements.length === 2 && x && y && x.type !== "SpreadElement" && y.type !== "SpreadElement" ? [x, y].map((c) => ({ code: text(c), value: literal(c) })) : undefined;
+  };
+  type Coordinate = NonNullable<ReturnType<typeof place>>[number];
+  /** The length from `b` to `a`: a number where both are, else the difference. */
+  const sub = (a: Coordinate, b: Coordinate): string => (a.value !== undefined && b.value !== undefined ? printNumber(Math.abs(a.value - b.value)) : b.value === 0 ? a.code : `${paren(a.code)} - ${paren(b.code)}`);
+  const property = (key: string) => arg.properties.find((p): p is Property => p.type === "Property" && !p.computed && propertyKey(p) === key)?.value as Expression | undefined;
+  // Only plain properties: a spread or a computed key has no id to keep.
+  const plain = arg.properties.every((p) => p.type === "Property" && !p.computed && propertyKey(p) !== undefined);
+  if (name === "rect") {
+    const [f, t] = [place(property("from")), place(property("to"))];
+    if (!f || !t) return undefined;
+    return writeDrawing(indent, {
+      points: [["o", `[${f[0]!.code}, ${f[1]!.code}]`], ["a", `[${t[0]!.code}, ${f[1]!.code}]`], ["b", `[${t[0]!.code}, ${t[1]!.code}]`], ["c", `[${f[0]!.code}, ${t[1]!.code}]`]],
+      curves: [["front", 'line("o", "a")'], ["right", 'line("a", "b")'], ["back", 'line("b", "c")'], ["left", 'line("c", "o")']],
+      constraints: ['fix("o")', 'horizontal("front")', 'horizontal("back")', 'vertical("left")', 'vertical("right")', `distance("o", "a", ${sub(t[0]!, f[0]!)})`, `distance("a", "b", ${sub(t[1]!, f[1]!)})`],
+    });
+  }
+  if (name === "circle") {
+    const [center, radius, id] = [place(property("center")), property("radius"), property("id")];
+    const given = id === undefined ? "c" : id.type === "Literal" && typeof id.value === "string" ? id.value : undefined;
+    if (!center || !radius || given === undefined) return undefined;
+    const middle = given === "o" ? "p1" : "o";
+    const point = JSON.stringify(middle);
+    return writeDrawing(indent, {
+      points: [[middle, `[${center[0]!.code}, ${center[1]!.code}]`]],
+      curves: [[given, `circle(${point}, ${text(radius)})`]],
+      constraints: [`fix(${point})`, `radius(${JSON.stringify(given)}, ${text(radius)})`],
+    });
+  }
+  if (!plain || (name !== "polygon" && name !== "points")) return undefined;
+  const entries = arg.properties.map((p) => [propertyKey(p)!, text((p as Property).value)] as const);
+  if (name === "points") return entries.length ? writeDrawing(indent, { points: entries }) : undefined;
+  if (entries.length < 3) return undefined;
+  // The segments keep their ids, which a point can't share: a segment runs from its point to the next one's.
+  const taken = new Set(entries.map(([id]) => id));
+  const at = entries.map(() => freshId(taken, "p"));
+  return writeDrawing(indent, {
+    points: entries.map(([, p], i) => [at[i]!, p] as const),
+    curves: entries.map(([id], i) => [id, `line(${JSON.stringify(at[i])}, ${JSON.stringify(at[(i + 1) % at.length])})`] as const),
+  });
+}
+
+/** The edits that make a sketch's profile a drawing: the rectangle, circle, polygon or points it is as they are, else a new one (research/28, "Existing profiles"). */
+export function drawingEdits(call: FeatureCall, analysis: Analysis, source: string, param = "profile"): Edit[] {
+  const profile = call.props?.find((p) => p.key === param)?.node;
+  // Its lines go where the property that holds it is written, as the code around it is.
+  const indent = indentOf(source, profile?.start ?? call.span.start);
+  const text = convertedProfile(profile, source, indent) ?? sampleDrawing(indent);
+  return [...setProp(call, param, text), ...ensureImports(analysis, usedFunctions(text))];
+}
+
+/** An expression's code as an operand: parenthesized unless it is a name, a number or a member of one. */
+const paren = (code: string): string => (/^[\w$]+(\.[\w$]+)*$/.test(code) ? code : `(${code})`);
 
 /** Where dimension `index`'s label is written to be, if as numbers: its `{ at: [x, y] }`. */
 export function labelOf(code: DrawingCode, index: number): [number, number] | undefined {
