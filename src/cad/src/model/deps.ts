@@ -11,7 +11,7 @@ import { JOINT_KINDS } from "@patchwork-cad/features/motion";
 /**
  * How an entry uses a name:
  * - `consume`: the body a fillet, chamfer, shell, draft, move, rotation, scale, mirror, pattern or joining/cutting extrude works on (`body:`, `target:`), or the part a joint places
- * - `read`: the body a sketch's plane lies on (`body:` of a sketch), that a copy copies, a joint's base (research/27), or one a feature only measures, e.g. the body of a revolution's axis
+ * - `read`: the body a sketch's plane lies on (`body:` of a sketch) or its drawing projects an edge of (`project(body, …)`, research/28), that a copy copies, a joint's base (research/27), or one a feature only measures, e.g. the body of a revolution's axis
  * - `tool`: a body a combine consumes besides its target (an element of `tools:`), which ends its chain there
  * - `return`: an identifier `main` returns
  * - `hard`: anything else, e.g. `sketch: sketch1`, `notch.side.c` or Custom Script code
@@ -102,7 +102,7 @@ export function bound(pattern: Pattern | null | undefined, out: AnyNode[] = []):
 }
 
 /** Identifiers in binding positions anywhere inside `node`. */
-function bindings(node: AnyNode): Set<AnyNode> {
+export function bindings(node: AnyNode): Set<AnyNode> {
   const out = new Set<AnyNode>();
   const visit = (n: AnyNode) => {
     if (n.type === "VariableDeclarator") for (const id of bound(n.id)) out.add(id);
@@ -169,6 +169,10 @@ export function usesIn(statement: AnyNode, names: Set<string>, visit: (id: AnyNo
   walk(statement, [], new Set());
 }
 
+/** Whether identifier `id`, in `parent`, is the body a drawing projects an edge of: `project(extrude1, …)`. */
+export const isProjected = (analysis: Analysis, id: AnyNode, parent: AnyNode | undefined): boolean =>
+  parent?.type === "CallExpression" && parent.callee.type === "Identifier" && analysis.imports.get(parent.callee.name) === "project" && parent.arguments[0] === id;
+
 export function graph(analysis: Analysis, tl: Timeline): Graph {
   const statements = analysis.main?.statements ?? [];
   const inEntry = (entryIndex: number) => {
@@ -190,6 +194,7 @@ export function graph(analysis: Analysis, tl: Timeline): Graph {
         const inArray = ancestors[ancestors.length - 1]?.type === "ArrayExpression";
         const value = inArray ? ancestors[ancestors.length - 1]! : id;
         const [parent, object, call] = ancestors.slice(inArray ? -4 : -3, inArray ? -1 : undefined).reverse();
+        if (entry.kind === "feature" && entry.type === "sketch" && isProjected(analysis, id, ancestors.at(-1))) role = "read";
         let shorthand: string | undefined;
         let key: string | undefined;
         if (entry.kind === "feature" && parent?.type === "Property" && parent.value === value && !parent.computed && parent.key.type === "Identifier" && object?.type === "ObjectExpression" && call?.type === "CallExpression" && call.start === entry.call.span.start && call.arguments[0] === object) {

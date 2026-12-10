@@ -60,7 +60,7 @@ const UNUSED = "\nUnused: no later feature uses its result, and the model doesn'
 type ItemProps = JSX.ButtonHTMLAttributes<HTMLButtonElement> & Record<`data-${string}`, string | undefined>;
 
 /** A feature statement. Selecting it opens its dialog; a body() (research/11) has no form. */
-function FeatureItem(props: { entry: FeatureEntry; states: BuildStates | undefined; item: ItemProps; onSelect: () => void }) {
+function FeatureItem(props: { entry: FeatureEntry; states: BuildStates | undefined; item: ItemProps; onSelect: () => void; onOpen: () => void }) {
   const label = () => schemas[props.entry.type].label;
   const names = () => props.entry.names.join(", ");
   const trace = () => live(props.entry.trace, props.states, props.entry.trace?.name ?? props.entry.name);
@@ -75,6 +75,7 @@ function FeatureItem(props: { entry: FeatureEntry; states: BuildStates | undefin
       data-build={buildState(props.entry, props.states)}
       title={`${label()} ${names()}${trace()?.message ? `\n${trace()!.message}` : ""}${trace()?.unused ? UNUSED : ""}${took(props.entry.trace)}`}
       onClick={() => props.onSelect()}
+      onDblClick={() => props.onOpen()}
     >
       <span class="cad-editor__glyph">
         <CadIcon name={schemas[props.entry.type].icon} />
@@ -672,7 +673,7 @@ export function Timeline(props: {
               <Match when={renaming()?.index === index && renaming()} keyed>
                 {(r) => <RenameField editor={editor} index={index} from={r.from} onDone={() => endRename(index)} />}
               </Match>
-              <Match when={entry().kind === "feature" && (entry() as FeatureEntry)}>{(e) => <FeatureItem entry={e()} states={editor.buildStates()} item={item(index)} onSelect={() => selectEntry(index, true)} />}</Match>
+              <Match when={entry().kind === "feature" && (entry() as FeatureEntry)}>{(e) => <FeatureItem entry={e()} states={editor.buildStates()} item={item(index)} onSelect={() => selectEntry(index, true)} onOpen={() => e().trace?.drawing && editor.setSketching(e().name)} />}</Match>
               <Match when={entry().kind === "script" && (entry() as ScriptEntry)}>{(e) => <ScriptItem entry={e()} states={editor.buildStates()} item={item(index)} onSelect={() => selectEntry(index, true)} />}</Match>
             </Switch>
           )}

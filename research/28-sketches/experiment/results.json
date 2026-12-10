@@ -1,0 +1,1052 @@
+{
+  "basics": {
+    "loadMs": 7.5,
+    "firstSolveMs": 6,
+    "solveMs": 0.177,
+    "rect": {
+      "status": "ok",
+      "dof": 0,
+      "points": {
+        "o": [
+          0,
+          0
+        ],
+        "a": [
+          40,
+          0
+        ],
+        "b": [
+          40,
+          24
+        ],
+        "c": [
+          0,
+          24
+        ]
+      }
+    },
+    "signed": {
+      "status": "ok",
+      "dof": 0
+    }
+  },
+  "diagnosis": {
+    "underconstrained": {
+      "status": "ok",
+      "dof": 1,
+      "conflicting": [],
+      "redundant": [],
+      "partiallyRedundant": [],
+      "stableOver5Runs": true,
+      "ms": 0.124
+    },
+    "redundant": {
+      "status": "ok",
+      "dof": 0,
+      "conflicting": [],
+      "redundant": [
+        "#6 {\"kind\":\"parallel\",\"a\":\"front\",\"b\":\"back\"}"
+      ],
+      "partiallyRedundant": [],
+      "stableOver5Runs": true,
+      "ms": 0.32
+    },
+    "conflicting": {
+      "status": "failed",
+      "dof": -1,
+      "conflicting": [
+        "#4 {\"kind\":\"distance\",\"a\":\"o\",\"b\":\"a\",\"value\":40}",
+        "#6 {\"kind\":\"distance\",\"a\":\"o\",\"b\":\"a\",\"value\":30}"
+      ],
+      "redundant": [],
+      "partiallyRedundant": [],
+      "stableOver5Runs": true,
+      "ms": 0.232
+    },
+    "redundantChain": {
+      "status": "ok",
+      "dof": -2,
+      "conflicting": [
+        "#0 {\"kind\":\"horizontal\",\"line\":\"front\"}",
+        "#1 {\"kind\":\"horizontal\",\"line\":\"back\"}",
+        "#2 {\"kind\":\"vertical\",\"line\":\"left\"}",
+        "#3 {\"kind\":\"vertical\",\"line\":\"right\"}",
+        "#4 {\"kind\":\"distance\",\"a\":\"o\",\"b\":\"a\",\"value\":40}",
+        "#5 {\"kind\":\"distance\",\"a\":\"a\",\"b\":\"b\",\"value\":24}",
+        "#6 {\"kind\":\"perpendicular\",\"a\":\"front\",\"b\":\"left\"}",
+        "#7 {\"kind\":\"parallel\",\"a\":\"left\",\"b\":\"right\"}"
+      ],
+      "redundant": [],
+      "partiallyRedundant": [],
+      "stableOver5Runs": true,
+      "ms": 0.332
+    },
+    "redundantPerpendicular": {
+      "status": "ok",
+      "dof": 0,
+      "conflicting": [],
+      "redundant": [
+        "#6 {\"kind\":\"perpendicular\",\"a\":\"front\",\"b\":\"left\"}"
+      ],
+      "partiallyRedundant": [],
+      "stableOver5Runs": true,
+      "ms": 0.111
+    },
+    "redundantParallel": {
+      "status": "ok",
+      "dof": 0,
+      "conflicting": [],
+      "redundant": [
+        "#6 {\"kind\":\"parallel\",\"a\":\"left\",\"b\":\"right\"}"
+      ],
+      "partiallyRedundant": [],
+      "stableOver5Runs": true,
+      "ms": 0.108
+    },
+    "sameTwice": {
+      "status": "ok",
+      "dof": 0,
+      "conflicting": [],
+      "redundant": [
+        "#6 {\"kind\":\"distance\",\"a\":\"o\",\"b\":\"a\",\"value\":40}"
+      ],
+      "partiallyRedundant": [],
+      "stableOver5Runs": true,
+      "ms": 0.11
+    }
+  },
+  "branches": {
+    "triangle": {
+      "name": "triangle",
+      "flips": 0,
+      "worstError": 1.5e-10,
+      "rows": [
+        {
+          "step": "sides 30, 30",
+          "direct": {
+            "status": "ok",
+            "error": 3.6e-15
+          },
+          "continued": {
+            "status": "ok",
+            "error": 3.6e-15
+          }
+        },
+        {
+          "step": "sides 25, 25",
+          "direct": {
+            "status": "ok",
+            "error": 1.8e-15
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "sides 21, 21",
+          "direct": {
+            "status": "ok",
+            "error": 1.5e-10
+          },
+          "continued": {
+            "status": "ok",
+            "error": 8.9e-16
+          }
+        },
+        {
+          "step": "sides 20.2, 20.2",
+          "direct": {
+            "status": "ok",
+            "error": 4e-15
+          },
+          "continued": {
+            "status": "ok",
+            "error": 8.9e-16
+          }
+        },
+        {
+          "step": "sides 20.02, 20.02",
+          "direct": {
+            "status": "ok",
+            "error": 3.6e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 9.1e-15
+          }
+        },
+        {
+          "step": "sides 21, 21",
+          "direct": {
+            "status": "ok",
+            "error": 1.5e-10
+          },
+          "continued": {
+            "status": "ok",
+            "error": 5.8e-12
+          }
+        },
+        {
+          "step": "sides 30, 30",
+          "direct": {
+            "status": "ok",
+            "error": 3.6e-15
+          },
+          "continued": {
+            "status": "ok",
+            "error": 2.1e-13
+          }
+        },
+        {
+          "step": "sides 60, 25",
+          "direct": {
+            "status": "ok",
+            "error": 5.2e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 4.6e-11
+          }
+        },
+        {
+          "step": "sides 80, 41",
+          "direct": {
+            "status": "ok",
+            "error": 3.6e-13
+          },
+          "continued": {
+            "status": "ok",
+            "error": 9.1e-12
+          }
+        },
+        {
+          "step": "sides 40, 79",
+          "direct": {
+            "status": "ok",
+            "error": 5.5e-14
+          },
+          "continued": {
+            "status": "ok",
+            "error": 5e-12
+          }
+        },
+        {
+          "step": "sides 30, 30",
+          "direct": {
+            "status": "ok",
+            "error": 3.6e-15
+          },
+          "continued": {
+            "status": "ok",
+            "error": 2.6e-12
+          }
+        }
+      ]
+    },
+    "rectUnsigned": {
+      "name": "rectangle",
+      "flips": 0,
+      "worstError": 0,
+      "rows": [
+        {
+          "step": "width 40",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 10",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 2",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 0.5",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 0.05",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 2",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 40",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 400",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 40",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        }
+      ]
+    },
+    "rectSigned": {
+      "name": "rectangle",
+      "flips": 0,
+      "worstError": 1.8e-16,
+      "rows": [
+        {
+          "step": "width 40",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 10",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 2",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 0.5",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 0.05",
+          "direct": {
+            "status": "ok",
+            "error": 1.8e-16
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 2",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 40",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 400",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "width 40",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        }
+      ]
+    },
+    "slot": {
+      "name": "slot",
+      "flips": 0,
+      "worstError": 0.000064,
+      "rows": [
+        {
+          "step": "length 40, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 0.000025
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0.000025
+          }
+        },
+        {
+          "step": "length 20, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 0.000016
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0.000027
+          }
+        },
+        {
+          "step": "length 10, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 0.000024
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0.000016
+          }
+        },
+        {
+          "step": "length 2, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 0.000022
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0.00003
+          }
+        },
+        {
+          "step": "length 0.2, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 0.000023
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0.000029
+          }
+        },
+        {
+          "step": "length 10, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 0.000024
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0.000024
+          }
+        },
+        {
+          "step": "length 40, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 0.000025
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0.000024
+          }
+        },
+        {
+          "step": "length 40, radius 15",
+          "direct": {
+            "status": "ok",
+            "error": 0.00004
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0.00003
+          }
+        },
+        {
+          "step": "length 40, radius 30",
+          "direct": {
+            "status": "ok",
+            "error": 0.00005
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0.000064
+          }
+        },
+        {
+          "step": "length 40, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 0.000025
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0.000017
+          }
+        },
+        {
+          "step": "length 200, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 0.000018
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0.000021
+          }
+        },
+        {
+          "step": "length 40, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 0.000025
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0.00002
+          }
+        }
+      ]
+    },
+    "slotAt": {
+      "name": "slotAt",
+      "flips": 2,
+      "worstError": 150,
+      "rows": [
+        {
+          "step": "length 40, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 2.1e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 2.1e-11
+          }
+        },
+        {
+          "step": "length 20, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 1e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 6.6e-12
+          }
+        },
+        {
+          "step": "length 10, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 7.2e-13
+          },
+          "continued": {
+            "status": "ok",
+            "error": 1.7e-16
+          }
+        },
+        {
+          "step": "length 2, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 4.2e-16
+          },
+          "continued": {
+            "status": "ok",
+            "error": 2.3e-16
+          }
+        },
+        {
+          "step": "length 0.2, radius 5",
+          "direct": {
+            "status": "failed",
+            "error": 10
+          },
+          "continued": {
+            "status": "ok",
+            "error": 3.3e-15
+          }
+        },
+        {
+          "step": "length 10, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 1.8e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 2.9e-16
+          }
+        },
+        {
+          "step": "length 40, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 2.1e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 4.3e-12
+          }
+        },
+        {
+          "step": "length 40, radius 15",
+          "direct": {
+            "status": "ok",
+            "error": 5.5e-17
+          },
+          "continued": {
+            "status": "ok",
+            "error": 3.6e-15
+          }
+        },
+        {
+          "step": "length 40, radius 30",
+          "direct": {
+            "status": "ok",
+            "error": 4.1e-17
+          },
+          "continued": {
+            "status": "ok",
+            "error": 3.6e-16
+          }
+        },
+        {
+          "step": "length 40, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 2.1e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 1.7e-12
+          }
+        },
+        {
+          "step": "length 200, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 7.3e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 6.3e-11
+          }
+        },
+        {
+          "step": "length 40, radius 5",
+          "direct": {
+            "status": "ok",
+            "error": 2.1e-11
+          },
+          "continued": {
+            "status": "failed",
+            "error": 150
+          }
+        }
+      ]
+    },
+    "belt": {
+      "name": "belt",
+      "flips": 0,
+      "worstError": 4.1e-10,
+      "rows": [
+        {
+          "step": "radii 10, 10",
+          "direct": {
+            "status": "ok",
+            "error": 3.6e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 3.6e-11
+          }
+        },
+        {
+          "step": "radii 10, 30",
+          "direct": {
+            "status": "ok",
+            "error": 8.9e-16
+          },
+          "continued": {
+            "status": "ok",
+            "error": 7.9e-15
+          }
+        },
+        {
+          "step": "radii 10, 50",
+          "direct": {
+            "status": "ok",
+            "error": 7.9e-15
+          },
+          "continued": {
+            "status": "ok",
+            "error": 1e-14
+          }
+        },
+        {
+          "step": "radii 10, 65",
+          "direct": {
+            "status": "ok",
+            "error": 8.8e-15
+          },
+          "continued": {
+            "status": "ok",
+            "error": 3.1e-11
+          }
+        },
+        {
+          "step": "radii 10, 10",
+          "direct": {
+            "status": "ok",
+            "error": 3.6e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 3e-14
+          }
+        },
+        {
+          "step": "radii 30, 5",
+          "direct": {
+            "status": "ok",
+            "error": 5.3e-12
+          },
+          "continued": {
+            "status": "ok",
+            "error": 3.4e-13
+          }
+        },
+        {
+          "step": "radii 55, 5",
+          "direct": {
+            "status": "ok",
+            "error": 4.4e-16
+          },
+          "continued": {
+            "status": "ok",
+            "error": 4.1e-10
+          }
+        },
+        {
+          "step": "radii 10, 10",
+          "direct": {
+            "status": "ok",
+            "error": 3.6e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 4.7e-16
+          }
+        }
+      ]
+    },
+    "hinge": {
+      "name": "hinge",
+      "flips": 0,
+      "worstError": 4.1e-11,
+      "rows": [
+        {
+          "step": "angle 30°",
+          "direct": {
+            "status": "ok",
+            "error": 3.6e-15
+          },
+          "continued": {
+            "status": "ok",
+            "error": 3.6e-15
+          }
+        },
+        {
+          "step": "angle 60°",
+          "direct": {
+            "status": "ok",
+            "error": 2.6e-12
+          },
+          "continued": {
+            "status": "ok",
+            "error": 5.9e-14
+          }
+        },
+        {
+          "step": "angle 90°",
+          "direct": {
+            "status": "ok",
+            "error": 4.4e-13
+          },
+          "continued": {
+            "status": "ok",
+            "error": 5.8e-14
+          }
+        },
+        {
+          "step": "angle 120°",
+          "direct": {
+            "status": "ok",
+            "error": 3.7e-14
+          },
+          "continued": {
+            "status": "ok",
+            "error": 6.2e-14
+          }
+        },
+        {
+          "step": "angle 150°",
+          "direct": {
+            "status": "ok",
+            "error": 5.2e-13
+          },
+          "continued": {
+            "status": "ok",
+            "error": 5.6e-14
+          }
+        },
+        {
+          "step": "angle 179°",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 3.6e-15
+          }
+        },
+        {
+          "step": "angle 181°",
+          "direct": {
+            "status": "ok",
+            "error": 3.6e-15
+          },
+          "continued": {
+            "status": "ok",
+            "error": 1.1e-16
+          }
+        },
+        {
+          "step": "angle 210°",
+          "direct": {
+            "status": "ok",
+            "error": 0
+          },
+          "continued": {
+            "status": "ok",
+            "error": 0
+          }
+        },
+        {
+          "step": "angle 270°",
+          "direct": {
+            "status": "ok",
+            "error": 1.2e-19
+          },
+          "continued": {
+            "status": "ok",
+            "error": 8.4e-23
+          }
+        },
+        {
+          "step": "angle 330°",
+          "direct": {
+            "status": "ok",
+            "error": 4.1e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 4e-15
+          }
+        },
+        {
+          "step": "angle 359°",
+          "direct": {
+            "status": "ok",
+            "error": 3.6e-15
+          },
+          "continued": {
+            "status": "ok",
+            "error": 3.6e-15
+          }
+        },
+        {
+          "step": "angle 30°",
+          "direct": {
+            "status": "ok",
+            "error": 3.6e-15
+          },
+          "continued": {
+            "status": "ok",
+            "error": 5.9e-13
+          }
+        },
+        {
+          "step": "angle -30°",
+          "direct": {
+            "status": "ok",
+            "error": 4.1e-11
+          },
+          "continued": {
+            "status": "ok",
+            "error": 1.8e-15
+          }
+        },
+        {
+          "step": "angle -90°",
+          "direct": {
+            "status": "ok",
+            "error": 1.2e-19
+          },
+          "continued": {
+            "status": "ok",
+            "error": 8.4e-23
+          }
+        }
+      ]
+    }
+  },
+  "performance": {
+    "rects10": {
+      "curves": 40,
+      "constraints": 80,
+      "status": "ok",
+      "dof": 0,
+      "ms": 0.7
+    },
+    "rects25": {
+      "curves": 100,
+      "constraints": 200,
+      "status": "ok",
+      "dof": 0,
+      "ms": 2.96
+    },
+    "rects50": {
+      "curves": 200,
+      "constraints": 400,
+      "status": "ok",
+      "dof": 0,
+      "ms": 14.14
+    },
+    "rects80": {
+      "curves": 320,
+      "constraints": 640,
+      "status": "ok",
+      "dof": 0,
+      "ms": 61.98
+    },
+    "drag25": {
+      "curves": 100,
+      "dof": 100,
+      "medianMs": 1.01,
+      "maxMs": 1.5,
+      "reached": [
+        69.7,
+        39.6
+      ],
+      "otherPointsMovedLastStep": 0,
+      "stillRectangle": true
+    },
+    "drag125": {
+      "curves": 500,
+      "dof": 500,
+      "medianMs": 32.07,
+      "maxMs": 33.07,
+      "reached": [
+        69.7,
+        39.6
+      ],
+      "otherPointsMovedLastStep": 0,
+      "stillRectangle": true
+    }
+  },
+  "determinism": {
+    "sameBits": true,
+    "between": "ok"
+  }
+}

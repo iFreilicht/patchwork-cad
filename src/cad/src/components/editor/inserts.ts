@@ -768,7 +768,7 @@ export function createInserts(props: {
     if (!path.length) return;
     for (const node of path) {
       if (node === element) break;
-      if (node instanceof Element && (node.localName === "patchwork-view" || node.matches("input, textarea, select, [contenteditable], .cad-editor__dialog, .cad-editor__code"))) return;
+      if (node instanceof Element && (node.localName === "patchwork-view" || node.matches("input, textarea, select, [contenteditable], .cad-editor__dialog, .cad-editor__palette, .cad-editor__code"))) return;
     }
     const urls = documentsInText(event.clipboardData?.getData("text/plain") ?? "");
     const first = urls[0];

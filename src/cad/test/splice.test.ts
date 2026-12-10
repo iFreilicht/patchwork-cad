@@ -3,7 +3,7 @@ import * as A from "@automerge/automerge";
 import type { DocHandle } from "@automerge/automerge-repo";
 import { expect, test } from "vitest";
 import { analyze } from "../src/model/analyze.ts";
-import { apply, appendElement, applyToText, deleteFeature, insertFeature, removeProps, resketch, retarget, setProp, usedFunctions, type Edit } from "../src/model/splice.ts";
+import { apply, appendElement, applyToText, callingBy, deleteFeature, insertFeature, libraryNames, removeProps, resketch, retarget, setProp, usedFunctions, type Edit } from "../src/model/splice.ts";
 import { timeline, type FeatureEntry } from "../src/model/timeline.ts";
 import type { FeatureTrace } from "../src/kernel/protocol.ts";
 import type { CadModelDoc } from "../src/types.ts";
@@ -189,6 +189,28 @@ test("generated code imports the library functions it calls, `text` only where i
   expect(usedFunctions("svg(text)")).toEqual(["svg"]);
   expect(usedFunctions("step({ file: bracket })")).toEqual(["step"]);
   expect(usedFunctions("move({ body: b, x: step * 2 })")).toEqual(["move"]);
+});
+
+test("a library function the model binds otherwise, e.g. a parameter angle, is imported and called by another name", () => {
+  const source = `import { sketch, plane, drawing, line, radius as r } from "@patchwork-cad/features";
+export const defaultParams = { angle: 30, line_: 1 };
+export default function main({ angle, line_ }) {
+  const s = sketch({ plane: plane("XY"), profile: drawing() });
+  return anglePlane({ angle: angle * line_ });
+}
+`;
+  const names = libraryNames(analyze(source), ["angle", "line", "radius", "distance", "drawing"]);
+  // Imported ones keep their local names; the parameter `angle` takes `angle`'s; a key `angle:` takes none.
+  expect(Object.fromEntries(names.local)).toEqual({ angle: "angle_", line: "line", radius: "r", distance: "distance", drawing: "drawing" });
+  const text = applyToText(source, names.edits);
+  expect(text).toContain('import { sketch, plane, drawing, line, radius as r, angle as angle_, distance } from "@patchwork-cad/features";');
+  expect(callingBy('angle("l1", "l2", 30, { at: [0, 1] })', names.local)).toBe('angle_("l1", "l2", 30, { at: [0, 1] })');
+  expect(callingBy('radius("a", 2)', names.local)).toBe('r("a", 2)');
+  // Taken by the alias already, the next is numbered; once imported, it is used.
+  const after = libraryNames(analyze(text), ["angle"]);
+  expect([...after.local]).toEqual([["angle", "angle_"]]);
+  expect(after.edits).toEqual([]);
+  expect(Object.fromEntries(libraryNames(analyze(source.replace("line_: 1", "angle_: 1").replace("line_ }", "angle_ }").replace("* line_", "* angle_")), ["angle"]).local)).toEqual({ angle: "angle_2" });
 });
 
 test("several properties go at once, neighbours or not, without edits that overlap", () => {

@@ -186,3 +186,40 @@ test("ignored paths are neither undone nor end an undo run", () => {
   expect(alice.doc()).toEqual({ t: "", meta: { n: 1 } });
   expect(ua.steps.length).toBe(2);
 });
+
+test("an amendment joins the last step however late it comes and wherever it edits; after an undo run, it joins nothing", () => {
+  const { alice, ua } = pair({ t: "a = 1; b = 2;" }, { groupDelayMs: 500 });
+  let now = 0;
+  const um = new UndoManager(alice, { groupDelayMs: 500, now: () => now });
+  ua.destroy();
+  alice.change((d) => A.splice(d, ["t"], 4, 1, "5"));
+  now = 10_000;
+  um.amend();
+  alice.change((d) => A.splice(d, ["t"], 11, 1, "7"));
+  expect(alice.doc().t).toBe("a = 5; b = 7;");
+  expect(um.steps).toHaveLength(1);
+  um.undo();
+  expect(alice.doc().t).toBe("a = 1; b = 2;");
+  um.amend();
+  alice.change((d) => A.splice(d, ["t"], 0, 0, "// "));
+  // The edit, the undo run and the change after it.
+  expect(um.steps).toHaveLength(3);
+});
+
+test("after an amendment, typing on where it was typed joins the step, wherever the amendment edited", () => {
+  const { alice, ua } = pair({ t: "p = [40, 0]; w = 4;" });
+  ua.destroy();
+  let now = 0;
+  const um = new UndoManager(alice, { groupDelayMs: 500, now: () => now });
+  alice.change((d) => A.splice(d, ["t"], 17, 1, "45"));
+  now = 300;
+  // Written back before what is typed, longer than it was.
+  um.amend();
+  alice.change((d) => A.splice(d, ["t"], 5, 2, "45.25"));
+  now = 600;
+  alice.change((d) => A.splice(d, ["t"], 22, 0, "0"));
+  expect(alice.doc().t).toBe("p = [45.25, 0]; w = 450;");
+  expect(um.steps).toHaveLength(1);
+  um.undo();
+  expect(alice.doc().t).toBe("p = [40, 0]; w = 4;");
+});

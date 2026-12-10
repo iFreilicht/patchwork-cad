@@ -3,7 +3,7 @@
  * hovers and collaborators' highlights on a copy stay on the copy and don't reach the original.
  */
 import type { Page } from "@playwright/test";
-import { CAD_MODULES, cadView, createModel, dialog, docPathWith, editorView, entities, hideSidebars, isVisible, modelSource, pickNear, setModelSource, timelineEntry, toolbarButton, type Entity } from "../cad.ts";
+import { CAD_MODULES, cadView, createModel, dialog, docPathWith, editorView, entities, finishSketch, hideSidebars, isVisible, modelSource, pickNear, setModelSource, timelineEntry, toolbarButton, type Entity } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
 import { bootToFrame } from "../ui.ts";
 
@@ -147,8 +147,9 @@ test("the edges decide a chamfer's body, one per feature, until they are removed
   await toolbarButton(page, "Sketch").click();
   await expect(dialog(page).locator('.cad-editor__field[data-param="body"]')).toHaveCount(0);
   await expect(on()).toHaveCount(0);
-  await dialog(page).locator('.cad-editor__field[data-param="plane"]').getByRole("button", { name: "Select faces" }).click();
+  // A new sketch asks for its plane, and enters the sketch mode once it is picked.
   await pickNear(page, "face", [30, 20, 8], "extrude1");
+  await finishSketch(page);
   await expect.poll(() => modelSource(page)).toMatch(/sketch\(\{ plane: extrude1\.end, .*body: extrude1 \}\)/);
   await expect(on()).toHaveText("extrude1");
   await dialog(page).locator('.cad-editor__field[data-param="plane"]').getByRole("button", { name: "Select faces" }).click();

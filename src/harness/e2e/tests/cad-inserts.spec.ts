@@ -9,7 +9,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { CAD_MODULES, createModel, dialog, docUrl, editorView, modelSource, openCode, setModelSource, timelineEntry } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
-import { bootToFrame, pressMod } from "../ui.ts";
+import { bootToFrame, hideContextSidebar, pressMod } from "../ui.ts";
 import { centre, drag, pngBytes, sidebarDocuments, sidebarEntry, type Repo } from "../documents.ts";
 
 test.use({ siteModules: CAD_MODULES });
@@ -23,7 +23,7 @@ async function open(page: Page, source: string) {
   await createModel(page);
   await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
   // The document sidebar stays, where documents are dragged from; the context sidebar would leave the editor little room.
-  await page.getByRole("button", { name: "Hide context sidebar", exact: true }).click();
+  await hideContextSidebar(page);
   await setModelSource(page, source, "replace");
   await expect(timelineEntry(page, "extrude1")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
   // Changes within 500 ms of each other are one undo step (research/16): the tests' first drop may come sooner than a person's.

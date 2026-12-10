@@ -55,6 +55,19 @@
   --cad-icon-a3: color-mix(in oklch, #057f45 85%, var(--cad-model-fg));
 }
 
+/* The sketch's constraints in red, construction in orange, as in SolidCraft. */
+.cad-icon[data-accent="constraint"] {
+  --cad-icon-a1: color-mix(in oklch, #c1685f 35%, var(--cad-model-bg));
+  --cad-icon-a2: color-mix(in oklch, #c1685f 90%, var(--cad-model-fg));
+  --cad-icon-a3: color-mix(in oklch, #ca473d 85%, var(--cad-model-fg));
+}
+
+.cad-icon[data-accent="construction"] {
+  --cad-icon-a1: color-mix(in oklch, #b8741f 35%, var(--cad-model-bg));
+  --cad-icon-a2: color-mix(in oklch, #b8741f 90%, var(--cad-model-fg));
+  --cad-icon-a3: color-mix(in oklch, #9c5600 85%, var(--cad-model-fg));
+}
+
 .cad-model {
   /* For popovers, e.g. a face's comments in the viewer. */
   position: relative;
@@ -526,7 +539,8 @@
   font-size: 12px;
 }
 
-.cad-editor__dialog {
+.cad-editor__dialog,
+.cad-editor__palette {
   position: absolute;
   /* Over the pins in the view. */
   z-index: 2;
@@ -2183,4 +2197,302 @@
 }
 .cad-model__viewer[data-dragging] > canvas {
   cursor: grabbing;
+}
+
+/* ---------- the sketch mode (research/28, "The sketch mode") ---------- */
+
+.cad-editor__toolbar[data-tab="sketch"] {
+  background: color-mix(in oklch, var(--cad-model-accent), var(--cad-model-bg) 88%);
+}
+
+.cad-editor__tab {
+  align-self: center;
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.cad-editor__button--primary {
+  border-color: var(--cad-model-accent-text);
+  color: var(--cad-model-accent-text);
+}
+
+/* A tool's icon before its label, e.g. Finish Sketch. */
+.cad-editor__toolbar .cad-editor__button--primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cad-editor__dimensions {
+  display: grid;
+  gap: 4px;
+}
+
+/* Over the view, in its cell of the stage; only what is drawn takes the pointer, the rest orbits as the view does. */
+.cad-editor__stage > .cad-sketch {
+  grid-area: 1 / 1;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  /* Fully constrained in the foreground colour, underconstrained in the accent, construction dashed, conflicting red, as in Fusion. */
+  --cad-sketch-fixed: var(--cad-model-fg);
+  --cad-sketch-free: var(--cad-model-accent-text);
+  --cad-sketch-construction: var(--cad-model-warning);
+  --cad-sketch-projected: color-mix(in oklch, #9b4dca 85%, var(--cad-model-fg));
+  --cad-sketch-conflicting: var(--cad-model-danger);
+  --cad-sketch-hover: color-mix(in oklch, var(--cad-model-accent), transparent 55%);
+  --cad-sketch-selected: color-mix(in oklch, var(--cad-model-accent), transparent 25%);
+}
+
+.cad-sketch__curve {
+  --stroke: var(--cad-sketch-fixed);
+}
+
+.cad-sketch__curve--free {
+  --stroke: var(--cad-sketch-free);
+}
+
+.cad-sketch__curve--construction {
+  --stroke: var(--cad-sketch-construction);
+}
+
+.cad-sketch__curve--projected {
+  --stroke: var(--cad-sketch-projected);
+}
+
+.cad-sketch__curve--conflicting {
+  --stroke: var(--cad-sketch-conflicting);
+}
+
+.cad-sketch__stroke {
+  fill: none;
+  stroke: var(--stroke);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.cad-sketch__curve--construction .cad-sketch__stroke {
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+
+.cad-sketch__halo {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+
+.cad-sketch__curve--hovered .cad-sketch__halo {
+  stroke: var(--cad-sketch-hover);
+}
+
+.cad-sketch__curve--selected .cad-sketch__halo {
+  stroke: var(--cad-sketch-selected);
+}
+
+.cad-sketch__hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+  cursor: move;
+}
+
+.cad-sketch__point {
+  pointer-events: all;
+  cursor: move;
+}
+
+.cad-sketch__point-hit {
+  fill: transparent;
+}
+
+.cad-sketch__point-dot {
+  fill: var(--cad-sketch-fixed);
+  stroke: var(--cad-sketch-fixed);
+  stroke-width: 1.5;
+}
+
+/* Free points are hollow. */
+.cad-sketch__point--free .cad-sketch__point-dot {
+  fill: var(--cad-model-bg);
+  stroke: var(--cad-sketch-free);
+}
+
+.cad-sketch__point--projected .cad-sketch__point-dot {
+  fill: var(--cad-sketch-projected);
+  stroke: var(--cad-sketch-projected);
+}
+
+.cad-sketch__point--conflicting .cad-sketch__point-dot {
+  fill: var(--cad-sketch-conflicting);
+  stroke: var(--cad-sketch-conflicting);
+}
+
+.cad-sketch__point--hovered .cad-sketch__point-hit {
+  fill: var(--cad-sketch-hover);
+}
+
+.cad-sketch__point--selected .cad-sketch__point-hit {
+  fill: var(--cad-sketch-selected);
+}
+
+.cad-sketch__glyph {
+  pointer-events: all;
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.cad-sketch__glyph rect {
+  fill: var(--cad-model-panel);
+  stroke: var(--cad-model-border);
+}
+
+.cad-sketch__glyph text {
+  fill: var(--cad-model-fg);
+}
+
+.cad-sketch__glyph--hovered rect {
+  stroke: var(--cad-model-accent-text);
+}
+
+.cad-sketch__glyph--selected rect {
+  fill: var(--cad-model-accent);
+  stroke: var(--cad-model-accent);
+}
+
+.cad-sketch__glyph--selected text {
+  fill: var(--cad-model-bg);
+}
+
+.cad-sketch__glyph--redundant rect {
+  stroke: var(--cad-model-warning);
+}
+
+.cad-sketch__glyph--conflicting rect {
+  fill: var(--cad-sketch-conflicting);
+  stroke: var(--cad-sketch-conflicting);
+}
+
+.cad-sketch__glyph--conflicting text {
+  fill: var(--cad-model-bg);
+}
+
+.cad-sketch__dimension {
+  --dimension: var(--cad-model-fg);
+}
+
+.cad-sketch__dimension--driven {
+  --dimension: var(--cad-model-muted);
+}
+
+.cad-sketch__dimension--conflicting {
+  --dimension: var(--cad-sketch-conflicting);
+}
+
+.cad-sketch__dimension--hovered,
+.cad-sketch__dimension--selected {
+  --dimension: var(--cad-model-accent-text);
+}
+
+.cad-sketch__dimension-line {
+  fill: none;
+  stroke: var(--dimension);
+  stroke-width: 1;
+}
+
+.cad-sketch__arrow {
+  fill: var(--dimension);
+}
+
+.cad-sketch__label {
+  pointer-events: all;
+  cursor: move;
+  font-size: 11px;
+}
+
+.cad-sketch__label rect {
+  fill: var(--cad-model-bg);
+  stroke: var(--dimension);
+  stroke-width: 1;
+}
+
+.cad-sketch__dimension--selected .cad-sketch__label rect {
+  stroke-width: 2;
+}
+
+.cad-sketch__label text {
+  fill: var(--dimension);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A tool in use (research/28, "Drawing and constraining"): a crosshair, and what it would make drawn dashed in the accent. */
+.cad-editor__stage:has(> .cad-sketch--tool) .cad-model__viewer > canvas,
+.cad-sketch--tool .cad-sketch__point,
+.cad-sketch--tool .cad-sketch__hit,
+.cad-sketch--tool .cad-sketch__label {
+  cursor: crosshair;
+}
+
+.cad-sketch__preview {
+  pointer-events: none;
+}
+
+/* While the model's edges are picked to project, what is drawn lets presses and hovers through to them. */
+.cad-sketch--through * {
+  pointer-events: none;
+}
+
+/* With Shift, Ctrl or ⌘ held, presses go through what is drawn to the view, which pans with them. */
+.cad-sketch--pan .cad-sketch__point,
+.cad-sketch--pan .cad-sketch__hit,
+.cad-sketch--pan .cad-sketch__label,
+.cad-sketch--pan .cad-sketch__glyph {
+  pointer-events: none;
+}
+
+.cad-sketch__preview-curve {
+  fill: none;
+  stroke: var(--cad-sketch-free);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+
+.cad-sketch__preview-curve--construction {
+  stroke: var(--cad-sketch-construction);
+}
+
+/* What Trim would take out. */
+.cad-sketch__preview-curve--gone {
+  stroke: var(--cad-sketch-conflicting);
+  stroke-width: 3;
+  stroke-dasharray: none;
+}
+
+.cad-sketch__preview-point {
+  fill: var(--cad-model-panel);
+  stroke: var(--cad-sketch-free);
+  stroke-width: 1.5;
+}
+
+.cad-sketch__cursor > circle {
+  fill: var(--cad-sketch-free);
+}
+
+.cad-sketch__cursor rect {
+  fill: var(--cad-model-panel);
+  stroke: var(--cad-sketch-free);
+}
+
+.cad-sketch__cursor text {
+  fill: var(--cad-sketch-free);
+  font-size: 10px;
+}
+
+.cad-sketch__dimension--preview {
+  opacity: 0.8;
 }

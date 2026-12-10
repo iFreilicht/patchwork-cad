@@ -6,7 +6,7 @@
 import type { Page } from "@playwright/test";
 import { CAD_MODULES, createModel, dialog, editorView, entities, modelSource, setModelSource, timelineEntry, toolbarButton } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
-import { bootToFrame } from "../ui.ts";
+import { bootToFrame, hideContextSidebar } from "../ui.ts";
 
 test.use({ siteModules: CAD_MODULES });
 
@@ -24,7 +24,7 @@ async function open(page: Page) {
   await bootToFrame(page);
   await createModel(page);
   await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
-  await page.getByRole("button", { name: "Hide context sidebar", exact: true }).click();
+  await hideContextSidebar(page);
   await setModelSource(page, PLATE, "replace");
   await expect(timelineEntry(page, "plate")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
   await expect.poll(() => entities(page, "face").then((f) => f.length), { timeout: 60_000 }).toBeGreaterThan(0);
@@ -44,7 +44,7 @@ test("a sketch's profile can be text, in the editor's fonts; its dialog types it
   await expect(dialog(page)).toHaveAttribute("data-feature", "sketch2");
   await dialog(page).getByLabel("Profile kind", { exact: true }).selectOption("text");
   await expect.poll(() => modelSource(page)).toContain('const sketch2 = sketch({ plane: plane("XY"), profile: text("Text", { size: 10 }) });');
-  expect(await modelSource(page)).toMatch(/import \{ sketch, plane, rect, extrude, text \} from "@patchwork-cad\/features";/);
+  expect(await modelSource(page)).toMatch(/import \{ sketch, plane, rect, extrude, drawing, text \} from "@patchwork-cad\/features";/);
   await expect(timelineEntry(page, "sketch2")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
   await expect(dialog(page).locator(".cad-editor__problem")).toHaveCount(0);
   // About as tall as Liberation Sans's capitals, 0.688 em; the e dips a little below the baseline.
@@ -58,6 +58,8 @@ test("a sketch's profile can be text, in the editor's fonts; its dialog types it
   await expect.poll(() => modelSource(page)).toContain('profile: text("AB\\nC", { size: 10, font: "Liberation Mono" })');
   await dialog(page).getByLabel("Bold", { exact: true }).check();
   await expect.poll(() => modelSource(page)).toContain('font: "Liberation Mono", bold: true })');
+  // Once built: Liberation Mono's lines are lower than Liberation Sans's.
+  await expect.poll(async () => (await size(page))[1], { timeout: 60_000 }).toBeCloseTo(18.68, 1);
   const before = await size(page);
   await dialog(page).getByLabel("Text size", { exact: true }).fill("20");
   await expect.poll(() => modelSource(page)).toContain('profile: text("AB\\nC", { size: 20, font: "Liberation Mono", bold: true })');

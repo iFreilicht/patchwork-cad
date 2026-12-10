@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, ErrorBoundary, Match, on, onCleanup, Show, Switch, untrack } from "solid-js";
 import { makesDatum, sweepsProfile } from "@patchwork-cad/features/schema";
 import type { DocHandle } from "@automerge/automerge-repo";
 import { bindUndo } from "@patchwork-cad/undo";
@@ -15,7 +15,7 @@ import { CodeDialog, FeatureDialog, type ModelParam } from "./FeatureDialog.tsx"
 import { paramsOfModel } from "../../model/params.ts";
 import { createEditor, type Selectable } from "./state.ts";
 import { Timeline } from "./Timeline.tsx";
-import { Toolbar } from "./Toolbar.tsx";
+import { Toolbar, TOOL_KEYS } from "./Toolbar.tsx";
 import { createUiState } from "../uiState.ts";
 import { createPeerHighlights, joinPresence, peerMarkers } from "../presence.ts";
 import type { TimelinePeer } from "./Timeline.tsx";
@@ -30,6 +30,11 @@ import { Browser, ResultDialog, ViewDialog, viewItems, type BrowserPeer, type Vi
 import { Menu, type MenuItem } from "./Menu.tsx";
 import { createConfigurations } from "../configurations.ts";
 import { createJointDrag } from "./jointDrag.ts";
+import { createSketchMode } from "./sketchMode.ts";
+import { createSketchTools } from "./sketchTools.ts";
+import { createWriteBack } from "./writeBack.ts";
+import { SketchOverlay } from "./SketchOverlay.tsx";
+import { SketchPalette } from "./SketchPalette.tsx";
 import { createParams } from "./parameters.ts";
 import { ParamsDialog } from "./ParamsDialog.tsx";
 import { createDocumentInfo } from "../documentInfo.ts";
@@ -125,11 +130,15 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   // Comments, Patchwork's metadata (`@…`) and the locks aren't undone (research/16-undo-redo.md).
   const undo = bindUndo(props.element, props.handle, { ignore: UNDO_IGNORE });
   onCleanup(undo.unbind);
+  // Drawings' solved positions go into their code after this tab's edits (research/28, "Writing back"); typing is what the code pane has focus for.
+  createWriteBack({ handle: props.handle, model, undo: undo.manager, typing: () => !!document.activeElement?.closest(".cad-model__code") && props.element.contains(document.activeElement) });
   const codeOpen = ui.codeOpen;
   const setCodeOpen = ui.setCodeOpen;
 
   // The camera: the one this user last left, a named view gone to, and the one shown now (research/18-named-views.md).
   let viewer: ViewerApi | undefined;
+  /** The view's API as a signal, for what is drawn over it, e.g. the sketch mode's drawing. */
+  const [viewerApi, setViewerApi] = createSignal<ViewerApi>();
   /** A named view gone to, as a new object each time, which the view applies even if it showed it before. */
   const [goTo, setGoTo] = createSignal<CameraState>();
   /** The camera as the view last reported it, or as this editor moved it to a named view. */
@@ -159,6 +168,20 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     setHomeHovered,
     embed: (view) => createEmbed(props.handle, { view }),
   };
+
+  // The sketch mode (research/28): a drawing edited in the view, looking at its plane.
+  const sketchMode = createSketchMode({
+    editor,
+    model,
+    viewer: () => viewer,
+    goTo: (camera) => {
+      setGoTo({ ...camera });
+      saveCamera(camera);
+    },
+    checkpoint: () => undo.manager.checkpoint(),
+  });
+  // Its tools (research/28, "Drawing and constraining").
+  const sketchTools = createSketchTools({ editor, mode: sketchMode, checkpoint: () => undo.manager.checkpoint() });
 
   // The selection (research/19-selection.md): a selected view or configuration that is deleted, e.g. by a collaborator, is no longer selected.
   const selectedView = () => {
@@ -222,6 +245,8 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   const [pickError, setPickError] = createSignal<string>();
   const pick = (entity: Parameters<typeof editor.pick>[0]) => {
     setPickError(undefined);
+    // The sketch mode's Project takes the model's edges, and the edges of a face (research/28, "Projected geometry").
+    if (sketchTools.tool() === "project") return void project(entity);
     // While features are picked, a face picks the feature that made it (research/26, "Patterns of features").
     if (editor.pickingFeature()) {
       const name = entity.kind === "face" ? creatorOf(entity) : undefined;
@@ -262,6 +287,18 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     editor.pick(entity).catch((error: unknown) => setPickError(String((error as Error)?.message ?? error)));
   };
 
+  /** Projects the edge picked, or the edges around the face picked, into the sketch being edited. */
+  const project = (entity: Parameters<typeof editor.pick>[0]) => {
+    // The sketch names the body by its variable.
+    if (!model.trace().some((t) => t.variable && (t.result === entity.body || t.names?.includes(entity.body)))) return sketchTools.refuse(`${entity.body} has no variable in the code, so the sketch can't name it`);
+    const name = editor.sketching();
+    const refs = entity.kind === "edge" ? model.engine.pick(entity.body, "edge", entity.index, entity.point).then(({ code }) => (code ? [code] : [])) : model.engine.outline(entity.body, entity.index);
+    refs.then(
+      (codes) => editor.sketching() === name && sketchTools.tool() === "project" && sketchTools.project(entity.body, codes),
+      (error: unknown) => sketchTools.refuse(String((error as Error)?.message ?? error)),
+    );
+  };
+
   /** The names of the features the last build ran in timeline entries. */
   const ran = (entry: Entry) => (entry.kind === "feature" ? (entry.trace ? [entry.trace.name] : []) : entry.features.map((f) => f.name));
   /**
@@ -283,6 +320,9 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   // the model at the timeline marker.
   const rollbackTo = () => {
     const entry = editor.open();
+    // In the sketch mode, the model as it is at the sketch, as if the marker stood just after it (research/28, "The sketch mode").
+    const sketching = editor.sketching();
+    if (sketching !== undefined && entry?.trace) return { feature: entry.trace.name, after: true };
     return editor.pickTarget() && entry?.trace ? { feature: entry.trace.name, after: false } : atMarker();
   };
   const rollbackKey = () => JSON.stringify(rollbackTo() ?? null);
@@ -310,6 +350,8 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   const built = () => {
     const shapes = rolledBack();
     if (!shapes) return model.shown() ?? [];
+    // In the sketch mode, what exists at the sketch, which the browser, at the marker, doesn't list.
+    if (editor.sketching() !== undefined) return shapes;
     const consumed = consumedHere().flatMap((name) => meshes().get(name) ?? []);
     return consumed.length ? [...shapes, ...consumed] : shapes;
   };
@@ -361,7 +403,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     const states = model.buildStates();
     return states ? changedSketches(states.done, model.trace()) : [];
   });
-  const shownSketches = () => [...(rolledBackTo()?.sketches ?? model.sketches()).filter((s) => bodies.shows(s.name)), ...builtSketches()];
+  const shownSketches = () => [...(rolledBackTo()?.sketches ?? model.sketches()).filter((s) => bodies.shows(s.name) && s.name !== editor.sketching()), ...builtSketches()];
   /** All faces of a shown body, or of a mesh of it as a ghost. */
   const wholeBody = (name: string, style: Highlight["style"]): Highlight[] => {
     const visible = shown().find((s) => s.body === name);
@@ -509,7 +551,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     const entry = editor.open();
     // While its profiles are picked, an extrusion's sketch is drawn as thin as a shown one, so that its regions' states stand out.
     // A construction plane or axis shows as its outline, as a sketch does.
-    const sketchName = entry?.type === "sketch" || (entry && makesDatum(entry.type)) ? entry.name : entry && sweepsProfile(entry.type) && !pickedRegions() ? editor.source().slice(...spanOf(entry, "sketch")) : undefined;
+    const sketchName = entry?.type === "sketch" && entry.name === editor.sketching() ? undefined : entry?.type === "sketch" || (entry && makesDatum(entry.type)) ? entry.name : entry && sweepsProfile(entry.type) && !pickedRegions() ? editor.source().slice(...spanOf(entry, "sketch")) : undefined;
     const names = new Set([...(sketchName ? [sketchName] : []), ...editor.hoveredFeatures()]);
     const sketch = hoveredSketch();
     // While the return entry is hovered, the sketches main returns, as its bodies are highlighted.
@@ -732,6 +774,13 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   const onCodeCursor = (offset: number | undefined) => {
     editor.setCodeCursor(offset);
     if (offset === undefined || editor.syntaxError()) return;
+    // In the sketch mode, the cursor in its drawing selects what it is in; elsewhere, e.g. at a parameter to edit, nothing, and the sketch stays open.
+    if (editor.sketching() !== undefined) {
+      sketchFromCode = true;
+      if (!sketchMode.cursorAt(offset)) sketchMode.select(undefined);
+      sketchFromCode = false;
+      return;
+    }
     const hit = codeItems()
       .filter((x) => x.from <= offset && offset <= x.to)
       .sort((a, b) => a.span.end - a.span.start - (b.span.end - b.span.start))[0];
@@ -739,6 +788,8 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     if (hit ? editor.isSelected(hit.item) : !editor.selection()) return;
     editor.select(hit?.item, "code");
   };
+  /** Whether the sketch's selection comes from the code pane's cursor, which doesn't scroll it. */
+  let sketchFromCode = false;
   /** Code to scroll to: the selection's, when it is made elsewhere, the code pane opens, or another table of the Parameters dialog is used. */
   const [reveal, setReveal] = createSignal<Span>();
   const revealSelection = () => {
@@ -746,6 +797,13 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     if (span) setReveal({ ...span });
   };
   createEffect(on(editor.selection, (s) => s && s.from !== "code" && revealSelection()));
+  createEffect(
+    on(sketchMode.selected, () => {
+      const span = sketchMode.selectedSpan();
+      if (span && !sketchFromCode) setReveal({ ...span });
+      sketchFromCode = false;
+    }),
+  );
   createEffect(on(codeOpen, (open) => open && revealSelection()));
   createEffect(on(paramsSection, () => editor.selection()?.kind === "params" && revealSelection(), { defer: true }));
 
@@ -800,6 +858,10 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     press = undefined;
     // As the ViewCube's click: a drag orbits or pans, and keeps the dialog. While a field picks, a click picks, and so while Calibrate does.
     if (!p || Math.hypot(event.clientX - p.x, event.clientY - p.y) > 4 || editor.pickTarget() || calibration.state()) return;
+    // A sketch tool's clicks are its own.
+    if (sketchTools.tool()) return;
+    // In the sketch mode, a click elsewhere clears the sketch's selection, and the sketch stays open.
+    if (editor.sketching() !== undefined) return sketchMode.select(undefined);
     editor.select(undefined, "view");
   };
   const onEscape = (event: KeyboardEvent) => {
@@ -812,14 +874,31 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     if (editor.pickTarget()) editor.setPickTarget(undefined);
     else if (editing()) setEditing(undefined);
     else if (calibration.state()) calibration.stop();
-    else if (editor.selection()) editor.select(undefined, "dialog");
+    else if (editor.sketching() !== undefined) {
+      // Escape ends a tool, with what it was doing, and clears the sketch's selection at once; with neither, it finishes the sketch, keeping what was drawn, as it closes a dialog keeping its edits.
+      if (!sketchTools.escape()) sketchMode.finish();
+    } else if (editor.selection()) editor.select(undefined, "dialog");
     else return;
+    event.preventDefault();
+  };
+  /** The sketch mode's keys, as Fusion's: a tool's letter, X for construction, Delete for the selected item; not while typing. */
+  const onSketchKey = (event: KeyboardEvent) => {
+    if (editor.sketching() === undefined || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target as Element;
+    if (target !== document.body && !props.element.contains(target)) return;
+    if (target.closest?.("input, textarea, select, [contenteditable], .cad-model__code")) return;
+    const key = event.key.toUpperCase();
+    const tool = (Object.keys(TOOL_KEYS) as (keyof typeof TOOL_KEYS)[]).find((t) => TOOL_KEYS[t] === key);
+    if (tool) sketchTools.setTool(tool);
+    else if (!(key === "X" ? sketchTools.toggleConstruction() : (event.key === "Delete" || event.key === "Backspace") && sketchTools.deleteSelected())) return;
     event.preventDefault();
   };
   document.addEventListener("pointerdown", onPress, true);
   document.addEventListener("pointerup", onRelease, true);
   document.addEventListener("keydown", onEscape);
+  document.addEventListener("keydown", onSketchKey);
   onCleanup(() => {
+    document.removeEventListener("keydown", onSketchKey);
     document.removeEventListener("pointerdown", onPress, true);
     document.removeEventListener("pointerup", onRelease, true);
     document.removeEventListener("keydown", onEscape);
@@ -872,8 +951,8 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
   const undialogued = () => editor.timeline().entries.flatMap((e) => (e.kind === "feature" && e.type === "body" && e.trace && e.trace.status !== "ok" && e.trace.message ? [`body() ${e.names.join(", ")}: ${e.trace.message}`] : []));
 
   return (
-    <div class="cad-model cad-model--editor" classList={{ "cad-model--with-code": codeOpen(), "cad-model--with-browser": ui.browserOpen(), "cad-model--hide-names": !ui.featureNames() }} {...modelAttributes(model)} data-open={editor.open()?.name ?? ""} data-selection={selectionKey()} data-rolled-back={rolledBack() ? "true" : "false"} data-marker={editor.marker()}>
-      <Toolbar editor={editor} codeOpen={codeOpen()} onToggleCode={() => setCodeOpen(!codeOpen())} browserOpen={ui.browserOpen()} onToggleBrowser={() => ui.setBrowserOpen(!ui.browserOpen())} featureNames={ui.featureNames()} onToggleFeatureNames={() => ui.setFeatureNames(!ui.featureNames())} onInsert={(role) => (role ? inserts.beginAs(role) : inserts.begin(undefined, undefined, "toolbar"))} />
+    <div class="cad-model cad-model--editor" classList={{ "cad-model--with-code": codeOpen(), "cad-model--with-browser": ui.browserOpen(), "cad-model--hide-names": !ui.featureNames() }} {...modelAttributes(model)} data-open={editor.open()?.name ?? ""} data-selection={selectionKey()} data-rolled-back={rolledBack() ? "true" : "false"} data-marker={editor.marker()} data-sketching={editor.sketching() ?? ""} data-sketch-tool={sketchTools.tool() ?? ""}>
+      <Toolbar editor={editor} sketching={editor.sketching()} onFinishSketch={sketchMode.finish} tools={sketchTools} codeOpen={codeOpen()} onToggleCode={() => setCodeOpen(!codeOpen())} browserOpen={ui.browserOpen()} onToggleBrowser={() => ui.setBrowserOpen(!ui.browserOpen())} featureNames={ui.featureNames()} onToggleFeatureNames={() => ui.setFeatureNames(!ui.featureNames())} onInsert={(role) => (role ? inserts.beginAs(role) : inserts.begin(undefined, undefined, "toolbar"))} />
       <Show when={ui.browserOpen()}>
         <Browser
           editor={editor}
@@ -896,7 +975,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
         <Viewer
           shapes={rolledBack() || model.shown() ? shown() : undefined}
           stale={stale()}
-          pick={editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" || editor.pickTarget()?.kind === "feature" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" || editor.pickTarget()?.kind === "document" ? undefined : editor.pickTarget()?.kind === "connector" ? "any" : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
+          pick={sketchTools.tool() === "project" ? "any" : editor.pickTarget()?.kind === "body" || editor.pickTarget()?.kind === "version" || editor.pickTarget()?.kind === "feature" ? "face" : editor.pickTarget()?.kind === "sketch" || editor.pickTarget()?.kind === "region" || editor.pickTarget()?.kind === "document" ? undefined : editor.pickTarget()?.kind === "connector" ? "any" : (editor.pickTarget()?.kind as "face" | "edge" | undefined)}
           drag={rolledBack() ? undefined : joints.drag}
           pose={joints.pose()}
           onPick={pick}
@@ -928,13 +1007,53 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
             setEditing(undefined);
             saveCamera(view);
           }}
-          onApi={(api) => (viewer = api)}
+          onApi={(api) => {
+            viewer = api;
+            setViewerApi(api);
+          }}
           home={views.views.home()}
           faceRefs={faceRefs(model)}
           homeHovered={homeHovered()}
         />
-        {/* The selected item's dialog (research/19-selection.md): every selected item has one. */}
+        <Show when={viewerApi() && sketchMode.shown() && sketchMode.positions() ? { api: viewerApi()!, shown: sketchMode.shown()!, positions: sketchMode.positions()! } : undefined}>
+          {(s) => (
+            // A drawing that can't be drawn loses its drawing over the view until the next build, not the editor.
+            <ErrorBoundary
+              fallback={(error: unknown, reset) => {
+                console.warn("patchwork-cad: drawing the sketch failed", error);
+                createEffect(on(sketchMode.shown, reset, { defer: true }));
+                return null;
+              }}
+            >
+            <SketchOverlay
+              api={s().api}
+              shown={s().shown}
+              positions={s().positions}
+              expression={sketchMode.expression}
+              selected={sketchMode.selected()}
+              chain={sketchMode.chain()}
+              hovered={sketchTools.tool() ? sketchTools.hovered() : sketchMode.hovered()}
+              onHover={sketchMode.hover}
+              onSelect={sketchMode.select}
+              onSelectChain={sketchMode.selectChain}
+              onEdit={(item) => {
+                sketchMode.select(item);
+                sketchMode.focusValue();
+              }}
+              onDrag={sketchMode.onDrag}
+              onCancel={sketchMode.cancelDrag}
+              solveMs={sketchMode.solveMs()}
+              tool={sketchTools.tool() && sketchTools.tool() !== "project" ? { preview: sketchTools.preview(), onMove: sketchTools.move, onDown: sketchTools.down, onUp: sketchTools.up } : undefined}
+              passThrough={sketchTools.tool() === "project"}
+            />
+            </ErrorBoundary>
+          )}
+        </Show>
+        {/* The selected item's dialog (research/19-selection.md): every selected item has one; a sketch in the sketch mode has the mode's palette instead (research/28, "The sketch mode"). */}
         <Switch>
+          <Match when={editor.open() && editor.open()!.name === editor.sketching()}>
+            <SketchPalette editor={editor} entry={dialogEntry()!} selected={sketchMode.selected()} focusing={sketchMode.focusing()} onFocused={sketchMode.focused} onLeaveValue={() => sketchMode.select(undefined)} construction={sketchTools.construction()} onToggleConstruction={() => sketchTools.toggleConstruction()} onEditCode={editCode} onFinish={sketchMode.finish} />
+          </Match>
           <Match when={editor.open()}>
             <FeatureDialog editor={editor} entry={dialogEntry()!} onEditCode={editCode} promote={params.promote} modelParams={modelParams} documents={documentsOf(editor.timeline().entries.indexOf(dialogEntry()!))} />
           </Match>
@@ -994,11 +1113,14 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
             focus={codeFocus()}
             onFocusDone={() => setCodeFocus(undefined)}
             past={pastMarker()}
-            related={relatedCode()}
+            related={[...relatedCode(), ...sketchMode.selectedSpans().map((span) => ({ ...span, relation: "self" as const, link: "hard" as const }))]}
             reveal={reveal()}
-            onHover={editor.setCodeHover}
+            onHover={(offset) => {
+              editor.setCodeHover(offset);
+              sketchMode.hoverCode(offset);
+            }}
             onCursor={onCodeCursor}
-            crossHover={viewHoveredCode()}
+            crossHover={[...viewHoveredCode(), ...(sketchMode.hoveredSpan() ? [sketchMode.hoveredSpan()!] : [])]}
             onSelection={(code) => presence.set({ code })}
             peerSelections={presence.peers().flatMap((p) => (p.state.code ? [{ key: p.key, color: p.color, contactUrl: p.contactUrl, ...p.state.code }] : []))}
             peerItems={peerItems()}
@@ -1051,7 +1173,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
           onOpen: () => toggle({ kind: "params" }),
         }}
       />
-      <StatusBar model={model} notice={editor.notice()} action={inserts.status() ?? calibration.status() ?? regionStatus() ?? documentPickStatus() ?? joints.status()} problems={[...undialogued(), ...heldBack(), ...params.problems()]} context={shownWith()} reference={selectedName.name() ? { code: selectedName.name()!, selected: true } : hoverName.name() ? { code: hoverName.name()!, selected: false } : undefined} />
+      <StatusBar model={model} notice={editor.notice()} action={(sketchTools.status() ? [sketchTools.status(), sketchMode.status()].filter(Boolean).join(" · ") : sketchMode.status()) ?? inserts.status() ?? calibration.status() ?? regionStatus() ?? documentPickStatus() ?? joints.status()} problems={[...undialogued(), ...heldBack(), ...params.problems()]} context={shownWith()} reference={selectedName.name() ? { code: selectedName.name()!, selected: true } : hoverName.name() ? { code: hoverName.name()!, selected: false } : undefined} />
     </div>
   );
 }

@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./drawing": "./src/drawing.ts",
     "./motion": "./src/motion.ts",
     "./names": "./src/names.ts",
     "./params": "./src/params.ts",
@@ -16,6 +17,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@salusoft89/planegcs": "1.3.0",
     "opentype.js": "1.3.4",
     "replicad": "1.1.0",
     "replicad-opencascadejs": "1.1.0"

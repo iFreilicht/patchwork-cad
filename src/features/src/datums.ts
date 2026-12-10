@@ -8,6 +8,7 @@ import { oc, type Kind, type Shape } from "./oc.ts";
 import { Body, expectBody, FeatureError, isDatum, pathsOf, Sketch, type FeatureContext, type Frame } from "./feature.ts";
 import { endOf, type Point } from "./profile.ts";
 import { Ref } from "./refs.ts";
+import { drawingLines } from "./drawing.ts";
 
 // ---------- planes ----------
 
@@ -119,6 +120,7 @@ const isSketchLine = (x: unknown): x is SketchLine => typeof x === "object" && x
 
 /** The straight segments of a sketch, by id, from where they start to where they end on its plane. */
 export function sketchLines(sketch: Sketch): Map<string, [Point, Point]> {
+  if (sketch.profile.kind === "drawing") return drawingLines(sketch.profile);
   const out = new Map<string, [Point, Point]>();
   for (const path of pathsOf(sketch.profile).paths) {
     let at = path.start;

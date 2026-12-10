@@ -9,7 +9,7 @@ import { CAD_MODULES, clickHome, hideSidebars, clickViewCube, createModel, docUr
 import { sidebarDocuments, type Repo } from "../documents.ts";
 import { expect, test } from "../fixtures.ts";
 import { HARNESS_DIR } from "../stack.ts";
-import { bootToFrame, createViaMenu, pressMod } from "../ui.ts";
+import { bootToFrame, createViaMenu, hideContextSidebar, pressMod } from "../ui.ts";
 
 // With the CAD canvas view of tldraw (research/22-document-canvases/tldraw-view), which the editor uses for tldraw drawings.
 test.use({ siteModules: { ...CAD_MODULES, "tldraw-view": join(HARNESS_DIR, "..", "..", "research", "22-document-canvases", "tldraw-view") } });
@@ -100,7 +100,7 @@ test("documents on canvases: tldraw, markdown and data, read-only and live", asy
   });
   await createModel(page);
   await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
-  await page.getByRole("button", { name: "Hide context sidebar", exact: true }).click();
+  await hideContextSidebar(page);
   await setModelSource(page, PLATE, "replace");
   await expect(timelineEntry(page, "extrude1")).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
 

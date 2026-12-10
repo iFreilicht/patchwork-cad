@@ -29,7 +29,7 @@ interface Running {
 }
 
 type Request = Exclude<WorkerRequest, { type: "build" }>;
-type Answer = Extract<WorkerResponse, { type: "rolledBack" | "picked" | "resultMeshed" | "differenceMeshed" | "checked" | "located" | "refsMade" | "exported" | "rewritten" }>;
+type Answer = Extract<WorkerResponse, { type: "rolledBack" | "picked" | "outlined" | "resultMeshed" | "differenceMeshed" | "checked" | "located" | "refsMade" | "exported" | "rewritten" }>;
 
 export interface EngineStats {
   /** Builds requested with build(). */
@@ -118,6 +118,12 @@ export class Engine {
     return answer.type === "picked" ? { code: answer.code, ref: answer.ref } : { code: "", ref: undefined };
   }
 
+  /** The reference code of each edge around face `face` of body `body` of the last build. */
+  async outline(body: string, face: number): Promise<string[]> {
+    const answer = await this.#request({ type: "outline", id: this.#nextId++, body, face });
+    return answer.type === "outlined" ? answer.codes : [];
+  }
+
   /** The references of the last build that name a piece by its number, with what a pick writes for them now. */
   async rewrites(): Promise<Rewrite[]> {
     const answer = await this.#request({ type: "rewrites", id: this.#nextId++ });
@@ -200,7 +206,7 @@ export class Engine {
         this.#loaded = true;
         this.#callbacks.onReady(message.timings);
       } else if (message.type === "init-failed") this.#callbacks.onInitFailed(message.message);
-      else if (message.type === "rolledBack" || message.type === "picked" || message.type === "resultMeshed" || message.type === "differenceMeshed" || message.type === "checked" || message.type === "located" || message.type === "refsMade" || message.type === "exported" || message.type === "rewritten" || message.type === "requestFailed") {
+      else if (message.type === "rolledBack" || message.type === "picked" || message.type === "outlined" || message.type === "resultMeshed" || message.type === "differenceMeshed" || message.type === "checked" || message.type === "located" || message.type === "refsMade" || message.type === "exported" || message.type === "rewritten" || message.type === "requestFailed") {
         const pending = this.#pending.get(message.id);
         this.#pending.delete(message.id);
         if (message.type === "requestFailed") pending?.reject(new Error(message.message));

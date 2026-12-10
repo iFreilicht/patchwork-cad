@@ -192,6 +192,7 @@ export interface Sub {
 export function transformCurve(m: Matrix, c: Curve): Curve {
   if (c.kind === "line") return { kind: "line", to: apply(m, c.to) };
   if (c.kind === "bezier") return { kind: "bezier", controls: c.controls.map((p) => apply(m, p)), to: apply(m, c.to) };
+  if (c.kind === "spline") return { ...c, poles: c.poles.map((p) => apply(m, p)), to: apply(m, c.to) };
   return { ...c, center: apply(m, c.center), u: linear(m, c.u), v: linear(m, c.v) };
 }
 

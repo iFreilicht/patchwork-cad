@@ -57,3 +57,15 @@ test("replicad's evaluator shows a model's outputs through Object.entries", asyn
   expect(shapes.map((s) => s.name)).toEqual(["plate", "lid"]);
   for (const s of shapes) expect((s.shape as { mesh(): { triangles: number[] } }).mesh().triangles.length).toBeGreaterThan(0);
 });
+
+test("a drawing without constraints needs no solver; one with constraints says that it needs one", async () => {
+  const { drawing, extrude, line, horizontal, plane, sketch } = await import("../src/index.ts");
+  const { beginBuild, currentTrace } = await import("../src/runtime.ts");
+  const curves = { a: line("p", "q"), b: line("q", "r"), c: line("r", "p") };
+  const points = { p: [0, 0] as [number, number], q: [10, 0] as [number, number], r: [0, 10] as [number, number] };
+  const free = sketch({ plane: plane("XY"), profile: drawing({ points, curves }) });
+  expect(measureVolume(extrude({ sketch: free, distance: 2 }).shape as Parameters<typeof measureVolume>[0])).toBeCloseTo(100, 6);
+  beginBuild({ lenient: true });
+  sketch({ plane: plane("XY"), profile: drawing({ points, curves, constraints: [horizontal("a")] }) });
+  expect(currentTrace().at(-1)).toMatchObject({ status: "failed", message: "no constraint solver: the host sets PlaneGCS with setPlaneGCS()" });
+});

@@ -130,6 +130,12 @@ export interface Editor {
    * after which the code wouldn't parse, e.g. a field's `01`, isn't made: whether it was is returned.
    */
   editOpen(edit: (call: FeatureCall, analysis: Analysis, source: string) => Edit[]): boolean;
+  /** Edits feature `name`'s call, by its variable, as `editOpen` edits the open one, in one change; says whether it did. */
+  editFeature(name: string, edit: (call: FeatureCall, analysis: Analysis, source: string) => Edit[]): boolean;
+  /** The sketch edited in the sketch mode (research/28, "The sketch mode"), by its variable. */
+  sketching: Accessor<string | undefined>;
+  /** Enters the sketch mode on sketch `name`, which it selects, or leaves it. */
+  setSketching(name: string | undefined): void;
   /** Adds a feature with default parameters and opens it. */
   insert(type: InsertableType): void;
   /**
@@ -285,7 +291,8 @@ export const inToolbar = (type: string): type is ToolbarType => hasForm(type) &&
 
 const DEFAULTS: Record<ToolbarType, (d: { sketch: string; body: string }) => string> = {
   combine: ({ body }) => `combine({ target: ${body}, tools: [] })`,
-  sketch: () => `sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [20, 10] }) })`,
+  // An empty drawing, drawn in the sketch mode, which a new sketch enters (research/28, "The sketch mode").
+  sketch: () => `sketch({ plane: plane("XY"), profile: drawing() })`,
   extrude: ({ sketch }) => `extrude({ sketch: ${sketch}, distance: 10 })`,
   // Its axis is picked next, as Fusion's revolve asks for it.
   revolve: ({ sketch }) => `revolve({ sketch: ${sketch} })`,
@@ -524,6 +531,57 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     return true;
   };
 
+  const editFeature = (name: string, edit: (call: FeatureCall, analysis: Analysis, source: string) => Edit[]) => {
+    const text = doc().content;
+    const { analysis: a } = tryAnalyze(text);
+    if (!a) return false;
+    const entry = timeline(text, a, []).entries.find((e) => e.kind === "feature" && e.name === name);
+    if (entry?.kind !== "feature") return false;
+    const edits = edit(entry.call, a, text);
+    if (!edits.length || tryAnalyze(applyToText(text, edits)).error !== undefined) return false;
+    apply(handle, edits);
+    return true;
+  };
+
+  const [sketching, setSketchingName] = createSignal<string>();
+  const setSketching = (name: string | undefined) => {
+    if (name !== undefined) {
+      const index = tl().entries.findIndex((e) => e.kind === "feature" && e.name === name);
+      if (index < 0) return;
+      if (!isSelected({ kind: "entry", index })) select({ kind: "entry", index }, "view");
+      // The mode's clicks are its own, not the dialog's picks.
+      setPickTarget(undefined);
+    }
+    setSketchingName(name);
+  };
+  // The sketch mode ends with its sketch, or when another item is selected.
+  createEffect(() => {
+    const name = sketching();
+    if (name !== undefined && open()?.name !== name) setSketchingName(undefined);
+  });
+  /**
+   * A new sketch's dialog asks for its plane first, as Fusion does, and the sketch mode starts once
+   * the plane is set (research/28, "The sketch mode"): the sketch and the plane it was made with,
+   * until then, while its dialog is open.
+   */
+  const [newSketch, setNewSketch] = createSignal<{ name: string; plane: string }>();
+  const planeCode = (entry: FeatureEntry, text: string) => {
+    const value = entry.call.props?.find((p) => p.key === "plane")?.value;
+    return value ? text.slice(value.start, value.end) : undefined;
+  };
+  createEffect(() => {
+    const awaited = newSketch();
+    if (!awaited || syntaxError()) return;
+    const entry = open();
+    // Not once it is something else than a drawing, e.g. a rectangle chosen in its dialog.
+    const drawn = calleeName(entry?.call.props?.find((p) => p.key === "profile")?.node) === "drawing";
+    if (entry?.name !== awaited.name || sketching() !== undefined || !drawn) return setNewSketch(undefined);
+    const plane = planeCode(entry, source());
+    if (plane === undefined || plane === awaited.plane) return;
+    setNewSketch(undefined);
+    setSketching(awaited.name);
+  });
+
   const insert = (type: InsertableType, custom?: Parameters<Editor["insertCall"]>[1]) => {
     const text = doc().content;
     const { analysis: a } = tryAnalyze(text);
@@ -588,6 +646,11 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     // A joint picks the connector it lacks, its part's first.
     const joint = isJoint(type) ? (["to", "at"] as const).find((p) => !entry.call.props?.some((x) => x.key === p)) : undefined;
     setPickTarget(profiles > 1 ? { param: "regions", kind: "region", multi: true } : joint ? { param: joint, kind: "connector", multi: false } : FIRST_PICK[type]);
+    // A new sketch picks its plane, a face or from its dialog's origin planes.
+    const plane = type === "sketch" && !custom ? planeCode(entry, doc().content) : undefined;
+    if (plane === undefined) return;
+    setPickTarget({ param: "plane", kind: "face", multi: false });
+    setNewSketch({ name, plane });
   };
 
   const insertStatement: Editor["insertStatement"] = (make) => {
@@ -1098,6 +1161,9 @@ export function createEditor(handle: DocHandle<CadModelDoc>, model: Model, ui: P
     pickTarget,
     setPickTarget,
     editOpen,
+    editFeature,
+    sketching,
+    setSketching,
     insert: (type: InsertableType) => insert(type),
     insertCall: insert,
     setArguments,

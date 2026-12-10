@@ -23,8 +23,15 @@ const ROLES: Record<string, string> = {
 /** SolidCraft's gap role: it erases what was drawn before it, e.g. round an arrow over a face. */
 const GAP = "#ffffff";
 
-/** Icons in Sketch's accent, green where others are blue, as SolidCraft's `icon-accents.sketch` has them. */
-export const SKETCH = new Set(["sketch", "svg"]);
+/** The accent an icon takes where it isn't SolidCraft's blue (`styles.css`, `.cad-icon`): Sketch's green, the sketch's constraints' red, construction's orange, as SolidCraft's `icon-accents` have them. */
+export type Accent = "sketch" | "constraint" | "construction";
+
+/** The accent of each icon that has one, by name: the sketch mode's tools (`sketchTools.ts`) and the sketch and SVG features. */
+export const ACCENTS: ReadonlyMap<string, Accent> = new Map<string, Accent>([
+  ...["sketch", "svg", "line", "rect", "rect_center", "circle", "arc3", "arc_center", "arc_tangent", "point", "project", "dimension", "trim", "extend", "sketch_fillet", "offset", "sketch_mirror", "finish"].map((name): [string, Accent] => [name, "sketch"]),
+  ...["c_coincident", "c_hv", "c_parallel", "c_perpendicular", "c_tangent", "c_equal", "c_midpoint", "c_concentric", "c_collinear", "c_symmetry", "c_fix"].map((name): [string, Accent] => [name, "constraint"]),
+  ["construction", "construction"],
+]);
 
 /** Where a mask's id goes; each drawn icon gets its own. */
 const ID = "\u0000";

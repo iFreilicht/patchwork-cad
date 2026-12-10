@@ -12,6 +12,7 @@ import { entities, indexOf, namingTime, withTopology, type Topo } from "./topo.t
 import { arrange, extentOf, RegionRef, regionCode, regionRef, resolveRegion, samplePath, type Arrangement, type Fill, type Frame, type Path, type Region } from "./profile.ts";
 
 import type { ParamSpec } from "./schema.ts";
+import { drawingPaths, loosePoints, type Drawing, type Solution } from "./drawing.ts";
 
 /** Second argument of every feature call. The tool injects it in memory from the variable name (research/03). */
 export interface FeatureMeta {
@@ -272,6 +273,11 @@ export class Sketch {
     return regionRef(this.name, args);
   }
 
+  /** The region whose outer boundary lies on the curves with these ids, in any order, e.g. `bounded("front", "right", "back", "left")`; `{ near: [x, y] }` last tells several such apart (research/28). */
+  bounded(...args: (string | { near: [number, number] })[]): RegionRef {
+    return regionRef(this.name, args, true);
+  }
+
   /** Every region that a fill of the profile covers, e.g. the letters of a text without their holes. */
   get filled(): RegionRef {
     return new RegionRef(this.name, "filled");
@@ -293,6 +299,7 @@ export type { Frame };
 /** A profile's paths, and what is filled: a rectangle, circle or polygon is one filled loop. */
 export function pathsOf(p: Profile): { paths: Path[]; fills: Fill[] } {
   if (p.kind === "paths") return { paths: p.paths, fills: p.fills };
+  if (p.kind === "drawing") return { paths: drawingPaths(p), fills: [] };
   if (p.kind === "circle") {
     const [cx, cy] = p.center;
     const path: Path = { id: "circle", start: [cx + p.radius, cy], closed: true, segments: [{ id: p.id, curve: { kind: "arc", center: p.center, u: [p.radius, 0], v: [0, p.radius], from: 0, to: 2 * Math.PI } }] };
@@ -329,7 +336,7 @@ export function outline(sketch: Sketch): { points: [number, number, number][]; c
 }
 
 /** The code that names region `index` of a sketch, e.g. for a pick in the view. */
-export const pickRegion = (sketch: Sketch, index: number): RegionRef => regionCode(sketch.name, sketch.regions, index);
+export const pickRegion = (sketch: Sketch, index: number): RegionRef => regionCode(sketch.name, sketch.regions, index, sketch.profile.kind === "drawing");
 
 export type Profile =
   /** Segment `ids[i]` runs from `points[i]` to the next point. */
@@ -339,10 +346,15 @@ export type Profile =
    * Paths of lines, Bézier curves and arcs, e.g. of an SVG (`svg()`), what is filled, and what of the
    * source couldn't be drawn; and points by id, e.g. where an instance pattern places its instances (`points()`).
    */
-  | { kind: "paths"; paths: Path[]; fills: Fill[]; warnings: string[]; error?: string; points?: Readonly<Record<string, [number, number]>> };
+  | { kind: "paths"; paths: Path[]; fills: Fill[]; warnings: string[]; error?: string; points?: Readonly<Record<string, [number, number]>> }
+  /** Points, curves on them and constraints on those (`drawing()`, research/28), and once its sketch is built, how they solved. */
+  | ({ kind: "drawing"; solution?: Solution } & Drawing);
 
 /** A sketch's points by id, on its plane (`points()`). */
-export const sketchPoints = (p: Profile): Readonly<Record<string, [number, number]>> => (p.kind === "paths" ? (p.points ?? {}) : {});
+export const sketchPoints = (p: Profile): Readonly<Record<string, [number, number]>> => (p.kind === "paths" ? (p.points ?? {}) : p.kind === "drawing" ? loosePoints(p) : {});
+
+/** What of a sketch's input it couldn't use, or how its drawing solved: redundant constraints, another branch. */
+export const profileWarnings = (p: Profile): readonly string[] => (p.kind === "paths" ? p.warnings : p.kind === "drawing" ? (p.solution?.warnings ?? []) : []);
 
 // ---------- build context and trace ----------
 
@@ -542,6 +554,8 @@ export class FeatureError extends Error {
   constructor(
     message: string,
     readonly refs: RefDiagnostic[] = [],
+    /** What it gives in a lenient build in place of its input or fallback, e.g. a sketch that failed with its drawing as written. */
+    readonly result?: unknown,
   ) {
     super(message);
   }
@@ -626,7 +640,7 @@ function makeContext(name: string, diagnostics: RefDiagnostic[]): FeatureContext
         if (!(r instanceof RegionRef)) return void (d.message = `${param}: ${String(r)} is not a profile of a sketch`);
         if (r.sketch !== sketch.name) return void (d.message = `${param}: ${String(r)} is a profile of ${r.sketch}, not of ${sketch.name}`);
         const res = resolveRegion(regions, r);
-        const code = (indices: number[]) => indices.map((k) => String(regionCode(sketch.name, regions, k))).join(", ");
+        const code = (indices: number[]) => indices.map((k) => String(regionCode(sketch.name, regions, k, sketch.profile.kind === "drawing"))).join(", ");
         if ("ok" in res) {
           d.status = "ok";
           d.matches = res.ok;
@@ -718,7 +732,8 @@ export function defineFeature<P extends Record<string, unknown>, R extends Body 
         timed();
         const status = error instanceof FeatureError && error.refs.some((r) => r.status !== "ok") ? "broken" : "failed";
         const message = error instanceof Error ? error.message : String(error);
-        const passThrough = def.failed?.(inputs, name, meta) ?? inputs[0] ?? def.fallback?.(params, name, message, meta);
+        const given = error instanceof FeatureError ? (error.result as R | undefined) : undefined;
+        const passThrough = given ?? def.failed?.(inputs, name, meta) ?? inputs[0] ?? def.fallback?.(params, name, message, meta);
         if (!context.lenient || !passThrough) {
           Object.assign(entry, { status, message, cost: entry.ms, after: [...context.live] });
           onFeature?.(entry, true);
@@ -755,6 +770,8 @@ function finish(entry: TraceEntry, outcome: Outcome, uses: Set<Body | Sketch> | 
   const { onFeature } = context;
   if (outcome.failed) {
     entry.status = outcome.status;
+    // A failed sketch is still shown where it can be, e.g. a drawing as written with its conflicts.
+    if (outcome.value instanceof Sketch) entry.sketch = outcome.value;
     if (outcome.message !== undefined) entry.message = outcome.message;
     entry.after = [...context.live];
     onFeature?.(entry, true);
@@ -770,7 +787,8 @@ function finish(entry: TraceEntry, outcome: Outcome, uses: Set<Body | Sketch> | 
   const result = outcome.value instanceof Body || outcome.value instanceof Sketch ? outcome.value : { ...(outcome.value as Record<string, Body>) };
   if (result instanceof Sketch) {
     entry.sketch = result;
-    if (result.profile.kind === "paths" && result.profile.warnings.length) entry.warnings = [...result.profile.warnings];
+    const warnings = profileWarnings(result.profile);
+    if (warnings.length) entry.warnings = [...warnings];
   }
   const bodies = result instanceof Body ? [result] : result instanceof Sketch ? [] : Object.values(result);
   if (uses) for (const b of bodies) if (!lineage.has(b)) lineage.set(b, [...uses]);

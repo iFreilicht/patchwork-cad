@@ -1,0 +1,116 @@
+[
+  {
+    "name": "direct 40 → 0.2",
+    "DogLeg": {
+      "status": "failed",
+      "error": 10,
+      "points": {
+        "c1": [
+          0,
+          0
+        ],
+        "c2": [
+          0.205,
+          0.022
+        ],
+        "s1": [
+          0.105,
+          5.045
+        ],
+        "s2": [
+          0.106,
+          5.045
+        ],
+        "e2": [
+          0.565,
+          5.129
+        ],
+        "e1": [
+          0.333,
+          5.146
+        ]
+      }
+    },
+    "LevenbergMarquardt": {
+      "status": "ok",
+      "error": 1.3e-9
+    },
+    "BFGS": {
+      "status": "ok",
+      "error": 5.5
+    },
+    "twoPhase": {
+      "status": "ok",
+      "error": 2.6e-9
+    },
+    "2 steps": {
+      "status": "ok",
+      "error": 2.9e-15
+    },
+    "5 steps": {
+      "status": "ok",
+      "error": 2.9e-15
+    },
+    "10 steps": {
+      "status": "ok",
+      "error": 3.8e-14
+    }
+  },
+  {
+    "name": "continued 200 → 40",
+    "DogLeg": {
+      "status": "failed",
+      "error": 150,
+      "points": {
+        "c1": [
+          0,
+          0
+        ],
+        "c2": [
+          144.492,
+          -0.023
+        ],
+        "s1": [
+          0,
+          -3.786
+        ],
+        "s2": [
+          188.523,
+          -3.786
+        ],
+        "e2": [
+          188.526,
+          3.538
+        ],
+        "e1": [
+          0,
+          4.973
+        ]
+      }
+    },
+    "LevenbergMarquardt": {
+      "status": "ok",
+      "error": 1.2e-12
+    },
+    "BFGS": {
+      "status": "ok",
+      "error": 6.7e-11
+    },
+    "twoPhase": {
+      "status": "ok",
+      "error": 7e-11
+    },
+    "2 steps": {
+      "status": "ok",
+      "error": 5.6e-17
+    },
+    "5 steps": {
+      "status": "ok",
+      "error": 7.1e-15
+    },
+    "10 steps": {
+      "status": "ok",
+      "error": 3.3e-16
+    }
+  }
+]

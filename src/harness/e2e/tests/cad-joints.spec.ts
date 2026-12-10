@@ -8,7 +8,7 @@ import type { Page } from "@playwright/test";
 import { CAD_MODULES, cameraDirection, createModel, dialog, docUrl, editorView, entities, modelSource, openWithTool, pickNear, setModelSource, timelineEntry, toolbarButton, type Entity } from "../cad.ts";
 import { drag, sidebarDocuments } from "../documents.ts";
 import { expect, test } from "../fixtures.ts";
-import { bootToFrame, pressMod } from "../ui.ts";
+import { bootToFrame, hideContextSidebar, pressMod } from "../ui.ts";
 
 test.use({ siteModules: CAD_MODULES });
 
@@ -65,7 +65,7 @@ async function open(page: Page, source: string, last: string) {
   await bootToFrame(page);
   await createModel(page);
   await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
-  await page.getByRole("button", { name: "Hide context sidebar", exact: true }).click();
+  await hideContextSidebar(page);
   await setModelSource(page, source, "replace");
   await expect(timelineEntry(page, last)).toHaveAttribute("data-status", "ok", { timeout: 60_000 });
   await expect.poll(() => entities(page, "face").then((f) => f.length), { timeout: 60_000 }).toBeGreaterThan(0);
