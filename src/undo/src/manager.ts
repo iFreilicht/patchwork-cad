@@ -1,5 +1,5 @@
 import * as A from "@automerge/automerge";
-import { invertChanges, type ConflictPolicy, type InvertReport } from "./invert.ts";
+import { invertChanges, type ConflictPolicy, type FullValue, type InvertReport, type KnownDeletion } from "./invert.ts";
 
 /** A value with sorted keys: a document's keys come in the order of the patches that made them. */
 const sorted = (v: unknown): unknown =>
@@ -25,8 +25,15 @@ export interface UndoOptions {
   conflict?: ConflictPolicy;
   /** Paths that are not undoable; changes only to them neither form steps nor end an undo run. */
   ignore?: (path: A.Prop[]) => boolean;
+  /** How long after a change the copy of the document that this tab's deletions are looked up in is renewed at the latest (default 250); 0 renews it after every change. */
+  snapshotDelayMs?: number;
   now?: () => number;
 }
+
+type Backend = ReturnType<typeof A.getBackend>;
+type DecodedChange = NonNullable<ReturnType<Backend["getDecodedChangeByHash"]>>;
+/** An operation as `getDecodedChangeByHash` returns it (the published `Op` type lacks `elemId`). */
+type DecodedOp = { action: string; obj: string; key?: string; elemId?: string };
 
 /** One undo step: local changes, oldest first. */
 interface Step {
@@ -97,14 +104,30 @@ export class UndoManager<T> {
   readonly #redirect = new Map<string, string>();
   readonly #listeners = new Set<() => void>();
   readonly #applied = new Set<(patches: A.Patch[], kind: "undo" | "redo") => void>();
+  /**
+   * Inverting a deletion needs the deleted characters' values and order, which only the history has:
+   * Automerge answers at historic heads by scanning the object's operations, which in a long history
+   * takes milliseconds per character. So they are looked up when a local change is recorded, in a
+   * copy of the document from shortly before (`#snapshot`), where they are still there. A copy is
+   * cheap, unlike a fork at historic heads, but still costs the document's size, so it is renewed at
+   * most every `snapshotDelayMs`; characters inserted since its last renewal are not found there and
+   * left to the inversion's own queries.
+   */
+  #snapshot: Backend | undefined;
+  #renewal: ReturnType<typeof setTimeout> | undefined;
+  /** Text characters local changes deleted, by deleting op id. */
+  readonly #deletions = new Map<string, { obj: string; elem: string; value: FullValue }>();
+  /** Per text, the characters of `#deletions` in document order. */
+  readonly #order = new Map<string, string[]>();
   lastReport: InvertReport | undefined;
 
   constructor(handle: UndoableHandle<T>, opts: UndoOptions = {}) {
     this.#handle = handle;
-    this.#opts = { groupDelayMs: 500, adjacentOnly: true, conflict: "skip", now: Date.now, ...opts };
+    this.#opts = { groupDelayMs: 500, adjacentOnly: true, conflict: "skip", snapshotDelayMs: 250, now: Date.now, ...opts };
     const doc = handle.doc();
     this.#heads = A.getHeads(doc);
     this.#actor = A.getActorId(doc);
+    this.#renew();
     handle.on("change", this.#onChange);
   }
 
@@ -112,6 +135,10 @@ export class UndoManager<T> {
     this.#handle.off("change", this.#onChange);
     this.#listeners.clear();
     this.#applied.clear();
+    clearTimeout(this.#renewal);
+    this.#renewal = undefined;
+    this.#snapshot?.free();
+    this.#snapshot = undefined;
   }
 
   /** Called whenever canUndo/canRedo may have changed. */
@@ -204,11 +231,21 @@ export class UndoManager<T> {
     this.#applying = [];
     try {
       const heads = A.getHeads(this.#handle.doc());
+      // Each text's order as ranks, made once per text that the inversion asks about.
+      const ranks = new Map<string, Map<string, number>>();
+      const known = (op: string): KnownDeletion | undefined => {
+        const d = this.#deletions.get(op);
+        if (!d) return undefined;
+        let rank = ranks.get(d.obj);
+        if (!rank) ranks.set(d.obj, (rank = new Map(this.#order.get(d.obj)!.map((elem, i) => [elem, i]))));
+        return { at: rank.get(d.elem)!, value: d.value };
+      };
       this.#handle.change((d) => {
         this.lastReport = invertChanges(A.getBackend(d as A.Doc<unknown>), changes, {
           heads,
           redirect: this.#redirect,
           conflict: this.#opts.conflict,
+          known,
           ...(this.#opts.ignore ? { ignore: this.#opts.ignore } : {}),
         });
       });
@@ -233,9 +270,12 @@ export class UndoManager<T> {
       this.#stack = [];
       this.#run = undefined;
       this.#redirect.clear();
+      this.#deletions.clear();
+      this.#order.clear();
       const doc = this.#handle.doc();
       this.#heads = A.getHeads(doc);
       this.#actor = A.getActorId(doc);
+      this.#renew();
       this.#emit();
       return;
     }
@@ -245,8 +285,13 @@ export class UndoManager<T> {
   /** Records local changes since the last call. */
   #sync() {
     const doc = this.#handle.doc();
-    const local = A.getChangesMetaSince(doc, this.#heads).filter((c) => c.actor === this.#actor);
+    const since = A.getChangesMetaSince(doc, this.#heads);
     this.#heads = A.getHeads(doc);
+    if (!since.length) return;
+    const b = A.getBackend(doc);
+    const local = since.filter((c) => c.actor === this.#actor).map((c) => b.getDecodedChangeByHash(c.hash)!);
+    for (const change of local) this.#track(change);
+    this.#scheduleRenewal();
     if (!local.length) return;
     if (this.#applying) {
       this.#applying.push(...local.map((c) => c.hash));
@@ -255,13 +300,14 @@ export class UndoManager<T> {
     const now = this.#opts.now();
     const amend = this.#amend;
     this.#amend = false;
-    for (const { hash } of local) {
-      if (this.#ignoredOnly(hash)) continue;
+    for (const change of local) {
+      const { hash } = change;
+      if (this.#ignoredOnly(change)) continue;
       // An amendment after an undo run joins nothing: the run becomes a step of its own.
       const amends = amend && !this.#run;
       this.#endRun();
       const last = this.#stack.at(-1);
-      const patches = this.#opts.adjacentOnly ? this.#patchesOf(hash) : [];
+      const patches = this.#opts.adjacentOnly ? A.diff(doc, change.deps, [hash]) : [];
       const before = ranges(patches, true);
       const joins = last && (amends || (!this.#closed && now - last.at < this.#opts.groupDelayMs && (!before.size || !last.touched?.size || touching(last.touched, before))));
       if (joins) {
@@ -277,22 +323,110 @@ export class UndoManager<T> {
     this.#emit();
   }
 
-  #patchesOf(hash: string): A.Patch[] {
-    const doc = this.#handle.doc();
-    const change = A.getBackend(doc).getDecodedChangeByHash(hash);
-    return change ? A.diff(doc, change.deps, [hash]) : [];
-  }
-
-  #ignoredOnly(hash: string): boolean {
+  #ignoredOnly(change: DecodedChange): boolean {
     const { ignore } = this.#opts;
     if (!ignore) return false;
     const b = A.getBackend(this.#handle.doc());
-    const change = b.getDecodedChangeByHash(hash);
-    if (!change) return false;
     return change.ops.every((op) => {
       const path = op.obj === "_root" ? [] : (b.objInfo(op.obj).path ?? b.objInfo(op.obj, change.deps).path);
       return path !== undefined && ignore("key" in op && op.key !== undefined ? [...path, op.key] : path);
     });
+  }
+
+  /** Looks up in `#snapshot` the text characters a local change deleted (see there). */
+  #track(change: DecodedChange) {
+    const snap = this.#snapshot;
+    if (!snap) return;
+    // Where a character is (`getCursorPosition`) costs a scan of the text's operations, the character at
+    // a position (`getCursor`) doesn't: a splice deletes characters that follow each other, so each
+    // one is first looked for right after the one before.
+    const found = new Map<string, { op: string; elem: string; at: number; value: FullValue }[]>();
+    let previous: { obj: string; next: number } | undefined;
+    /** Each object's length in the snapshot if it is a text there. */
+    const texts = new Map<string, number | undefined>();
+    const lengthOf = (obj: string) => {
+      if (!texts.has(obj)) {
+        try {
+          texts.set(obj, snap.objInfo(obj).type === "text" ? snap.length(obj) : undefined);
+        } catch {
+          // Not in the snapshot, e.g. created since.
+          texts.set(obj, undefined);
+        }
+      }
+      return texts.get(obj);
+    };
+    (change.ops as unknown as DecodedOp[]).forEach((op, i) => {
+      const elem = op.elemId;
+      if (op.action !== "del" || op.key !== undefined || elem === undefined) return;
+      const length = lengthOf(op.obj);
+      if (length === undefined) return;
+      try {
+        const guess = previous?.obj === op.obj ? previous.next : undefined;
+        let at: number;
+        if (guess !== undefined && guess < length && snap.getCursor(op.obj, guess) === elem) at = guess;
+        else {
+          at = snap.getCursorPosition(op.obj, elem);
+          if (at >= length || snap.getCursor(op.obj, at) !== elem) return;
+        }
+        const value = snap.getWithType(op.obj, at);
+        if (!value) return;
+        let chars = found.get(op.obj);
+        if (!chars) found.set(op.obj, (chars = []));
+        chars.push({ op: `${change.startOp + i}@${change.actor}`, elem, at, value });
+        // Positions count UTF-16 code units: an emoji is one character of two.
+        previous = { obj: op.obj, next: at + String(value[1]).length };
+      } catch {
+        // Not in the snapshot, e.g. inserted since.
+      }
+    });
+    for (const [obj, chars] of found) {
+      // Characters deleted earlier are in the snapshot too, deleted or not; a deleted one is where the
+      // next visible one is. In document order, where that never decreases, each new one goes before
+      // the first earlier one after it, searched for from where the last new one went.
+      const order = this.#order.get(obj) ?? [];
+      const positions = new Map<number, number>();
+      const at = (k: number) => positions.get(k) ?? positions.set(k, snap.getCursorPosition(obj, order[k]!)).get(k)!;
+      const merged: string[] = [];
+      let start = 0;
+      try {
+        for (const c of chars.sort((x, y) => x.at - y.at)) {
+          const after = (k: number) => at(k) > c.at;
+          let lo = start;
+          let hi = start;
+          for (let step = 1; hi < order.length && !after(hi); step *= 2) {
+            lo = hi + 1;
+            hi += step;
+          }
+          hi = Math.min(hi, order.length);
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (after(mid)) hi = mid;
+            else lo = mid + 1;
+          }
+          for (let k = start; k < lo; k++) merged.push(order[k]!);
+          merged.push(c.elem);
+          start = lo;
+        }
+      } catch {
+        // An earlier one not in the snapshot, which can't be: these stay to the inversion's own queries.
+        continue;
+      }
+      for (let k = start; k < order.length; k++) merged.push(order[k]!);
+      this.#order.set(obj, merged);
+      for (const c of chars) this.#deletions.set(c.op, { obj, elem: c.elem, value: c.value });
+    }
+  }
+
+  #renew = () => {
+    clearTimeout(this.#renewal);
+    this.#renewal = undefined;
+    this.#snapshot?.free();
+    this.#snapshot = A.getBackend(this.#handle.doc()).clone();
+  };
+
+  #scheduleRenewal() {
+    if (this.#opts.snapshotDelayMs <= 0) this.#renew();
+    else this.#renewal ??= setTimeout(this.#renew, this.#opts.snapshotDelayMs);
   }
 
   #emitApplied(start: A.Heads, kind: "undo" | "redo") {

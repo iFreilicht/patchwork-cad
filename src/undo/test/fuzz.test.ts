@@ -98,16 +98,18 @@ const empty = (): Section => ({ t: "", m: {}, l: [], r: {} });
 const snapshot = (s: Section) => JSON.parse(JSON.stringify(s));
 
 for (const overwrite of [false, true])
+// Deleted characters looked up when recorded (the copy renewed after every change) or at undo time.
+for (const snapshotDelayMs of [60_000, 0])
 // FUZZ_SEEDS and FUZZ_STEPS run a longer fuzz.
 for (let seed = 1; seed <= Number(process.env["FUZZ_SEEDS"] ?? 40); seed++) {
-  test(`two users, own sections, random edits, undos and redos (seed ${seed}${overwrite ? ", list elements overwritten" : ""})`, () => {
+  test(`two users, own sections, random edits, undos and redos (seed ${seed}${overwrite ? ", list elements overwritten" : ""}${snapshotDelayMs ? "" : ", copy renewed after every change"})`, () => {
     const rand = rng(seed);
     let now = 0;
     const base = A.from<Doc>({ alice: empty(), bob: empty() });
     const peers = { alice: new Peer(base), bob: new Peer(base) } as const;
     const undo = {
-      alice: new UndoManager(peers.alice, { groupDelayMs: 500, adjacentOnly: false, now: () => now }),
-      bob: new UndoManager(peers.bob, { groupDelayMs: 500, adjacentOnly: false, now: () => now }),
+      alice: new UndoManager(peers.alice, { groupDelayMs: 500, adjacentOnly: false, snapshotDelayMs, now: () => now }),
+      bob: new UndoManager(peers.bob, { groupDelayMs: 500, adjacentOnly: false, snapshotDelayMs, now: () => now }),
     };
     const lastEdit = { alice: -Infinity, bob: -Infinity };
     const oracle = { alice: new Oracle(snapshot(empty())), bob: new Oracle(snapshot(empty())) };
