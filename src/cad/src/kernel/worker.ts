@@ -5,11 +5,12 @@ import * as replicad from "replicad";
 import { createBuilder } from "replicad-evaluator/builder";
 import { createBrowserCodeEvaluator } from "replicad-evaluator/evaluate/browser";
 import * as features from "@patchwork-cad/features";
-import { beginBuild, decalsOf, placementOf, stoppedAt, changedVolume, pieceRewrites, faceEdges, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, creators, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, sketchLines, sketchPoints, threadsOf, datumOutline, type CosmeticThread, type Decal, type Joint, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
+import { beginBuild, copyShape, decalsOf, placementOf, stoppedAt, changedVolume, pieceRewrites, faceEdges, currentTrace, FeatureCache, keyed, liveBodies, locate, meshable, outline, owners, creators, shapeOf, pickCode, pickData, pickRegion, extentOf, pathsOf, samplePath, sketchLines, sketchPoints, threadsOf, datumOutline, type CosmeticThread, type Decal, type Joint, type RefData as LibraryRefData, type TraceEntry } from "@patchwork-cad/features/runtime";
 import { init_planegcs_module as initPlaneGCS } from "@salusoft89/planegcs";
 import planegcsWasmUrl from "@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm?url";
 import { freedom, planeGCSOptions, setPlaneGCS, solverBroken, type Drawing } from "@patchwork-cad/features/drawing";
 import { loadFonts, mayDrawText } from "./fonts.ts";
+import { exportSketch } from "./sketchExport.ts";
 import { moduleKey, type Imports } from "./imports.ts";
 import { dataNamespace, evaluate, fileNamespace, lineFromStack, type Namespace } from "./modules.ts";
 import { DERIVED, KEYED, prepare, prepareImported, PrepareError, PROVIDED, type Resolve } from "./prepare.ts";
@@ -89,6 +90,9 @@ const json = (value: unknown): unknown => {
 let returned: unknown;
 /** The last successful build's trace, with its bodies, for rollback and picking. */
 let lastTrace: readonly TraceEntry[] = [];
+/** The last successful build's returned geometry, including raw Replicad shapes. */
+type ExportableShape = Pick<replicad.AnyShape, "wrapped" | "blobSTEP">;
+let lastOutputs = new Map<string, ExportableShape>();
 /** The results of the last builds' features, which a build reuses where its calls are the same (research/25). */
 const cache = new FeatureCache();
 /** A body as the evaluator meshes it: a copy of its shape, which leaves the body as it was (`meshable`). */
@@ -600,6 +604,7 @@ async function build(id: number, source: string, buildParams: BuildParams | unde
   if (stopped !== undefined) {
     // Stopped at the marker: the features before it are the last build, for rollback and picking; main returned nothing.
     lastTrace = [...currentTrace()];
+    lastOutputs = new Map();
     shown = new Map();
     post({ type: "built", id, shapes: [], sketches: [], dropped: 0, trace: serialize(lastTrace), timings: { build: t2 - t1, total: performance.now() - t0 }, heapBytes: heapBytes(), paramValues, stoppedAt: stopped });
     return;
@@ -617,15 +622,20 @@ async function build(id: number, source: string, buildParams: BuildParams | unde
   const kept = builder.getShapeEntries() as { shape: unknown }[];
   const bodies = new Map(values.flatMap((v) => (v instanceof features.Body ? [[meshable(v).meshes as unknown, v] as const] : [])));
   const showing = new Map<string, features.Body>();
+  const exportShapes = new Map<string, ExportableShape>();
   const shapes: MeshedShape[] = result.flatMap((shape, i) => {
     if (shape.format === "svg" || !shape.mesh) return [];
-    const body = bodies.get(kept[i]?.shape);
+    const built = kept[i]?.shape;
+    const body = bodies.get(built);
     if (body) showing.set(shape.name, body);
+    if (body) exportShapes.set(shape.name, shapeOf(body));
+    else if (built instanceof replicad.Shape) exportShapes.set(shape.name, built);
     const edges = shape.edges ?? undefined;
     const pickable = body ? indices(body, shape.mesh, edges) : { body: undefined, faceIndex: undefined, edgeIndex: undefined, features: undefined, key: undefined };
     return [{ name: shape.name, color: shape.color, opacity: shape.opacity, faces: shape.mesh, edges, ...pickable }];
   });
   lastTrace = [...currentTrace()];
+  lastOutputs = exportShapes;
   shown = showing;
   const timings: BuildTimings = { build: t2 - t1, total: performance.now() - t0 };
   const sketches = values.flatMap((v) => (v instanceof features.Sketch ? shownSketch(v) : []));
@@ -664,7 +674,34 @@ async function check(id: number, source: string, buildParams: BuildParams | unde
 
 function answer(request: Exclude<WorkerRequest, { type: "build" | "check" | "exports" }>): void {
   const bodies = bodiesOf(lastTrace);
-  if (request.type === "rollback") {
+  if (request.type === "exportGeometry") {
+    const { format, version } = request;
+    let file: Blob;
+    if (format === "svg" || format === "dxf") {
+      const sketch = lastTrace.findLast((t) => t.sketch?.name === version)?.sketch;
+      if (!sketch) throw new Error(`No sketch ${version} in the last build.`);
+      file = exportSketch(sketch, format);
+    } else {
+      const body = bodies.get(version);
+      const output = "output" in request ? request.output : undefined;
+      const shape = body ? shapeOf(body) : lastOutputs.get(output ?? version);
+      if (!shape || (body && !body.topo.faces.length)) throw new Error(`No exportable body ${version} in the last build.`);
+      if (format === "step") file = shape.blobSTEP();
+      else {
+        // Mesh a fresh copy. OCCT stores triangulation on the shape, and the view has its own mesh.
+        const geometry = copyShape(shape.wrapped);
+        let copy: replicad.AnyShape | undefined;
+        try {
+          copy = replicad.cast(geometry);
+          file = copy.blobSTL({ binary: true, tolerance: 0.005, angularTolerance: Math.PI / 36 });
+        } finally {
+          copy?.delete();
+          geometry.delete();
+        }
+      }
+    }
+    post({ type: "geometryExported", id: request.id, file });
+  } else if (request.type === "rollback") {
     const index = lastTrace.findIndex((t) => t.name === request.feature);
     const entry = lastTrace[index];
     if (!entry) throw new Error(`No feature ${request.feature} in the last build`);

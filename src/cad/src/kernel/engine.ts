@@ -1,5 +1,5 @@
 import type { Imports } from "./imports.ts";
-import type { BuildParams, BuildTimings, Failure, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, RefData, RefPoints, Rewrite, ShownSketch, WorkerRequest, WorkerResponse } from "./protocol.ts";
+import type { BuildParams, BuildTimings, Failure, GeometryExport, ParamValues, FeatureTrace, InitTimings, MeshedShape, ModelError, RefData, RefPoints, Rewrite, ShownSketch, WorkerRequest, WorkerResponse } from "./protocol.ts";
 
 /** A build's outcome; `imports` are the documents it was given, the same object, e.g. to tell which version of them it built with. */
 export type BuildResult =
@@ -29,7 +29,7 @@ interface Running {
 }
 
 type Request = Exclude<WorkerRequest, { type: "build" }>;
-type Answer = Extract<WorkerResponse, { type: "rolledBack" | "picked" | "outlined" | "resultMeshed" | "differenceMeshed" | "checked" | "located" | "refsMade" | "exported" | "rewritten" }>;
+type Answer = Extract<WorkerResponse, { type: "rolledBack" | "picked" | "outlined" | "resultMeshed" | "geometryExported" | "differenceMeshed" | "checked" | "located" | "refsMade" | "exported" | "rewritten" }>;
 
 export interface EngineStats {
   /** Builds requested with build(). */
@@ -148,6 +148,12 @@ export class Engine {
     return answer.type === "resultMeshed" ? answer.shape : undefined;
   }
 
+  async exportGeometry(target: GeometryExport): Promise<Blob> {
+    const answer = await this.#request({ type: "exportGeometry", id: this.#nextId++, ...target });
+    if (answer.type !== "geometryExported") throw new Error("The kernel did not return an export.");
+    return answer.file;
+  }
+
   /** The volume feature `feature` of the last build added to or removed from its input bodies, meshed (see `changedVolume`). */
   async difference(feature: string): Promise<MeshedShape[]> {
     const answer = await this.#request({ type: "difference", id: this.#nextId++, feature });
@@ -206,7 +212,7 @@ export class Engine {
         this.#loaded = true;
         this.#callbacks.onReady(message.timings);
       } else if (message.type === "init-failed") this.#callbacks.onInitFailed(message.message);
-      else if (message.type === "rolledBack" || message.type === "picked" || message.type === "outlined" || message.type === "resultMeshed" || message.type === "differenceMeshed" || message.type === "checked" || message.type === "located" || message.type === "refsMade" || message.type === "exported" || message.type === "rewritten" || message.type === "requestFailed") {
+      else if (message.type === "rolledBack" || message.type === "picked" || message.type === "outlined" || message.type === "resultMeshed" || message.type === "geometryExported" || message.type === "differenceMeshed" || message.type === "checked" || message.type === "located" || message.type === "refsMade" || message.type === "exported" || message.type === "rewritten" || message.type === "requestFailed") {
         const pending = this.#pending.get(message.id);
         this.#pending.delete(message.id);
         if (message.type === "requestFailed") pending?.reject(new Error(message.message));

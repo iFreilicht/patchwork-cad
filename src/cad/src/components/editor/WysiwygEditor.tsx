@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, ErrorBoundary, Match, on, onCle
 import { makesDatum, sweepsProfile } from "@patchwork-cad/features/schema";
 import type { DocHandle } from "@automerge/automerge-repo";
 import { bindUndo } from "@patchwork-cad/undo";
-import type { MeshedShape, ShownSketch } from "../../kernel/protocol.ts";
+import type { GeometryExport, MeshedShape, ShownSketch } from "../../kernel/protocol.ts";
 import type { Span } from "../../model/analyze.ts";
 import { ownersOf, type Entry, type FeatureEntry } from "../../model/timeline.ts";
 import type { CadModelDoc, CameraState, NamedView } from "../../types.ts";
@@ -25,7 +25,7 @@ import { createComments } from "../comments.ts";
 import { createEntityComments } from "../entityComments.tsx";
 import { createPins } from "../pins.tsx";
 import { createFeatureHighlights } from "../featureHighlights.ts";
-import { createBodies } from "./bodies.ts";
+import { createBodies, type BodyRow } from "./bodies.ts";
 import { Browser, ResultDialog, ViewDialog, viewItems, type BrowserPeer, type ViewsSection } from "./Browser.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
 import { createConfigurations } from "../configurations.ts";
@@ -904,20 +904,72 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
     document.removeEventListener("keydown", onEscape);
   });
 
-  /** A face's context menu: "Edit ‹feature›" for the feature that created it, the base of its name (research/19-selection.md, "The selection"). */
+  const exportFile = async (target: GeometryExport, name: string) => {
+    const format = target.format.toUpperCase();
+    if (model.building()) {
+      editor.setNotice(`Wait for the build to finish before exporting ${name}.`);
+      return;
+    }
+    try {
+      const file = await model.engine.exportGeometry(target);
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(file);
+      link.href = url;
+      link.download = `${name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")}.${target.format}`;
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      }
+      editor.setNotice(undefined);
+    } catch (error) {
+      editor.setNotice(`Couldn't export ${name} as ${format}. ${String((error as Error)?.message ?? error)}`);
+    }
+  };
+  const exportActions = ({ kind, version, name, output }: Pick<BodyRow, "kind" | "version" | "name" | "output">, qualify = false): MenuItem[] => {
+    const action = (target: GeometryExport): MenuItem => ({
+      label: qualify ? `Export ${name} as ${target.format.toUpperCase()}` : `Export as ${target.format.toUpperCase()}`,
+      run: () => void exportFile(target, name),
+    });
+    if (kind === "sketch") return [action({ format: "svg", version }), action({ format: "dxf", version })];
+    const body = { version, ...(output !== undefined ? { output } : {}) };
+    return [action({ format: "step", ...body }), action({ format: "stl", ...body })];
+  };
+  const entryExportActions = (index: number): MenuItem[] => {
+    const lanes = editor.lanes();
+    if (!lanes) return [];
+    const versions = [...lanes.versions.values()].filter((v) => v.entry === index);
+    return versions.flatMap(({ name, kind }) => {
+      const output = lanes.keys.get(name);
+      return exportActions({ name, kind, version: name, ...(output !== undefined ? { output } : {}) }, versions.length > 1);
+    });
+  };
+
+  /** A body's context menu can also edit the feature that created the picked face. */
   const [viewMenu, setViewMenu] = createSignal<{ items: MenuItem[]; label: string; x: number; y: number }>();
   const onViewMenu = (entity: Entity | undefined, at: { x: number; y: number }) => {
-    if (entity?.kind !== "face" || editor.pickTarget()) return;
+    if (!entity || editor.pickTarget()) return;
+    const row = bodies.rows().find((r) => r.kind === "body" && r.version === entity.body);
+    const name = row?.name ?? entity.body;
+    const actions = exportActions(row ?? { kind: "body", version: entity.body, name });
+    if (entity.kind !== "face") {
+      setViewMenu({ items: actions, label: `Actions for ${name}`, ...at });
+      return;
+    }
     model.engine.pick(entity.body, entity.kind, entity.index).then(
       ({ code }) => {
         const base = /^[A-Za-z_$][\w$]*/.exec(code)?.[0];
         const index = base === undefined ? -1 : editor.timeline().entries.findIndex((e) => ownersOf(e).includes(base));
         const entry = editor.timeline().entries[index];
-        if (!entry) return;
-        const label = entry.kind === "feature" ? entry.name : `the Custom Script at lines ${entry.lines.join("–")}`;
-        setViewMenu({ items: [{ label: `Edit ${label}`, run: () => editor.select({ kind: "entry", index }, "view") }], label: `Actions for ${code}`, ...at });
+        if (entry) {
+          const label = entry.kind === "feature" ? entry.name : `the Custom Script at lines ${entry.lines.join("–")}`;
+          actions.unshift({ label: `Edit ${label}`, run: () => editor.select({ kind: "entry", index }, "view") });
+        }
+        setViewMenu({ items: actions, label: `Actions for ${code || name}`, ...at });
       },
-      () => undefined,
+      () => setViewMenu({ items: actions, label: `Actions for ${name}`, ...at }),
     );
   };
 
@@ -956,6 +1008,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
       <Show when={ui.browserOpen()}>
         <Browser
           editor={editor}
+          exportActions={exportActions}
           bodies={bodies}
           views={views}
           params={params}
@@ -1134,6 +1187,7 @@ export function WysiwygEditor(props: { handle: DocHandle<CadModelDoc>; element: 
       </Show>
       <Timeline
         editor={editor}
+        exportActions={entryExportActions}
         onOpenCode={openCode}
         featureNames={ui.featureNames()}
         buildToMarker={{

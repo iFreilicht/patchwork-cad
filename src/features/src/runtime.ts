@@ -4,6 +4,8 @@ export type { CosmeticThread } from "./feature.ts";
 export { beginBuild, BuildStopped, decalsOf, placementOf, currentTrace, stoppedAt, liveBodies, pick, entityIndex, outline, pickRegion, pathsOf, FeatureError, shapeOf } from "./feature.ts";
 export { FeatureCache, keyed } from "./cache.ts";
 export { extentOf, samplePath } from "./profile.ts";
+export { arcAt, ellipseOf, endOf, onEllipseAxes, sampleCurve, type Curve, type Path, type Point } from "./curves.ts";
+export { copyShape } from "./oc.ts";
 export type { Datum, Decal, Joint, Matrix, Placement, TraceEntry, RefDiagnostic, FeatureContext, BuildOptions } from "./feature.ts";
 export { resolve, capture } from "./refs.ts";
 export type { Resolution } from "./refs.ts";

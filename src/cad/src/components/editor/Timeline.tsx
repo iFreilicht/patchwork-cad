@@ -192,6 +192,7 @@ export interface ParametersEntry {
 export function Timeline(props: {
   editor: Editor;
   onOpenCode: (span: Span) => void;
+  exportActions: (index: number) => MenuItem[];
   peers?: TimelinePeer[];
   comments?: CommentStore | undefined;
   result?: ResultEntry;
@@ -368,6 +369,7 @@ export function Timeline(props: {
     items.push({ label: "Edit code", run: () => props.onOpenCode(e.span) });
     for (const d of props.documentsOf?.(index) ?? []) items.push({ label: `Edit ${d.title}`, run: () => editor.select({ kind: "document", id: d.id }, "timeline") });
     items.push({ label: "Roll back to here", run: () => editor.setMarker(index + 1) });
+    items.push(...props.exportActions(index));
     const m = menu();
     if (comments() && m) items.push({ label: "Comment", run: () => void openComments(index, m.x, m.y, true) });
     if (e.kind === "feature") for (const name of e.names) items.push({ label: e.names.length > 1 ? `Rename ${name}` : "Rename", run: () => startRename(index, name) });
