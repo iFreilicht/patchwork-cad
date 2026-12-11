@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { CAD_MODULES, M1_SOURCE, cadView, createModel, openCode, replaceSource } from "../cad.ts";
+import { chromiumLaunchOptions } from "../chromium.ts";
 import { firefoxLaunchOptions } from "../firefox.ts";
 import { expect, LOOPBACK, test } from "../fixtures.ts";
 import { bootToFrame, docPath, editor } from "../ui.ts";
@@ -77,7 +78,7 @@ test("CAD load, re-run and burst timings", async ({ users, localStack, browserNa
     const profile = await mkdtemp(join(tmpdir(), "cad-measure-profile-"));
     const launch = async () => {
       const context = await playwright[browserName].launchPersistentContext(profile, {
-        ...(browserName === "firefox" ? firefoxLaunchOptions() : {}),
+        ...(browserName === "chromium" ? chromiumLaunchOptions() : browserName === "firefox" ? firefoxLaunchOptions() : {}),
         baseURL: localStack.siteUrl,
         serviceWorkers: "allow",
         proxy: { server: egress.proxyUrl, bypass: LOOPBACK },

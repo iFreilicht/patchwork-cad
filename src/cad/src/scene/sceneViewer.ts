@@ -587,6 +587,7 @@ export function sceneView(host: SceneHost): SceneView {
   };
 
   /** What the editor asks of a view, as far as a scene has it. */
+  const cameraWatchers = new Set<() => void>();
   const api: ViewerApi = {
     camera: () => camera.camera(),
     home: () => camera.home(),
@@ -598,6 +599,24 @@ export function sceneView(host: SceneHost): SceneView {
     faceAt(clientX, clientY) {
       const p = host.port(clientX, clientY);
       return p ? hitAt(p.x, p.y, "face")?.entity : undefined;
+    },
+    project(point) {
+      const rect = element?.getBoundingClientRect();
+      const p = toScreen(new THREE.Vector3(...point));
+      return rect && p ? { x: p.x - rect.left, y: p.y - rect.top } : undefined;
+    },
+    planePoint(clientX, clientY, origin, normal) {
+      const p = host.port(clientX, clientY);
+      const ray = p && localRay(p.x, p.y);
+      if (!ray) return undefined;
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(...normal).normalize(), new THREE.Vector3(...origin));
+      const hit = ray.intersectPlane(plane, new THREE.Vector3());
+      return hit ? [hit.x, hit.y, hit.z] : undefined;
+    },
+    onCamera(callback) {
+      cameraWatchers.add(callback);
+      host.invalidate();
+      return () => void cameraWatchers.delete(callback);
     },
   };
 
@@ -981,6 +1000,7 @@ export function sceneView(host: SceneHost): SceneView {
       cube?.render();
       placeFloating();
       placeMarkers();
+      for (const callback of cameraWatchers) callback();
     },
     hovered: () => hovered,
     at(x, y) {

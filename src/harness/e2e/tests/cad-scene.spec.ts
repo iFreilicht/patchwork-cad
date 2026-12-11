@@ -4,10 +4,11 @@
  * through the scene's input; Escape leaves. The editor's views move the scene's camera and are made from it.
  */
 import type { Page } from "@playwright/test";
-import { cameraDirection, clickHome, clickViewCube, docPathWith, entities, exampleSource, hideSidebars, timelineEntry, toolbarButton, type Entity, type EntityKind, type Region } from "../cad.ts";
+import { cameraDirection, clickHome, clickViewCube, dialog, docPathWith, entities, exampleSource, hideSidebars, timelineEntry, toolbarButton, type Entity, type EntityKind, type Region } from "../cad.ts";
 import { drag, pngBytes, sidebarDocuments } from "../documents.ts";
 import { expect, test } from "../fixtures.ts";
 import { annotationsOf, built, builtBounds, builtGlb, entityKey, highlightedInScene, hostView, hoverInScene, modelInScene, openSelected, SCENE_MODULES, sceneEditor, sceneObjects, selectInScene, sourceOf } from "../scene.ts";
+import { clickAt, overlay } from "../sketch.ts";
 import { bootToFrame } from "../ui.ts";
 
 test.use({ siteModules: SCENE_MODULES });
@@ -54,6 +55,41 @@ test("a model dropped into a scene is built there, its edges and sketches as wid
   await page.mouse.move(1, 1);
   await page.keyboard.press("Escape");
   await expect(sceneEditor(page)).toHaveCount(0);
+});
+
+test("a sketch drawn in place uses the scene's view, Escape and undo", async ({ page }) => {
+  await bootToFrame(page);
+  const { model } = await modelInScene(page, exampleSource("m1"), "Bracket");
+  await openSelected(page);
+  await expect.poll(async () => Number(await hostView(page).getAttribute("data-vertices"))).toBeGreaterThan(0);
+
+  await toolbarButton(page, "Sketch").click();
+  await dialog(page).getByRole("button", { name: "Edit Sketch" }).click();
+  await expect(overlay(page)).toBeVisible();
+  await expect.poll(() => cameraDirection(page).then((d) => d[2])).toBeGreaterThan(0.999);
+  await expect(hostView(page)).toHaveAttribute("data-turning", "false");
+  await page.keyboard.press("l");
+  await expect(sceneEditor(page)).toHaveAttribute("data-sketch-tool", "line");
+  await clickAt(page, [0, 0]);
+  await clickAt(page, [6, 0]);
+  await expect.poll(() => sourceOf(page, model)).toContain('line1: line("p1", "p2")');
+  await expect(overlay(page).locator('[data-item="curve:line1"] .cad-sketch__stroke')).toHaveAttribute("d", /^M/);
+
+  await page.keyboard.press("Escape");
+  await expect(sceneEditor(page)).toHaveAttribute("data-sketch-tool", "");
+  await expect(sceneEditor(page)).toHaveAttribute("data-sketching", /.+/);
+
+  await clickAt(page, [3, 0]);
+  await page.keyboard.press("Delete");
+  await expect.poll(() => sourceOf(page, model)).not.toContain('line1: line("p1", "p2")');
+  const undo = page.locator('.scene-tool button[data-command="undo"]');
+  await undo.click();
+  await expect.poll(() => sourceOf(page, model)).toContain('line1: line("p1", "p2")');
+
+  await page.keyboard.press("Escape");
+  await expect(sceneEditor(page)).toHaveAttribute("data-sketching", "");
+  await undo.click();
+  await expect.poll(() => sourceOf(page, model)).not.toContain('line1: line("p1", "p2")');
 });
 
 test("a click selects a face or an edge, drawn as the editor's own view draws it; a click off the model clears it", async ({ page }) => {

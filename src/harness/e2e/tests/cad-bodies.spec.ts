@@ -285,7 +285,7 @@ test("named outputs: a returned body is named by its key, which the browser and 
   // Renaming a row, from its context menu, renames its key; the variable and what this user hid stay with the body.
   await eye(page, "plate").click();
   await row(page, "plate").click({ button: "right" });
-  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Rename", "Show"]);
+  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Rename", "Show", "Export as STEP", "Export as STL"]);
   await page.getByRole("menu").getByRole("menuitem", { name: "Rename" }).click();
   await page.getByRole("textbox", { name: "New name for plate" }).fill("bracket");
   await page.keyboard.press("Enter");

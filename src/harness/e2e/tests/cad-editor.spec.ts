@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { CAD_MODULES, clickEntity, dialog, editorView, entities, isVisible, modelSource, pickVersion, setField, setModelSource, timelineEntry, toolbarButton } from "../cad.ts";
+import { CAD_MODULES, chooseField, clickEntity, dialog, editorView, entities, isVisible, modelSource, pickVersion, setField, setModelSource, timelineEntry, toolbarButton } from "../cad.ts";
 import { expect, test } from "../fixtures.ts";
 import { bootToFrame, createViaMenu } from "../ui.ts";
 
@@ -173,8 +173,11 @@ test("sketches that no feature uses show in the view", async ({ users }) => {
   await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
   await expect.poll(() => shownSketches(page)).toBe("");
 
+  // A new sketch is an empty drawing; given a rectangle in its dialog, it shows once its plane isn't being picked, which rolls the view back before it.
   await toolbarButton(page, "Sketch").click();
   await expect.poll(() => modelSource(page)).toContain("return { plate: fillet1, sketch3 };");
+  await chooseField(page, "Profile kind", "rect");
+  await dialog(page).getByRole("button", { name: "Done selecting" }).click();
   await expect.poll(() => shownSketches(page)).toBe("sketch3");
   await expect(page.locator(".cad-model__warning")).toHaveCount(0);
   // On the plate's top face, where it shows without the open dialog's highlight.

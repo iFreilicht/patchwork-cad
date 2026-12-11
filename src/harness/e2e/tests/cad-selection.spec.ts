@@ -312,8 +312,8 @@ test("a face's context menu selects the feature that created it; while a field p
   // The boss's side: extrude2's.
   const boss = await pointNear(page, "face", [54, -2, 10]);
   await page.mouse.click(boss.x, boss.y, { button: "right" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["Edit extrude2"]);
-  await menu.getByRole("menuitem").click();
+  await expect(menu.getByRole("menuitem")).toHaveText(["Edit extrude2", "Export as STEP", "Export as STL"]);
+  await menu.getByRole("menuitem", { name: "Edit extrude2" }).click();
   await expect(dialog(page)).toHaveAttribute("data-feature", "extrude2");
   await expect(timelineEntry(page, "extrude2")).toHaveAttribute("aria-pressed", "true");
   // Empty space has none.

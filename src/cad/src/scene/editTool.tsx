@@ -166,7 +166,7 @@ export function create(api: ViewApi) {
       (handle) => {
         if (stopped) return;
         const hosted = hostedHandle(handle, () => (api.use("edits") as Edits | null) ?? null);
-        unmount = render(() => <WysiwygEditor handle={hosted} element={element} viewer={view.Viewer} onControls={(c) => (controls = c)} />, element);
+        unmount = render(() => <WysiwygEditor handle={hosted} element={element} viewer={view.Viewer} hostPort={api.port} onControls={(c) => (controls = c)} />, element);
       },
       () => stop(),
     );

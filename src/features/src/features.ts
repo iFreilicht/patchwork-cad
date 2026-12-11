@@ -15,6 +15,8 @@ import { curveEdge, endOf, type RegionRef } from "./profile.ts";
 import { checkOperation, distance, modification, moveFace, operate, profileFace, simplify, sweepTopo, vertexAt, ZERO_LENGTH, type Operation } from "./ops.ts";
 import { frameOnFace, isFrame, onPlane, resolvePlane, XY } from "./datums.ts";
 import { schemas } from "./schema.ts";
+import { circleCurve, DrawingError, solveDrawing, type CurveOptions, type DrawingCurve } from "./drawing.ts";
+import { projectDrawing, withoutProjections } from "./project.ts";
 
 // ---------- profiles ----------
 
@@ -25,8 +27,16 @@ export function rect({ from, to }: { from: [number, number]; to: [number, number
   return { kind: "polygon", points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], ids: ["front", "right", "back", "left"] };
 }
 
-export function circle({ center, radius, id = "c" }: { center: [number, number]; radius: number; id?: string }): Profile {
-  return { kind: "circle", center, radius, id };
+/**
+ * A circle profile, `circle({ center, radius, id = "c" })`, or a drawing's circle about one of its
+ * points, `circle("m", 4)`, its radius a starting guess (research/28).
+ */
+export function circle(params: { center: [number, number]; radius: number; id?: string }): Profile;
+export function circle(center: string, radius: number, options?: CurveOptions): DrawingCurve;
+export function circle(params: { center: [number, number]; radius: number; id?: string } | string, radius?: number, options?: CurveOptions): Profile | DrawingCurve {
+  if (typeof params === "string") return circleCurve(params, radius as number, options);
+  const { center, radius: r, id = "c" } = params;
+  return { kind: "circle", center, radius: r, id };
 }
 
 /**
@@ -56,14 +66,36 @@ export function polygon(segments: Record<string, [number, number]>): Profile {
   return { kind: "polygon", points: Object.values(segments), ids: Object.keys(segments) };
 }
 
+/**
+ * A drawing's profile with its projections made (research/28, "Projected geometry") and solved
+ * (research/28, "Solving in the library"); one that fails throws with the sketch as written, which
+ * an editor shows with its conflicting constraints, and without its broken projections.
+ */
+function solved(profile: Extract<Profile, { kind: "drawing" }>, name: string, frame: Frame, ctx: FeatureContext): Profile {
+  const { drawing: projected, error: broken } = projectDrawing(profile, frame, ctx);
+  const drawn: Profile = { kind: "drawing", ...projected };
+  if (broken) throw new FeatureError(broken.message, broken.refs, new Sketch(name, frame, drawn, broken.message));
+  let solution;
+  try {
+    solution = solveDrawing(drawn);
+  } catch (error) {
+    if (!(error instanceof DrawingError)) throw error;
+    throw new FeatureError(error.message, [], new Sketch(name, frame, drawn, error.message));
+  }
+  const made: Profile = { ...drawn, solution };
+  if (solution.failed) throw new FeatureError(solution.failed, [], new Sketch(name, frame, made, solution.failed));
+  return made;
+}
+
 export const sketch = markReusable(defineFeature<{ plane: Frame | Ref; profile: Profile; body?: Body }, Sketch>({
   type: "sketch",
   ...schemas.sketch,
-  fallback: (p, name, message) => new Sketch(name, XY, p.profile, message),
+  // A drawing's projections hold bodies, which a sketch doesn't keep.
+  fallback: (p, name, message) => new Sketch(name, XY, p.profile?.kind === "drawing" ? { kind: "drawing", ...withoutProjections(p.profile) } : p.profile, message),
   build({ plane, profile, body }, ctx) {
     if (profile?.kind === "paths" && profile.error) throw new FeatureError(profile.error);
     const placed = (frame: Frame) => {
-      const made = new Sketch(ctx.name, frame, profile);
+      const made = new Sketch(ctx.name, frame, profile?.kind === "drawing" ? solved(profile, ctx.name, frame, ctx) : profile);
       // Its regions are found here, so that curves that can't be intersected fail the sketch.
       void made.regions;
       return made;

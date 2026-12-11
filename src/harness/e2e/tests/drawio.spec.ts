@@ -8,7 +8,7 @@ import type { FrameLocator, Page } from "@playwright/test";
 import { CAD_DIR, DRAWIO_DIR, createModel, hideSidebars, docUrl, editorView, setModelSource, timelineEntry } from "../cad.ts";
 import { drag, sidebarDocuments, type Repo } from "../documents.ts";
 import { expect, test } from "../fixtures.ts";
-import { bootToFrame, createViaMenu } from "../ui.ts";
+import { bootToFrame, createViaMenu, hideContextSidebar } from "../ui.ts";
 import { docPathWith } from "../cad.ts";
 
 test.use({ siteModules: { cad: CAD_DIR, drawio: DRAWIO_DIR } });
@@ -156,7 +156,7 @@ test("a diagram on a CAD model's canvas follows it", async ({ users }, info) => 
   const docs = await sidebarDocuments(page, { "Bracket sketch": { data: { "@patchwork": { type: "drawio" }, name: "Bracket sketch", extension: "drawio.svg", mimeType: "image/svg+xml", content: boxSvg("Wide", 200, 100) } } });
   await createModel(page);
   await expect(editorView(page)).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
-  await page.getByRole("button", { name: "Hide context sidebar", exact: true }).click();
+  await hideContextSidebar(page);
   await setModelSource(page, `import { sketch, plane, rect, extrude } from "@patchwork-cad/features";
 export default function main() {
   const sketch1 = sketch({ plane: plane("XY"), profile: rect({ from: [0, 0], to: [20, 10] }) });

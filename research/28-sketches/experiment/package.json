@@ -1,0 +1,19 @@
+{
+  "name": "sketches-experiment",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "experiments": "node --experimental-transform-types --no-warnings src/experiments.ts",
+    "failures": "node --experimental-transform-types --no-warnings src/failures.ts",
+    "precision": "node --experimental-transform-types --no-warnings src/precision.ts",
+    "probe-memory": "node --experimental-transform-types --no-warnings src/probe-memory.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@salusoft89/planegcs": "1.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "7.0.2"
+  }
+}

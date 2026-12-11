@@ -220,6 +220,7 @@ export function Browser(props: {
   canvases: CanvasesSection;
   /** Picks a document's row for the field that picks documents, the model a `model()` calls (research/27, "Other models as parts"). */
   onPickDocument: (row: DocumentRow) => void;
+  exportActions: (row: Pick<BodyRow, "kind" | "version" | "name" | "output">) => MenuItem[];
 }) {
   let aside!: HTMLElement;
   const [renaming, setRenaming] = createSignal<string>();
@@ -244,6 +245,7 @@ export function Browser(props: {
   const menuItems = (row: BodyRow): MenuItem[] => [
     { label: "Rename", run: () => void queueMicrotask(() => setRenaming(row.key)) },
     { label: row.visible ? "Hide" : "Show", run: () => props.bodies.setVisible(row, !row.visible) },
+    ...props.exportActions(row),
   ];
   // Canvases have a section of their own, with an eye each.
   const canvasRows = () => props.documents.rows().filter((r) => r.role === "canvas");

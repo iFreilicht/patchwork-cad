@@ -2,6 +2,7 @@ import type { Owned, PieceRewrite, RefDiagnostic } from "@patchwork-cad/features
 import type { ReplicadMeshedEdges, ReplicadMeshedFaces } from "replicad-threejs-helper";
 import type { Imports } from "./imports.ts";
 import type { JointKind } from "@patchwork-cad/features/motion";
+import type { Drawing, Solution } from "@patchwork-cad/features/drawing";
 
 /** Milliseconds per phase, measured inside the worker with performance.now(). */
 export interface InitTimings {
@@ -101,6 +102,22 @@ export interface SketchRegion {
   triangles: number[];
 }
 
+/**
+ * A sketch's drawing (research/28): its points, curves and constraints as its code evaluated, how
+ * they solved, the points and curves not yet fully constrained, and its plane.
+ */
+export interface ShownDrawing {
+  frame: { origin: [number, number, number]; normal: [number, number, number]; xDir: [number, number, number] };
+  drawing: Drawing;
+  /** Undefined if it isn't a drawing the solver takes, e.g. a curve on a point that isn't there: `failed` says. */
+  solution: Solution | undefined;
+  free: { points: string[]; curves: string[] };
+  /** Why the sketch failed, e.g. its conflicting constraints. */
+  failed: string | undefined;
+  /** The extent on its plane of the face it is on, if its plane is one, which the sketch mode looks at while the drawing is empty. */
+  face?: { min: [number, number]; max: [number, number] };
+}
+
 /** One executed feature call, from the feature library's trace. */
 export interface FeatureTrace {
   name: string;
@@ -133,6 +150,8 @@ export interface FeatureTrace {
   paths?: string[] | undefined;
   /** The ids of a sketch's points (`points()`), which an instance pattern places its instances at. */
   pointIds?: string[] | undefined;
+  /** A sketch's drawing, if its profile is one, for the sketch mode. */
+  drawing?: ShownDrawing | undefined;
   /** The feature's body or sketch is used by no later feature and not returned by main, so it doesn't show. */
   unused: boolean;
   /** Milliseconds the feature took, and the part spent naming faces and edges. */
@@ -189,6 +208,8 @@ export interface ParamValues {
   derived: Record<string, unknown>;
 }
 
+export type GeometryExport = { format: "svg" | "dxf"; version: string } | { format: "step" | "stl"; version: string; output?: string };
+
 export type WorkerRequest =
   /** `params`: values of parameters that replace the model's defaults (research/17-parameters.md); `imports`: the documents it imports; `stopAt`: the line to stop before (research/23, "Building up to the marker"). */
   | { type: "build"; id: number; source: string; params?: BuildParams; imports?: Imports; points?: RefPoints; stopAt?: number }
@@ -196,8 +217,11 @@ export type WorkerRequest =
   | { type: "rollback"; id: number; feature: string; after?: boolean }
   /** The reference code for entity `index` of body `body` of the last build, picked at `point`. */
   | { type: "pick"; id: number; body: string; kind: "face" | "edge"; index: number; point?: [number, number, number] }
+  /** The reference code of each edge around face `face` of body `body` of the last build, e.g. to project the face into a sketch (research/28). */
+  | { type: "outline"; id: number; body: string; face: number }
   /** Body `body` of the last build, meshed, e.g. a feature's result past the timeline marker. */
   | { type: "result"; id: number; body: string }
+  | ({ type: "exportGeometry"; id: number } & GeometryExport)
   /** The volume feature `feature` of the last build added or removed, meshed, for hovering a feature whose schema says `hover: "difference"`. */
   | { type: "difference"; id: number; feature: string }
   /** The references to faces of the last build, as data, e.g. what a close-up shows (research/20). */
@@ -230,11 +254,13 @@ export type WorkerResponse =
   | { type: "failed"; id: number; error: ModelError; trace: FeatureTrace[]; timings: BuildTimings; heapBytes: number }
   | { type: "rolledBack"; id: number; shapes: MeshedShape[]; sketches: ShownSketch[] }
   | { type: "picked"; id: number; code: string; ref: RefData }
+  | { type: "outlined"; id: number; codes: string[] }
   /** For each of the request's faces, its reference, null if it has none, e.g. its body is gone. */
   | { type: "refsMade"; id: number; refs: (RefData | null)[] }
   /** For each of the request's refs, the entities it names, by body. */
   | { type: "located"; id: number; found: { body: string; indices: number[] }[][] }
   | { type: "resultMeshed"; id: number; shape: MeshedShape | undefined }
+  | { type: "geometryExported"; id: number; file: Blob }
   | { type: "differenceMeshed"; id: number; shapes: MeshedShape[] }
   /** The trial build's error, or how many of its features are broken or failed, and which. */
   | { type: "checked"; id: number; error: ModelError | undefined; problems: number; failures: Failure[] }

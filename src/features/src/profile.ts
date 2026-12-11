@@ -1,46 +1,17 @@
 /**
- * Sketch profiles as paths of lines, Bézier curves and elliptical arcs, and the regions they enclose
+ * Sketch profiles' paths as OCCT edges, and the regions they enclose
  * (research/21, "Sketch from a drawing"). The regions are Fusion's profiles: every bounded face of the
  * sketch plane split by all of the sketch's curves, so that two overlapping rectangles enclose three,
  * and a curve that doesn't close encloses nothing unless other curves close it.
  */
 import { cast } from "replicad";
+import { endOf, extentOf, reversed, samplePath, type Curve, type Fill, type Path, type Point } from "./curves.ts";
 import { add, cross, scale, type Vec } from "./geom.ts";
 import { printFeatureName } from "./names.ts";
 import { listToArray, oc, progress, ShapeIndex, subShapes, type Shape } from "./oc.ts";
 
-export type Point = [number, number];
-
-export type Curve =
-  /** A straight line to `to`. */
-  | { kind: "line"; to: Point }
-  /** A quadratic (one control point) or cubic (two) Bézier curve to `to`. */
-  | { kind: "bezier"; controls: Point[]; to: Point }
-  /**
-   * An elliptical arc, `center + u cos t + v sin t` for t from `from` to `to` (radians, `to` less than
-   * `from` for the other direction): a circle where `u` and `v` are perpendicular and as long.
-   */
-  | { kind: "arc"; center: Point; u: Point; v: Point; from: number; to: number };
-
-/** A curve with the id that the side face it sweeps is named by (`extrude1.side["leaf.3"]`). */
-export interface Segment {
-  id: string;
-  curve: Curve;
-}
-
-/** Segments one after another from `start`. A closed path is a loop: it ends where it starts, and regions inside it are named by its id. */
-export interface Path {
-  id: string;
-  start: Point;
-  segments: Segment[];
-  closed: boolean;
-}
-
-/** Closed paths that are filled together by a rule, as an SVG element's subpaths are; what a sketch's `filled` selects. */
-export interface Fill {
-  loops: string[];
-  rule: "nonzero" | "evenodd";
-}
+export type { Curve, Fill, Path, Point, Segment } from "./curves.ts";
+export { endOf, extentOf, reversed, sampleCurve, samplePath } from "./curves.ts";
 
 export interface Frame {
   origin: Vec;
@@ -48,71 +19,8 @@ export interface Frame {
   xDir: Vec;
 }
 
-export const endOf = (c: Curve): Point => (c.kind === "arc" ? arcAt(c, c.to) : c.to);
-
-const arcAt = (c: Extract<Curve, { kind: "arc" }>, t: number): Point => [c.center[0] + c.u[0] * Math.cos(t) + c.v[0] * Math.sin(t), c.center[1] + c.u[1] * Math.cos(t) + c.v[1] * Math.sin(t)];
-
 const len2 = (p: Point) => Math.hypot(p[0], p[1]);
 const sub2 = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1]];
-
-function bezierAt(poles: Point[], t: number): Point {
-  let pts = poles;
-  while (pts.length > 1) pts = pts.slice(1).map((p, i) => [pts[i]![0] + (p[0] - pts[i]![0]) * t, pts[i]![1] + (p[1] - pts[i]![1]) * t]);
-  return pts[0]!;
-}
-
-/** Points along a curve after `from`, its end last: enough that the polyline is within about `tolerance` of it. */
-export function sampleCurve(from: Point, c: Curve, tolerance: number): Point[] {
-  if (c.kind === "line") return [c.to];
-  if (c.kind === "bezier") {
-    const poles = [from, ...c.controls, c.to];
-    const hull = poles.slice(1).reduce((s, p, i) => s + len2(sub2(p, poles[i]!)), 0);
-    const n = Math.min(256, Math.max(4, Math.ceil(Math.sqrt(hull / Math.max(tolerance, 1e-9)))));
-    return Array.from({ length: n }, (_, i) => bezierAt(poles, (i + 1) / n));
-  }
-  const r = Math.max(len2(c.u), len2(c.v));
-  // A chord of angle a is within r (1 - cos(a/2)) of its arc.
-  const step = r > tolerance ? 2 * Math.acos(Math.max(-1, 1 - tolerance / r)) : Math.PI / 2;
-  const n = Math.min(512, Math.max(4, Math.ceil(Math.abs(c.to - c.from) / step)));
-  return Array.from({ length: n }, (_, i) => arcAt(c, c.from + ((c.to - c.from) * (i + 1)) / n));
-}
-
-export function samplePath(p: Path, tolerance: number): Point[] {
-  const out: Point[] = [p.start];
-  let at = p.start;
-  for (const s of p.segments) {
-    out.push(...sampleCurve(at, s.curve, tolerance));
-    at = endOf(s.curve);
-  }
-  return out;
-}
-
-/** The extent of paths' points, control points included, which contain their curves. */
-export function extentOf(paths: readonly Path[]): { min: Point; max: Point } | undefined {
-  const pts = paths.flatMap((p) => [p.start, ...p.segments.flatMap((s) => (s.curve.kind === "arc" ? sampleCurve(p.start, s.curve, Infinity) : s.curve.kind === "bezier" ? [...s.curve.controls, s.curve.to] : [s.curve.to]))]);
-  if (!pts.length) return undefined;
-  const min: Point = [Infinity, Infinity];
-  const max: Point = [-Infinity, -Infinity];
-  for (const [x, y] of pts) {
-    min[0] = Math.min(min[0], x);
-    min[1] = Math.min(min[1], y);
-    max[0] = Math.max(max[0], x);
-    max[1] = Math.max(max[1], y);
-  }
-  return { min, max };
-}
-
-/** A path run the other way round: from its end, each curve reversed. */
-export function reversed(p: Path): Path {
-  const starts: Point[] = [];
-  let at = p.start;
-  for (const s of p.segments) {
-    starts.push(at);
-    at = endOf(s.curve);
-  }
-  const back = (c: Curve, to: Point): Curve => (c.kind === "line" ? { kind: "line", to } : c.kind === "bezier" ? { kind: "bezier", controls: [...c.controls].reverse(), to } : { ...c, from: c.to, to: c.from });
-  return { ...p, start: at, segments: p.segments.map((s, i) => ({ id: s.id, curve: back(s.curve, starts[i]!) })).reverse() };
-}
 
 /** Winding number of a closed polyline around `p`. */
 function winding(poly: readonly Point[], p: Point): number {
@@ -151,6 +59,22 @@ export function curveEdge(fr: Frame, from: Point, c: Curve): Shape | undefined {
     const array = new o.NCollection_Array1_gp_Pnt(1, poles.length);
     poles.forEach((p, i) => array.SetValue(i + 1, pnt(to3(fr, p))));
     return new o.BRepBuilderAPI_MakeEdge(new o.Geom_BezierCurve(array)).Edge();
+  }
+  if (c.kind === "spline") {
+    if (c.poles.every((p) => len2(sub2(p, from)) < CONFUSION)) return undefined;
+    const poles = new o.NCollection_Array1_gp_Pnt(1, c.poles.length);
+    c.poles.forEach((p, i) => poles.SetValue(i + 1, pnt(to3(fr, p))));
+    const knots = new o.NCollection_Array1_double(1, c.knots.length);
+    c.knots.forEach((k, i) => knots.SetValue(i + 1, k));
+    const multiplicities = new o.NCollection_Array1_int(1, c.knots.length);
+    c.multiplicities.forEach((m, i) => multiplicities.SetValue(i + 1, m));
+    let curve;
+    if (c.weights) {
+      const weights = new o.NCollection_Array1_double(1, c.weights.length);
+      c.weights.forEach((w, i) => weights.SetValue(i + 1, w));
+      curve = new o.Geom_BSplineCurve(poles, weights, knots, multiplicities, c.degree);
+    } else curve = new o.Geom_BSplineCurve(poles, knots, multiplicities, c.degree);
+    return new o.BRepBuilderAPI_MakeEdge(curve).Edge();
   }
   // The principal axes of u cos t + v sin t: its longest radius is at t = θ, its shortest at θ + π/2.
   const uu = c.u[0] ** 2 + c.u[1] ** 2;
@@ -192,6 +116,8 @@ export interface Region {
   loops: string[];
   /** Whether a fill of the profile covers it. */
   filled: boolean;
+  /** The ids of the segments its outer boundary lies on, in its order: what names it in a drawing (`bounded`). */
+  boundary: string[];
   /** A point inside it, away from its boundary, in sketch coordinates. */
   point: Point;
   area: number;
@@ -284,6 +210,8 @@ export function arrange(paths: readonly Path[], fills: readonly Fill[], fr: Fram
     }
     if (own.length && signed !== 0 && unsplit && fresh.length === own.length) whole.set(l.id, { edges: fresh.map((x) => x.edge), ids: fresh.map((x) => x.id) });
   }
+  const written = new Map<string, number>();
+  sources.forEach((s, i) => written.has(s.id) || written.set(s.id, i));
   const pathOf = new Map(sources.flatMap((x) => piecesOf(x.edge).map((piece) => [edgeIndex.indexOf(piece), x.path] as const)));
   const yDir = yDirOf(fr);
   const toSketch = (x: number, y: number, z: number): Point => {
@@ -309,7 +237,9 @@ export function arrange(paths: readonly Path[], fills: readonly Fill[], fr: Fram
     const paths = new Set(own.map((e) => pathOf.get(edgeIndex.indexOf(e))));
     const [only] = paths;
     const loop = paths.size === 1 && only !== undefined ? whole.get(only) : undefined;
-    regions.push({ loops: names, filled, point, area: area(face), face, triangles, ...(loop && loop.edges.length === own.length ? { loop } : {}) });
+    // In the order the segments are written, e.g. a drawing's curves, which reads better than the wire's and doesn't change with it.
+    const boundary = [...new Set(subShapes(o.BRepTools.OuterWire(o.TopoDS.Face(face)), "edge").flatMap((e) => ids[edgeIndex.indexOf(e)] ?? []))].sort((a, b) => written.get(a)! - written.get(b)!);
+    regions.push({ loops: names, filled, point, boundary, area: area(face), face, triangles, ...(loop && loop.edges.length === own.length ? { loop } : {}) });
   }
   splitter.delete();
   return { regions, pieces: edges.map((edge, i) => ({ edge, ids: ids[i]! })).filter((p) => p.ids.length) };
@@ -451,42 +381,51 @@ const printPoint = (p: Point) => `[${p.map((x) => +x.toFixed(3)).join(", ")}]`;
 /**
  * A reference to regions of a sketch, as written in code: `sketch2.region("a", "b")` is the region
  * inside loops a and b and no other, `sketch2.region("a", { near: [3, 4] })` the one of several such
- * regions at or nearest to that point, and `sketch2.filled` every region a fill covers.
+ * regions at or nearest to that point, `sketch2.filled` every region a fill covers, and
+ * `sketch1.bounded("front", "right", "back", "left")` the region whose outer boundary lies on these
+ * segments, in any order (research/28, "Regions and names").
  */
 export class RegionRef {
   constructor(
     readonly sketch: string,
     readonly loops: readonly string[] | "filled",
     readonly near?: Point,
+    /** The segments its outer boundary lies on, for `bounded`; then `loops` is empty. */
+    readonly bounded?: readonly string[],
   ) {}
 
   toString(): string {
     const s = printFeatureName(this.sketch);
     if (this.loops === "filled") return `${s}.filled`;
-    const args = [...this.loops.map((l) => JSON.stringify(l)), ...(this.near ? [`{ near: ${printPoint(this.near)} }`] : [])];
-    return `${s}.region(${args.join(", ")})`;
+    const args = [...(this.bounded ?? this.loops).map((l) => JSON.stringify(l)), ...(this.near ? [`{ near: ${printPoint(this.near)} }`] : [])];
+    return `${s}.${this.bounded ? "bounded" : "region"}(${args.join(", ")})`;
   }
 }
 
-/** The arguments of `region(…)`: loop ids, and optionally `{ near }` last. */
-export function regionRef(sketch: string, args: unknown[]): RegionRef {
+/** The arguments of `region(…)` or `bounded(…)`: ids, and optionally `{ near }` last. */
+export function regionRef(sketch: string, args: unknown[], bounded = false): RegionRef {
+  const call = bounded ? "bounded" : "region";
   const last = args.at(-1);
   const hint = typeof last === "object" && last !== null && !Array.isArray(last) ? (last as { near?: unknown }) : undefined;
   const loops = hint ? args.slice(0, -1) : args;
   const bad = loops.find((l) => typeof l !== "string");
-  if (bad !== undefined) throw new Error(`region(): expected the ids of loops, got ${JSON.stringify(bad)}`);
+  if (bad !== undefined) throw new Error(`${call}(): expected the ids of ${bounded ? "curves" : "loops"}, got ${JSON.stringify(bad)}`);
+  if (bounded && !loops.length) throw new Error("bounded(): expected the ids of the curves the region's boundary lies on");
   const near = hint?.near;
-  if (near !== undefined && !(Array.isArray(near) && near.length === 2 && near.every((x) => typeof x === "number"))) throw new Error(`region(): near must be a point [x, y], got ${JSON.stringify(near)}`);
-  return new RegionRef(sketch, [...new Set(loops as string[])].sort(), near as Point | undefined);
+  if (near !== undefined && !(Array.isArray(near) && near.length === 2 && near.every((x) => typeof x === "number"))) throw new Error(`${call}(): near must be a point [x, y], got ${JSON.stringify(near)}`);
+  const ids = [...new Set(loops as string[])];
+  return bounded ? new RegionRef(sketch, [], near as Point | undefined, ids) : new RegionRef(sketch, ids.sort(), near as Point | undefined);
 }
 
 const sameLoops = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
-/** The code that names region `index` of `regions`, with a point only where its loops name several. */
-export function regionCode(sketch: string, regions: readonly Region[], index: number): RegionRef {
+/** The code that names region `index` of `regions`, with a point only where its loops name several; by its boundary, `bounded`, for a drawing. */
+export function regionCode(sketch: string, regions: readonly Region[], index: number, byBoundary = false): RegionRef {
   const r = regions[index]!;
-  const twins = regions.filter((x) => sameLoops(x.loops, r.loops)).length;
-  return new RegionRef(sketch, r.loops, twins > 1 ? [+r.point[0].toFixed(3), +r.point[1].toFixed(3)] : undefined);
+  const twins = regions.filter((x) => (byBoundary ? sameSet(x.boundary, r.boundary) : sameLoops(x.loops, r.loops))).length;
+  const near: Point | undefined = twins > 1 ? [+r.point[0].toFixed(3), +r.point[1].toFixed(3)] : undefined;
+  return byBoundary ? new RegionRef(sketch, [], near, r.boundary) : new RegionRef(sketch, r.loops, near);
 }
 
 export type RegionResolution = { ok: number[] } | { missing: string; suggestion?: number[] } | { ambiguous: number[]; why: string; suggestion: number[] };
@@ -501,12 +440,16 @@ export function resolveRegion(regions: readonly Region[], ref: RegionRef): Regio
     return filled.length ? { ok: filled } : { missing: `${ref}: nothing in the sketch is filled` };
   }
   const loops = ref.loops;
-  const candidates = all.filter((i) => sameLoops(regions[i]!.loops, loops));
+  const bounded = ref.bounded;
+  const candidates = all.filter((i) => (bounded ? sameSet(regions[i]!.boundary, bounded) : sameLoops(regions[i]!.loops, loops)));
   const nearest = (pool: number[], p: Point) => pool.find((i) => contains(regions[i]!, p)) ?? [...pool].sort((a, b) => distance2(regions[a]!.point, p) - distance2(regions[b]!.point, p))[0];
   if (!candidates.length) {
-    const what = loops.length ? `inside ${loops.map((l) => JSON.stringify(l)).join(" and ")} alone` : "outside every loop";
-    const suggestion = ref.near ? nearest(all, ref.near) : undefined;
-    return { missing: `${ref}: no profile lies ${what}`, ...(suggestion !== undefined ? { suggestion: [suggestion] } : {}) };
+    const what = bounded ? `bounded by ${bounded.map((l) => JSON.stringify(l)).join(", ")} alone` : loops.length ? `inside ${loops.map((l) => JSON.stringify(l)).join(" and ")} alone` : "outside every loop";
+    // A boundary that changed, e.g. a curve was added to it, suggests the regions it shares the most with.
+    const overlap = (i: number) => regions[i]!.boundary.filter((x) => bounded?.includes(x)).length / new Set([...regions[i]!.boundary, ...(bounded ?? [])]).size;
+    const best = bounded ? Math.max(0, ...all.map(overlap)) : 0;
+    const suggestion = ref.near ? nearest(all, ref.near) : best > 0 ? all.find((i) => overlap(i) === best) : undefined;
+    return { missing: `${ref}: no profile ${bounded ? "is" : "lies"} ${what}`, ...(suggestion !== undefined ? { suggestion: [suggestion] } : {}) };
   }
   if (candidates.length === 1) return { ok: candidates };
   if (ref.near) return { ok: [nearest(candidates, ref.near)!] };

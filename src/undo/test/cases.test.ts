@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { UndoManager, type UndoOptions } from "../src/index.ts";
 import { Peer, sync } from "./peers.ts";
 
-const pair = <T>(init: T, opts: UndoOptions = {}) => {
+const pairOf = <T>(init: T, opts: UndoOptions = {}) => {
   const base = A.from<any>(init as any) as A.Doc<T>;
   const alice = new Peer(base);
   const bob = new Peer(base);
@@ -14,8 +14,13 @@ const pair = <T>(init: T, opts: UndoOptions = {}) => {
     ub: new UndoManager(bob, { groupDelayMs: 0, ...opts }),
   };
 };
+const pair = pairOf;
 
-describe("text both edit", () => {
+// Deleted characters are looked up when recorded, in a copy of the document renewed after every change here; else, with the copy as it was made, mostly at undo time in the history.
+for (const snapshotDelayMs of [0, 60_000])
+describe(`text both edit (copy renewed ${snapshotDelayMs ? "never" : "after every change"})`, () => {
+  const pair = <T>(init: T, opts: UndoOptions = {}) => pairOf(init, { snapshotDelayMs, ...opts });
+
   test("undo removes only one's own characters, wherever the other typed", () => {
     const { alice, bob, ua } = pair({ t: "" });
     alice.change((d) => A.splice(d, ["t"], 0, 0, "hello world"));
@@ -69,6 +74,43 @@ describe("text both edit", () => {
     ua.redo();
     expect(alice.doc().t).toBe("ac");
   });
+
+  test("a long deletion of typed text with emoji, around which the other typed, comes back in order, also after redo and undo", () => {
+    let now = 0;
+    const { alice, bob, ua } = pair({ t: "<>" }, { groupDelayMs: 500, now: () => now });
+    // An emoji is one character, two positions (UTF-16 code units).
+    const typed = "the quick brown 🦊 jumps over the lazy dog 🐶";
+    let at = 1;
+    for (const c of typed) {
+      alice.change((d) => A.splice(d, ["t"], at, 0, c));
+      at += c.length;
+    }
+    now += 1000;
+    sync(alice, bob);
+    alice.change((d) => A.splice(d, ["t"], 5, 30));
+    bob.change((d) => A.splice(d, ["t"], 20, 0, "X"));
+    sync(alice, bob);
+    ua.undo();
+    expect(alice.doc().t).toBe(`<${typed.slice(0, 19)}X${typed.slice(19)}>`);
+    ua.redo();
+    expect(alice.doc().t).toBe(`<${typed.slice(0, 4)}X${typed.slice(34)}>`);
+    ua.undo();
+    ua.undo();
+    sync(alice, bob);
+    expect(bob.doc().t).toBe("<X>");
+  });
+});
+
+test("an undo is one change, also where it restores list elements after text", () => {
+  const { alice, ua } = pair({ t: "abc", l: [1, 2, 3] });
+  alice.change((d) => {
+    A.splice(d, ["t"], 1, 1);
+    d.l.splice(1, 1);
+  });
+  const changes = A.getAllChanges(alice.doc()).length;
+  ua.undo();
+  expect(alice.doc()).toEqual({ t: "abc", l: [1, 2, 3] });
+  expect(A.getAllChanges(alice.doc()).length).toBe(changes + 1);
 });
 
 describe("map values", () => {
@@ -185,4 +227,41 @@ test("ignored paths are neither undone nor end an undo run", () => {
   ua.undo();
   expect(alice.doc()).toEqual({ t: "", meta: { n: 1 } });
   expect(ua.steps.length).toBe(2);
+});
+
+test("an amendment joins the last step however late it comes and wherever it edits; after an undo run, it joins nothing", () => {
+  const { alice, ua } = pair({ t: "a = 1; b = 2;" }, { groupDelayMs: 500 });
+  let now = 0;
+  const um = new UndoManager(alice, { groupDelayMs: 500, now: () => now });
+  ua.destroy();
+  alice.change((d) => A.splice(d, ["t"], 4, 1, "5"));
+  now = 10_000;
+  um.amend();
+  alice.change((d) => A.splice(d, ["t"], 11, 1, "7"));
+  expect(alice.doc().t).toBe("a = 5; b = 7;");
+  expect(um.steps).toHaveLength(1);
+  um.undo();
+  expect(alice.doc().t).toBe("a = 1; b = 2;");
+  um.amend();
+  alice.change((d) => A.splice(d, ["t"], 0, 0, "// "));
+  // The edit, the undo run and the change after it.
+  expect(um.steps).toHaveLength(3);
+});
+
+test("after an amendment, typing on where it was typed joins the step, wherever the amendment edited", () => {
+  const { alice, ua } = pair({ t: "p = [40, 0]; w = 4;" });
+  ua.destroy();
+  let now = 0;
+  const um = new UndoManager(alice, { groupDelayMs: 500, now: () => now });
+  alice.change((d) => A.splice(d, ["t"], 17, 1, "45"));
+  now = 300;
+  // Written back before what is typed, longer than it was.
+  um.amend();
+  alice.change((d) => A.splice(d, ["t"], 5, 2, "45.25"));
+  now = 600;
+  alice.change((d) => A.splice(d, ["t"], 22, 0, "0"));
+  expect(alice.doc().t).toBe("p = [45.25, 0]; w = 450;");
+  expect(um.steps).toHaveLength(1);
+  um.undo();
+  expect(alice.doc().t).toBe("p = [40, 0]; w = 4;");
 });

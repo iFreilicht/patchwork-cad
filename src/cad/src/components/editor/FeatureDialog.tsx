@@ -5,7 +5,9 @@ import type { RefDiagnostic } from "@patchwork-cad/features/runtime";
 import { propertyKey, type Analysis, type FeatureCall } from "../../model/analyze.ts";
 import { paramRole } from "../../model/deps.ts";
 import { at, calleeName, keys, span, stringValue, type Step } from "../../model/nodes.ts";
-import { addToReturn, elements, ensureImports, removeElement, removeProp, removeProps, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions, type Edit } from "../../model/splice.ts";
+import { convertedProfile, drawingEdits } from "../../model/drawing.ts";
+import { DrawingFields } from "./DrawingFields.tsx";
+import { addToReturn, elements, ensureImports, importedCode, removeElement, removeProp, removeProps, replaceElement, resketch, retarget, retool, setOption, setProp, usedFunctions, type Edit } from "../../model/splice.ts";
 import { sketchVariable } from "./regions.ts";
 import { operationEdits } from "./operation.ts";
 import type { FeatureEntry, ScriptEntry } from "../../model/timeline.ts";
@@ -31,7 +33,11 @@ function isExpression(text: string): boolean {
  * and so does closing its dialog. Escape restores the value from before the edit. An empty field,
  * only allowed with `allowEmpty`, commits on Enter or blur.
  */
-export function ExpressionInput(props: { value: string; placeholder?: string; label: string; onCommit: (text: string) => boolean; disabled?: boolean; allowEmpty?: boolean }) {
+/**
+ * An expression field. With `onLeave`, Enter also leaves it, once what it holds is committed, and
+ * calls `onLeave`; Escape restoring the value leaves it too.
+ */
+export function ExpressionInput(props: { value: string; placeholder?: string; label: string; onCommit: (text: string) => boolean; disabled?: boolean; allowEmpty?: boolean; focus?: boolean; onFocused?: () => void; onLeave?: (() => void) | undefined }) {
   let input!: HTMLInputElement;
   const [invalid, setInvalid] = createSignal(false);
   /** The value when the field got the focus. */
@@ -42,6 +48,13 @@ export function ExpressionInput(props: { value: string; placeholder?: string; la
   createEffect(() => {
     const value = props.value;
     if (document.activeElement !== input) input.value = value;
+  });
+  // Focused when asked, after it has its value, once it can be typed in, with its text selected to type over.
+  createEffect(() => {
+    if (!props.focus || props.disabled) return;
+    input.focus();
+    input.select();
+    props.onFocused?.();
   });
   const commit = (text: string, live: boolean) => {
     const empty = text === "";
@@ -62,12 +75,20 @@ export function ExpressionInput(props: { value: string; placeholder?: string; la
       onFocus={() => (before = props.value)}
       onInput={() => commit(input.value.trim(), true)}
       onKeyDown={(e) => {
-        if (e.key === "Enter") commit(input.value.trim(), false);
+        if (e.key === "Enter") {
+          commit(input.value.trim(), false);
+          // Text that isn't a value stays, marked, to be mended.
+          if (props.onLeave && !invalid()) {
+            input.blur();
+            props.onLeave();
+          }
+        }
         // Restoring the value is what Escape does here; with nothing to restore, it closes the dialog.
         if (e.key === "Escape" && input.value !== before) {
           e.preventDefault();
           input.value = before;
           commit(before, false);
+          if (props.onLeave) input.blur();
         }
       }}
       onBlur={() => {
@@ -532,7 +553,7 @@ function VersionListField(props: FieldProps & { of: "body" | "sketch" | "feature
 }
 
 /** A chip per reference, with its status from the last build and the suggestion to accept. */
-function ReferenceChip(props: { code: string; diagnostic: RefDiagnostic | undefined; onRemove?: () => void; onSuggestion?: (code: string) => void; disabled: boolean }) {
+export function ReferenceChip(props: { code: string; diagnostic: RefDiagnostic | undefined; onRemove?: () => void; onSuggestion?: (code: string) => void; disabled: boolean }) {
   return (
     <span class="cad-editor__chip" data-status={props.diagnostic?.status ?? "unknown"} title={props.diagnostic?.message ? `${props.code}\n${props.diagnostic.message}` : props.code}>
       <code>{shortRef(props.code)}</code>
@@ -868,7 +889,14 @@ const PROFILES: Record<string, string> = {
   polygon: "polygon({ a: [0, 0], b: [20, 0], c: [0, 10] })",
   text: 'text("Text", { size: 10 })',
   points: "points({ o: [0, 0], a: [20, 0] })",
+  // Written on lines of its own (`sampleDrawing`).
+  drawing: "drawing()",
 };
+
+/** "Edit in sketch": the sketch's profile becomes a drawing, which the sketch mode then edits. */
+function editInSketch(editor: Editor, sketch: string): void {
+  if (editor.editOpen((call, analysis, source) => drawingEdits(call, analysis, source))) editor.setSketching(sketch);
+}
 
 /** The sketch's profile: rectangle, circle or polygon, each value an expression. */
 function ProfileField(props: FieldProps) {
@@ -881,7 +909,12 @@ function ProfileField(props: FieldProps) {
       <ExpressionInput label={label} value={value(path)} disabled={props.disabled} onCommit={(t) => editAt(props.editor, props.name, path, t)} />
     </label>
   );
-  const replaceProfile = (code: string) => props.editor.editOpen((call, analysis) => [...setProp(call, props.name, code), ...ensureImports(analysis, usedFunctions(code))]);
+  const replaceProfile = (code: string) =>
+    props.editor.editOpen((call, analysis, source) => {
+      if (code === PROFILES["drawing"]) return drawingEdits(call, analysis, source, props.name);
+      const imported = importedCode(analysis, code);
+      return [...setProp(call, props.name, imported.code), ...imported.edits];
+    });
   const segments = () => keys(node());
   return (
     <div class="cad-editor__profile">
@@ -917,6 +950,9 @@ function ProfileField(props: FieldProps) {
           {textOf(props.source, (node() as { arguments?: Expression[] } | undefined)?.arguments?.[0])}
         </code>
         <SvgFields {...props} size={props.entry.trace?.size} />
+      </Show>
+      <Show when={kind() === "drawing"}>
+        <DrawingFields editor={props.editor} entry={props.entry} disabled={props.disabled} />
       </Show>
       <Show when={kind() === "polygon" || kind() === "points"}>
         <div class="cad-editor__grid cad-editor__grid--segments">
@@ -1394,6 +1430,16 @@ export function FeatureDialog(props: { editor: Editor; entry: FeatureEntry; onEd
         <button class="cad-editor__button" onClick={() => props.onEditCode()}>
           Edit code
         </button>
+        <Show when={props.entry.type === "sketch" && calleeName(propNode(props.entry.call, "profile")) === "drawing"}>
+          <button class="cad-editor__button" disabled={disabled() || !props.entry.trace} onClick={() => props.editor.setSketching(props.entry.name)}>
+            Edit Sketch
+          </button>
+        </Show>
+        <Show when={props.entry.type === "sketch" && convertedProfile(propNode(props.entry.call, "profile"), props.editor.source(), "")}>
+          <button class="cad-editor__button" disabled={disabled()} title="Convert the profile to a drawing that keeps its shape and its segments' names, and edit it in the sketch mode" onClick={() => editInSketch(props.editor, props.entry.name)}>
+            Edit in sketch
+          </button>
+        </Show>
         <EditDocuments editor={props.editor} documents={props.documents} />
         <Show
           when={confirmDelete()}

@@ -223,9 +223,19 @@ def annotation():
     return ic.recenter()
 
 
+def c_midpoint():
+    ic = Icon("c_midpoint", "Midpoint")
+    # SolidCraft's constraint icons: the line in the foreground colour, the constraint's mark in the accent. The mark is the triangle the view's glyph for it is (sketchGeometry.ts, SYMBOLS), standing on the line's middle.
+    ic.stroke("M8 43L56 43", "currentColor", AW)
+    tri = poly([(32, 24), (43, 43), (21, 43)])
+    ic.stroke(tri, GAP, AW + 2 * 1.2, fill=GAP)
+    ic.stroke(tri, A3, AW, fill=A1)
+    return ic.recenter()
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     for draw in (rotate, revolute, cylindrical, slider, pin_slot, planar, ball):
         write(fitted(draw))
-    for draw in (delay, code, annotation):
+    for draw in (delay, code, annotation, c_midpoint):
         write(draw())

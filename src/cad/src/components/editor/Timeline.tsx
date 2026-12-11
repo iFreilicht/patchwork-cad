@@ -60,7 +60,7 @@ const UNUSED = "\nUnused: no later feature uses its result, and the model doesn'
 type ItemProps = JSX.ButtonHTMLAttributes<HTMLButtonElement> & Record<`data-${string}`, string | undefined>;
 
 /** A feature statement. Selecting it opens its dialog; a body() (research/11) has no form. */
-function FeatureItem(props: { entry: FeatureEntry; states: BuildStates | undefined; item: ItemProps; onSelect: () => void }) {
+function FeatureItem(props: { entry: FeatureEntry; states: BuildStates | undefined; item: ItemProps; onSelect: () => void; onOpen: () => void }) {
   const label = () => schemas[props.entry.type].label;
   const names = () => props.entry.names.join(", ");
   const trace = () => live(props.entry.trace, props.states, props.entry.trace?.name ?? props.entry.name);
@@ -75,6 +75,7 @@ function FeatureItem(props: { entry: FeatureEntry; states: BuildStates | undefin
       data-build={buildState(props.entry, props.states)}
       title={`${label()} ${names()}${trace()?.message ? `\n${trace()!.message}` : ""}${trace()?.unused ? UNUSED : ""}${took(props.entry.trace)}`}
       onClick={() => props.onSelect()}
+      onDblClick={() => props.onOpen()}
     >
       <span class="cad-editor__glyph">
         <CadIcon name={schemas[props.entry.type].icon} />
@@ -125,6 +126,9 @@ function ScriptItem(props: { entry: ScriptEntry; states: BuildStates | undefined
 
 /** Pixels a pointer moves before a press on an entry becomes a drag. */
 const DRAG_THRESHOLD = 5;
+
+/** Pixels a wheel that reports lines scrolls by per line. */
+const LINE_PIXELS = 16;
 
 /** The marker's drawing (an SVG of the head and stem) in pixels per SVG unit; its stem is 2 units wide. */
 const MARKER_SCALE = 1.5;
@@ -188,6 +192,7 @@ export interface ParametersEntry {
 export function Timeline(props: {
   editor: Editor;
   onOpenCode: (span: Span) => void;
+  exportActions: (index: number) => MenuItem[];
   peers?: TimelinePeer[];
   comments?: CommentStore | undefined;
   result?: ResultEntry;
@@ -364,6 +369,7 @@ export function Timeline(props: {
     items.push({ label: "Edit code", run: () => props.onOpenCode(e.span) });
     for (const d of props.documentsOf?.(index) ?? []) items.push({ label: `Edit ${d.title}`, run: () => editor.select({ kind: "document", id: d.id }, "timeline") });
     items.push({ label: "Roll back to here", run: () => editor.setMarker(index + 1) });
+    items.push(...props.exportActions(index));
     const m = menu();
     if (comments() && m) items.push({ label: "Comment", run: () => void openComments(index, m.x, m.y, true) });
     if (e.kind === "feature") for (const name of e.names) items.push({ label: e.names.length > 1 ? `Rename ${name}` : "Rename", run: () => startRename(index, name) });
@@ -540,6 +546,15 @@ export function Timeline(props: {
     event.preventDefault();
   };
 
+  /** A wheel's vertical turn scrolls the timeline sideways; a sideways one, e.g. a touchpad's, already does. */
+  const wheelSideways = (event: WheelEvent) => {
+    if (!nav || event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX) || nav.scrollWidth <= nav.clientWidth) return;
+    // Lines and pages, as a mouse wheel reports them in Firefox, are not pixels.
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? LINE_PIXELS : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? nav.clientWidth : 1;
+    event.preventDefault();
+    nav.scrollLeft += event.deltaY * unit;
+  };
+
   const markerKeys: Record<string, (at: number) => number> = {
     ArrowLeft: (at) => Math.max(0, at - 1),
     ArrowRight: (at) => Math.min(count() + 1, at + 1),
@@ -662,6 +677,7 @@ export function Timeline(props: {
         ref={(el) => {
           nav = el;
           el.addEventListener("click", swallowClick, true);
+          el.addEventListener("wheel", wheelSideways, { passive: false });
         }}
       >
         {/* By position: entries are new objects after every change, and their buttons should stay. */}
@@ -672,7 +688,7 @@ export function Timeline(props: {
               <Match when={renaming()?.index === index && renaming()} keyed>
                 {(r) => <RenameField editor={editor} index={index} from={r.from} onDone={() => endRename(index)} />}
               </Match>
-              <Match when={entry().kind === "feature" && (entry() as FeatureEntry)}>{(e) => <FeatureItem entry={e()} states={editor.buildStates()} item={item(index)} onSelect={() => selectEntry(index, true)} />}</Match>
+              <Match when={entry().kind === "feature" && (entry() as FeatureEntry)}>{(e) => <FeatureItem entry={e()} states={editor.buildStates()} item={item(index)} onSelect={() => selectEntry(index, true)} onOpen={() => e().trace?.drawing && editor.setSketching(e().name)} />}</Match>
               <Match when={entry().kind === "script" && (entry() as ScriptEntry)}>{(e) => <ScriptItem entry={e()} states={editor.buildStates()} item={item(index)} onSelect={() => selectEntry(index, true)} />}</Match>
             </Switch>
           )}

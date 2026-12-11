@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup } from "solid-js";
+import { createSignal, Index, onCleanup } from "solid-js";
 import { CadIcon } from "../icons.tsx";
 
 export interface MenuItem {
@@ -62,28 +62,29 @@ export function Menu(props: { items: MenuItem[]; label: string; at: { x: number;
         key();
       }}
     >
-      <For each={props.items}>
+      {/* By position: the items are made again as the model builds, and a new button would lose the focus. */}
+      <Index each={props.items}>
         {(item) => (
           <button
             role="menuitem"
             tabIndex={-1}
             class="cad-editor__menu-item"
-            data-danger={item.danger ? "true" : undefined}
+            data-danger={item().danger ? "true" : undefined}
             onClick={() => {
-              if (item.confirm && confirming() !== item.label) {
-                setConfirming(item.label);
+              if (item().confirm && confirming() !== item().label) {
+                setConfirming(item().label);
                 return;
               }
               props.onClose(true);
-              void item.run();
+              void item().run();
             }}
           >
-            {item.icon ? <CadIcon name={item.icon} /> : null}
-            <span class="cad-editor__menu-label">{item.confirm && confirming() === item.label ? item.confirm : item.label}</span>
-            {item.detail ? <span class="cad-editor__menu-detail">{item.detail}</span> : null}
+            {item().icon ? <CadIcon name={item().icon!} /> : null}
+            <span class="cad-editor__menu-label">{item().confirm && confirming() === item().label ? item().confirm : item().label}</span>
+            {item().detail ? <span class="cad-editor__menu-detail">{item().detail}</span> : null}
           </button>
         )}
-      </For>
+      </Index>
     </div>
   );
 }

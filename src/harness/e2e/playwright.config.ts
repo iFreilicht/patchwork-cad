@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { chromiumLaunchOptions } from "./chromium.ts";
 import { firefoxLaunchOptions } from "./firefox.ts";
 
 export default defineConfig({
@@ -21,7 +22,7 @@ export default defineConfig({
     serviceWorkers: "allow",
   },
   projects: [
-    { name: "chromium", use: devices["Desktop Chrome"] },
+    { name: "chromium", use: { ...devices["Desktop Chrome"], launchOptions: chromiumLaunchOptions() } },
     { name: "firefox", use: { ...devices["Desktop Firefox"], launchOptions: firefoxLaunchOptions() } },
     { name: "webkit", use: devices["Desktop Safari"] },
   ],
