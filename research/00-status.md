@@ -37,6 +37,7 @@
 - Licensing obligations for the OCCT wasm build (risk 6)
 - Embedding ([21](21-embedding.md#suggested-order)): STL meshes; decals on curved faces
 - Manipulators in the view: handles that drag a feature's arguments, as Fusion's ("Use the manipulators or enter values in the Decal dialog", [Decal](https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-INS-DECAL.htm)); a research document of its own, then for all features together
+- Missing features of sketches ([28](28-sketches.md#suggested-order))
 - Assemblies ([27](27-assemblies.md#suggested-order)): driven joints
 - Code editor niceties, e.g. renaming a variable with F2 ([17](17-parameters.md#kinds-units-ranges))
 
